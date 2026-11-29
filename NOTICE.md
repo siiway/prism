@@ -34,8 +34,8 @@ Prism is licensed under the GNU General Public License 3.0 (see [LICENSE](./LICE
 - [@peculiar/asn1-x509-post-quantum](https://www.npmjs.com/package/@peculiar/asn1-x509-post-quantum) 2.11.1: Copyright (c) 2023 Peculiar Ventures, LLC
 - [@peculiar/utils](https://www.npmjs.com/package/@peculiar/utils) 2.0.3: Copyright (c) 2017-2026 Peculiar Ventures, LLC
 - [@peculiar/x509](https://www.npmjs.com/package/@peculiar/x509) 2.2.0: Copyright (c) Peculiar Ventures. All rights reserved.
-- [@siiway/ui-core](https://www.npmjs.com/package/@siiway/ui-core) 0.1.0: Copyright (c) 2026 SiiWay
-- [@siiway/ui-react](https://www.npmjs.com/package/@siiway/ui-react) 0.1.0: Copyright (c) 2026 SiiWay
+- [@siiway/ui-core](https://www.npmjs.com/package/@siiway/ui-core) 0.2.0: Copyright (c) 2026 SiiWay
+- [@siiway/ui-react](https://www.npmjs.com/package/@siiway/ui-react) 0.2.0: Copyright (c) 2026 SiiWay
 - [@simplewebauthn/browser](https://www.npmjs.com/package/@simplewebauthn/browser) 14.0.0: Copyright (c) 2020 Matthew Miller
 - [@simplewebauthn/server](https://www.npmjs.com/package/@simplewebauthn/server) 14.0.3: Copyright (c) 2020 Matthew Miller
 - [@tanstack/query-core](https://www.npmjs.com/package/@tanstack/query-core) 5.105.1: Copyright (c) 2021-present Tanner Linsley
