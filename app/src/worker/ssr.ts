@@ -190,9 +190,9 @@ export async function ssrHandler(
       : (preferred ?? "en");
 
   // Render in the scheme the client will hydrate to, or the page flashes
-  // light before dark. The boot script in index.html writes the cookie on
-  // every load (and ThemeProvider on a change); the client hint covers
-  // Chromium's requests before the cookie exists.
+  // light before dark. The boot script vite.config.ts puts in the page's head
+  // writes the cookie on every load (and ThemeProvider on a change); the
+  // client hint covers Chromium's requests before the cookie exists.
   const colorScheme =
     schemeFromRequest(
       c.req.header("Cookie"),

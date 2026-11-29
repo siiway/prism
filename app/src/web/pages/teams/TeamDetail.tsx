@@ -17,7 +17,7 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import { OpenRegular } from "@fluentui/react-icons";
-import { Fragment, useEffect } from "react";
+import { Fragment } from "react";
 import {
   useLocation,
   useNavigate,
@@ -28,7 +28,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../lib/api";
 import { useApi } from "../../lib/api-context";
-import { setDocumentPageTitle } from "../../lib/documentTitle";
 import {
   DetailHeader,
   SettingsPage,
@@ -116,12 +115,6 @@ export function TeamDetail() {
   });
 
   const team = data?.team;
-
-  useEffect(() => {
-    if (!team?.name) return;
-    setDocumentPageTitle(team.name);
-    return () => setDocumentPageTitle(null);
-  }, [team?.name]);
 
   if (isLoading)
     return (

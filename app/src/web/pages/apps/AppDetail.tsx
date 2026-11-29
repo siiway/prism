@@ -23,7 +23,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../lib/apiError";
 import { useApi } from "../../lib/api-context";
-import { setDocumentPageTitle } from "../../lib/documentTitle";
 import {
   BackButton,
   DetailHeader,
@@ -167,12 +166,6 @@ export function AppDetail() {
     location.search,
     navigate,
   ]);
-
-  useEffect(() => {
-    if (!app?.name) return;
-    setDocumentPageTitle(app.name);
-    return () => setDocumentPageTitle(null);
-  }, [app?.name]);
 
   // ── Form: unsaved edits over the server copy ───────────────────────────────
   const [edits, setEdits] = useState<Partial<AppForm>>({});

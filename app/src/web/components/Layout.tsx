@@ -48,6 +48,7 @@ import {
   Segmented,
   SideNav,
   ThemeSwitch,
+  UiLink,
   TopBar,
   useSearchShortcut,
   useUiStrings,
@@ -103,10 +104,42 @@ const useStyles = makeStyles({
   navFill: { flexGrow: 1 },
   // Admin mode: a muted way back out, fixed above the scrolling admin nav
   // so it stays reachable however far down the list you are. Which mode you
-  // are in is shown by modeTag in the brand row, not by a heading here.
+  // are in is shown by modeTag in the brand row, not by a heading here. A
+  // plain link drawn as a muted SideNav item: one link is no navigation
+  // landmark of its own.
   backWrap: {
     flexShrink: 0,
+    display: "flex",
+    flexDirection: "column",
+    padding: "10px",
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
+  },
+  backLink: {
+    display: "flex",
+    alignItems: "center",
+    gap: "10px",
+    minHeight: "32px",
+    padding: "6px 10px",
+    boxSizing: "border-box",
+    borderRadius: tokens.borderRadiusMedium,
+    color: tokens.colorNeutralForeground3,
+    textDecoration: "none",
+    fontSize: "13px",
+    lineHeight: "18px",
+    ":hover": {
+      backgroundColor: tokens.colorNeutralBackground3,
+      color: tokens.colorNeutralForeground1,
+      textDecoration: "none",
+    },
+    ":focus-visible": {
+      outline: `2px solid ${tokens.colorStrokeFocus2}`,
+      outlineOffset: "-2px",
+    },
+  },
+  backIcon: {
+    flexShrink: 0,
+    fontSize: "16px",
+    color: tokens.colorNeutralForeground3,
   },
   modeTag: {
     flexShrink: 0,
@@ -379,22 +412,10 @@ export function Layout() {
 
       {inAdmin && (
         <div className={styles.backWrap}>
-          <SideNav
-            label={t("admin.backToAccount")}
-            groups={[
-              {
-                items: [
-                  {
-                    to: "/",
-                    label: t("admin.backToAccount"),
-                    icon: <ArrowLeftRegular />,
-                    active: false,
-                    muted: true,
-                  },
-                ],
-              },
-            ]}
-          />
+          <UiLink to="/" className={styles.backLink}>
+            <ArrowLeftRegular className={styles.backIcon} />
+            {t("admin.backToAccount")}
+          </UiLink>
         </div>
       )}
 

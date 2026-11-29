@@ -15,7 +15,7 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import { PersonAccountsRegular } from "@fluentui/react-icons";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -24,7 +24,6 @@ import { ApiError, type SamlProfile } from "../../lib/api";
 import { apiErrorText } from "../../lib/apiError";
 import { useApi } from "../../lib/api-context";
 import { formatDate } from "../../lib/datetime";
-import { setDocumentPageTitle } from "../../lib/documentTitle";
 import {
   BackButton,
   CopyButton,
@@ -74,12 +73,6 @@ export function SamlProfileDetail() {
   const title = profile
     ? profileTitle(profile, t("samlProfiles.unknownApp"))
     : "";
-
-  useEffect(() => {
-    if (!title) return;
-    setDocumentPageTitle(title);
-    return () => setDocumentPageTitle(null);
-  }, [title]);
 
   // The name field: renaming a shared profile, or naming a per-app one
   // that becomes shared.
