@@ -21,19 +21,19 @@ import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi } from "../../../lib/api-context";
 import { formatDate, formatDateTime } from "../../../lib/datetime";
-import { CheckboxField } from "../../../components/CheckboxField";
-import { PasswordInput } from "../../../components/PasswordInput";
-import { Select } from "../../../components/Select";
 import {
+  CheckboxField,
+  PasswordInput,
+  Segmented,
+  Select,
   SettingsBody,
   SettingsCard,
   SettingsEmpty,
   SettingsFooter,
   SettingsRow,
   SettingsSubhead,
-} from "../../../components/Settings";
-import { Segmented } from "../../../components/Segmented";
-import { SkeletonSettingsCard } from "../../../components/Skeletons";
+  SkeletonSettingsCard,
+} from "@siiway/ui-react";
 import { AdminSamlCard } from "../AdminSamlCard";
 import type { UserTabProps } from "./types";
 import { clientI18n } from "../../../i18n/init";

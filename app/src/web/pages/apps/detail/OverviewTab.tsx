@@ -28,13 +28,13 @@ import { useTranslation } from "react-i18next";
 import { type OAuthApp } from "../../../lib/api";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi } from "../../../lib/api-context";
-import { useConfirm } from "../../../lib/useConfirm";
-import { ImageUrlInput } from "../../../components/ImageUrlInput";
 import {
   SettingsBody,
   SettingsCard,
   SettingsRow,
-} from "../../../components/Settings";
+  useConfirm,
+} from "@siiway/ui-react";
+import { ImageUrlInput } from "../../../components/ImageUrlInput";
 import { SectionFooter } from "./shared";
 import { useDetailStyles } from "./styles";
 import { type AppFormApi } from "./form";

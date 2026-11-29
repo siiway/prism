@@ -5,7 +5,7 @@
 import { makeStyles } from "@fluentui/react-components";
 import { useLocation, Outlet } from "react-router-dom";
 import { useEffect } from "react";
-import { PageHeader } from "../../components/PageHeader";
+import { PageHeader } from "@siiway/ui-react";
 import { useAdminViewStore } from "../../store/adminView";
 import { useAdminNav } from "./adminNav";
 

@@ -14,7 +14,7 @@ import { useTranslation } from "react-i18next";
 import { type RedirectUri } from "../../lib/api";
 import { apiErrorText } from "../../lib/apiError";
 import { useApi } from "../../lib/api-context";
-import { FormPage } from "../../components/FormPage";
+import { FormPage } from "@siiway/ui-react";
 import { RedirectUriEditor } from "../../components/RedirectUriEditor";
 
 export function AppCreate() {

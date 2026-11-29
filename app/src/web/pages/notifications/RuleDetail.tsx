@@ -27,18 +27,19 @@ import { ruleMatches } from "../../../shared/notificationRules";
 import { type NotificationRulesetRule } from "../../lib/api";
 import { apiErrorText } from "../../lib/apiError";
 import { setDocumentPageTitle } from "../../lib/documentTitle";
-import { useConfirm } from "../../lib/useConfirm";
-import { useToastMessage } from "../../lib/useToastMessage";
-import { EmptyState } from "../../components/EmptyState";
-import { Segmented } from "../../components/Segmented";
-import { Select } from "../../components/Select";
 import {
+  BackButton,
+  EmptyState,
+  Segmented,
+  Select,
   SettingsBody,
   SettingsCard,
   SettingsPage,
   SettingsToast,
-} from "../../components/Settings";
-import { SkeletonSettingsCard } from "../../components/Skeletons";
+  SkeletonSettingsCard,
+  useConfirm,
+  useToastMessage,
+} from "@siiway/ui-react";
 import { ActionCard } from "./ActionCard";
 import { MatchCard } from "./MatchCard";
 import {
@@ -52,7 +53,6 @@ import { newSample, sampleContext } from "./sample";
 import { SampleEventFields } from "./SampleEvent";
 import { useDestinations } from "./useDestinations";
 import { useRuleset } from "./useRuleset";
-import { BackButton } from "../../components/DetailHeader";
 import { RULE_NAME_MAX_LENGTH } from "../../../shared/limits";
 
 const useStyles = makeStyles({
@@ -80,7 +80,7 @@ const useStyles = makeStyles({
     // The page's own canvas, so the bar reads as part of the page rather
     // than a card of its own; the hairline separates it from content
     // scrolling underneath.
-    background: "var(--prism-canvas)",
+    background: "var(--siiway-canvas)",
   },
   danger: { color: tokens.colorPaletteRedForeground1 },
 });

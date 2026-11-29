@@ -26,31 +26,29 @@ import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../lib/apiError";
 import type { SiteConfig } from "../../types";
 import { useApi } from "../../lib/api-context";
-import { CheckboxField } from "../../components/CheckboxField";
-import { formatBytes } from "../../lib/bytes";
-import { formatDate } from "../../lib/datetime";
-import { useConfirm } from "../../lib/useConfirm";
-import { useDebouncedSearch } from "../../lib/useDebouncedSearch";
-import { usePageClamp } from "../../lib/usePageClamp";
-import { useToastMessage } from "../../lib/useToastMessage";
 import {
+  CheckboxField,
   DataList,
   type DataListColumn,
   DataListName,
   DataListRow,
   DataListSkeleton,
-} from "../../components/DataList";
-import { EmptyState } from "../../components/EmptyState";
-import { ListSearch } from "../../components/ListSearch";
-import { Pagination } from "../../components/Pagination";
-import { Select } from "../../components/Select";
-import {
+  EmptyState,
+  ListSearch,
+  Pagination,
+  SaveFooter,
+  Select,
   SettingsBody,
   SettingsCard,
-  SaveFooter,
   SettingsToast,
-} from "../../components/Settings";
-import { SkeletonSettingsCard } from "../../components/Skeletons";
+  SkeletonSettingsCard,
+  useConfirm,
+  useDebouncedSearch,
+  usePageClamp,
+  useToastMessage,
+} from "@siiway/ui-react";
+import { formatBytes } from "../../lib/bytes";
+import { formatDate } from "../../lib/datetime";
 
 const PAGE_SIZE = 50;
 

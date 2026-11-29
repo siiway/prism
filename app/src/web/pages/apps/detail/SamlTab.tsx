@@ -28,19 +28,19 @@ import { apiErrorText } from "../../../lib/apiError";
 import { docsUrl } from "../../../lib/docsUrl";
 import { useSiteName } from "../../../lib/useSiteName";
 import { useApi } from "../../../lib/api-context";
-import { useConfirm } from "../../../lib/useConfirm";
-import { CopyButton } from "../../../components/CopyButton";
-import { GetStartedPanel } from "../../../components/GetStartedPanel";
-import { SamlArt } from "../../../components/Illustrations";
-import { Segmented } from "../../../components/Segmented";
 import {
+  CopyButton,
+  GetStartedPanel,
   SaveFooter,
+  Segmented,
   SettingsBody,
   SettingsCard,
   SettingsEmpty,
   SettingsRow,
-} from "../../../components/Settings";
-import { SkeletonSettingsCard } from "../../../components/Skeletons";
+  SkeletonSettingsCard,
+  useConfirm,
+} from "@siiway/ui-react";
+import { SamlArt } from "../../../components/Illustrations";
 import { useDetailStyles } from "./styles";
 
 interface Props {

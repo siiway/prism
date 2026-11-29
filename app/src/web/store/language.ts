@@ -1,4 +1,4 @@
-// Zustand language-mode store, the counterpart of store/theme.
+// Zustand language-mode store, the counterpart of the theme choice (lib/theme).
 //
 // The explicit choice lives in the prism_lang cookie so the server renders
 // in it (src/worker/ssr.ts reads the cookie; the browser-side detector reads it

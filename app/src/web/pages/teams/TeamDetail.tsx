@@ -29,12 +29,16 @@ import { useTranslation } from "react-i18next";
 import { ApiError } from "../../lib/api";
 import { useApi } from "../../lib/api-context";
 import { setDocumentPageTitle } from "../../lib/documentTitle";
-import { useToastMessage } from "../../lib/useToastMessage";
+import {
+  DetailHeader,
+  SettingsPage,
+  SettingsToast,
+  SkeletonSettingsPage,
+  useToastMessage,
+  ViewBanner,
+} from "@siiway/ui-react";
 import { AuditLog } from "../../components/AuditLog";
 import { RoleBadge } from "../../components/RoleBadge";
-import { SettingsPage, SettingsToast } from "../../components/Settings";
-import { ViewBanner } from "../../components/ViewBanner";
-import { SkeletonSettingsPage } from "../../components/Skeletons";
 import { useAuthStore } from "../../store/auth";
 import { useAdminViewStore } from "../../store/adminView";
 import { GroupsTab } from "./GroupsTab";
@@ -45,7 +49,6 @@ import { ModerationTab } from "./detail/ModerationTab";
 import { SettingsTab } from "./detail/SettingsTab";
 import { SubTeamsTab } from "./detail/SubTeamsTab";
 import type { TeamTabProps } from "./detail/types";
-import { DetailHeader } from "../../components/DetailHeader";
 
 type TabId =
   | "members"

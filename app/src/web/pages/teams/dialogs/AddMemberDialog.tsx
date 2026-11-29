@@ -11,7 +11,7 @@ import {
   Input,
   Spinner,
 } from "@fluentui/react-components";
-import { Select } from "../../../components/Select";
+import { Select } from "@siiway/ui-react";
 import { AddRegular } from "@fluentui/react-icons";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";

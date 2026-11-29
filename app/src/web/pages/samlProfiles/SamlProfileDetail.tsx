@@ -25,12 +25,11 @@ import { apiErrorText } from "../../lib/apiError";
 import { useApi } from "../../lib/api-context";
 import { formatDate } from "../../lib/datetime";
 import { setDocumentPageTitle } from "../../lib/documentTitle";
-import { useConfirm } from "../../lib/useConfirm";
-import { useToastMessage } from "../../lib/useToastMessage";
-import { CopyButton } from "../../components/CopyButton";
-import { BackButton, DetailHeader } from "../../components/DetailHeader";
-import { EmptyState } from "../../components/EmptyState";
 import {
+  BackButton,
+  CopyButton,
+  DetailHeader,
+  EmptyState,
   SaveFooter,
   SettingsBody,
   SettingsCard,
@@ -39,8 +38,10 @@ import {
   SettingsPage,
   SettingsRow,
   SettingsToast,
-} from "../../components/Settings";
-import { SkeletonSettingsCard } from "../../components/Skeletons";
+  SkeletonSettingsCard,
+  useConfirm,
+  useToastMessage,
+} from "@siiway/ui-react";
 import { profileTitle } from "./profileTitle";
 
 const useStyles = makeStyles({

@@ -21,8 +21,8 @@ import {
   SettingsCard,
   SettingsEmpty,
   SettingsRow,
-} from "../../../components/Settings";
-import { SkeletonSettingsCard } from "../../../components/Skeletons";
+  SkeletonSettingsCard,
+} from "@siiway/ui-react";
 import { RemovableCard } from "./RemovableCard";
 import type { UserTabProps } from "./types";
 import { clientI18n } from "../../../i18n/init";

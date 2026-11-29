@@ -19,16 +19,16 @@ import { useApi } from "../../lib/api-context";
 import { parseClient } from "../../lib/auditFormat";
 import { formatDateTime } from "../../lib/datetime";
 import { formatIpGeo } from "../../lib/geo";
-import { usePageClamp } from "../../lib/usePageClamp";
 import {
   DataList,
   type DataListColumn,
   DataListRow,
   DataListSkeleton,
-} from "../../components/DataList";
-import { EmptyState } from "../../components/EmptyState";
-import { Pagination } from "../../components/Pagination";
-import { Select } from "../../components/Select";
+  EmptyState,
+  Pagination,
+  Select,
+  usePageClamp,
+} from "@siiway/ui-react";
 import {
   LOGIN_ERROR_CODES,
   type StoredLoginErrorCode,

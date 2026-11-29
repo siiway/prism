@@ -15,6 +15,8 @@ import type { Context } from "hono";
 // runtime contract is documented inline below.
 // @ts-expect-error -- JSX module bundled by Vite, not type-checked here.
 import { render as _render } from "../web/entry-server";
+import { schemeFromRequest } from "@siiway/ui-core";
+import { THEME_OPTIONS } from "../web/lib/theme";
 import { readSessionCookie } from "./lib/cookies";
 import { verifyJWT } from "./lib/jwt";
 import { getConfigValue, getJwtSecret } from "./lib/config";
@@ -187,19 +189,16 @@ export async function ssrHandler(
       ? cookieLocale
       : (preferred ?? "en");
 
-  // Resolve color scheme so the SSR pass renders FluentProvider with the
-  // same theme the client will hydrate to — otherwise users see a light→
-  // dark flash on every page load. The cookie is written by the FOUC shim
-  // on first visit (and by ThemeProvider on change); the client hint
-  // covers Chromium browsers' first request before the cookie exists.
-  const cookieScheme = readCookie("prism_color_scheme");
-  const chScheme = c.req.header("Sec-CH-Prefers-Color-Scheme");
-  const colorScheme: "dark" | "light" =
-    cookieScheme === "dark" || cookieScheme === "light"
-      ? cookieScheme
-      : chScheme === "dark"
-        ? "dark"
-        : "light";
+  // Render in the scheme the client will hydrate to, or the page flashes
+  // light before dark. The boot script in index.html writes the cookie on
+  // every load (and ThemeProvider on a change); the client hint covers
+  // Chromium's requests before the cookie exists.
+  const colorScheme =
+    schemeFromRequest(
+      c.req.header("Cookie"),
+      c.req.header("Sec-CH-Prefers-Color-Scheme"),
+      { cookie: THEME_OPTIONS.cookie },
+    ) ?? "light";
 
   try {
     const result = await render(c.req.raw, {

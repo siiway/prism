@@ -14,8 +14,8 @@ import {
   SettingsEmpty,
   SettingsLinkRow,
   SettingsRow,
-} from "../../../components/Settings";
-import { SkeletonSettingsCard } from "../../../components/Skeletons";
+  SkeletonSettingsCard,
+} from "@siiway/ui-react";
 import { RemovableCard } from "./RemovableCard";
 import type { UserTabProps } from "./types";
 

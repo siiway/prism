@@ -22,7 +22,16 @@ import {
   makeStyles,
   tokens,
 } from "@fluentui/react-components";
-import { Select } from "../../components/Select";
+import {
+  CopyIdTrigger,
+  ListSearch,
+  Pagination,
+  Select,
+  SettingsEmpty,
+  SettingsTable,
+  SkeletonTableBodyRows,
+  useDebouncedSearch,
+} from "@siiway/ui-react";
 import {
   DeleteRegular,
   MoreHorizontalRegular,
@@ -34,13 +43,7 @@ import { useTranslation } from "react-i18next";
 import { type TeamMember } from "../../lib/api";
 import { useApi } from "../../lib/api-context";
 import { formatDate } from "../../lib/datetime";
-import { CopyIdTrigger } from "../../components/CopyIdTrigger";
-import { Pagination } from "../../components/Pagination";
 import { RoleBadge } from "../../components/RoleBadge";
-import { SettingsEmpty, SettingsTable } from "../../components/Settings";
-import { SkeletonTableBodyRows } from "../../components/Skeletons";
-import { useDebouncedSearch } from "../../lib/useDebouncedSearch";
-import { ListSearch } from "../../components/ListSearch";
 
 const useStyles = makeStyles({
   toolbar: { padding: "0 var(--card-pad) 16px", marginBottom: 0 },

@@ -1,6 +1,6 @@
 // Small controls shared by the app detail tabs.
 
-import { SaveFooter } from "../../../components/Settings";
+import { SaveFooter } from "@siiway/ui-react";
 import type { AppFormApi, Section } from "./form";
 
 /** Discard + Save for one section; Save is enabled only with changes. */

@@ -44,9 +44,13 @@ import {
 } from "../lib/api";
 import { apiErrorText } from "../lib/apiError";
 import { useApi } from "../lib/api-context";
-import { useToastMessage } from "../lib/useToastMessage";
-import { useConfirm } from "../lib/useConfirm";
-import { SettingsCard, SettingsEmpty, SettingsRow } from "./Settings";
+import {
+  SettingsCard,
+  SettingsEmpty,
+  SettingsRow,
+  useConfirm,
+  useToastMessage,
+} from "@siiway/ui-react";
 import {
   AUDIT_EVENT_CATALOG,
   isTypeFullySelected,

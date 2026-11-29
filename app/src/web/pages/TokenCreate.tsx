@@ -11,15 +11,13 @@ import {
   makeStyles,
   tokens,
 } from "@fluentui/react-components";
-import { Select } from "../components/Select";
-import { CopyRegular } from "@fluentui/react-icons";
+import { FormPage, Select, CopyButton } from "@siiway/ui-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../lib/apiError";
 import { useApi } from "../lib/api-context";
-import { FormPage } from "../components/FormPage";
 import { TokenScopePicker } from "../components/TokenScopePicker";
 import {
   DEFAULT_SCOPE_LEVELS,
@@ -59,7 +57,6 @@ export function TokenCreate() {
   const [expiry, setExpiry] = useState("");
   const [creating, setCreating] = useState(false);
   const [newToken, setNewToken] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const canCreate = !!name.trim() && scopes.length > 0 && !creating;
@@ -83,12 +80,6 @@ export function TokenCreate() {
     }
   };
 
-  const copy = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
   if (newToken) {
     return (
       <FormPage
@@ -104,14 +95,7 @@ export function TokenCreate() {
         <MessageBar intent="warning">{t("tokens.saveWarning")}</MessageBar>
         <div className={styles.tokenRow}>
           <Text style={{ flex: 1, fontFamily: "inherit" }}>{newToken}</Text>
-          <Button
-            icon={<CopyRegular />}
-            size="small"
-            appearance="subtle"
-            onClick={() => copy(newToken)}
-          >
-            {copied ? t("tokens.copied") : t("common.copy")}
-          </Button>
+          <CopyButton text={newToken}>{t("common.copy")}</CopyButton>
         </div>
       </FormPage>
     );

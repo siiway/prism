@@ -1,15 +1,12 @@
-// App shell layout with navigation
-//
-// Structure follows the Cloudflare dashboard: a flat sidebar (brand, nav,
-// and the account menu pinned to its bottom) beside the content column.
-// Sidebar and content share one page colour; hairlines separate them. On
-// mobile the sidebar becomes a drawer opened from a slim top bar.
+// The signed-in app's frame, after the Cloudflare dashboard: the library's
+// AppShell, with a flat sidebar (brand, search, nav, and the account menu at
+// its bottom) beside the page. On phones the sidebar is a drawer opened from
+// a slim top bar.
 
 import {
   Avatar,
   Button,
   Popover,
-  PopoverSurface,
   PopoverTrigger,
   Spinner,
   Text,
@@ -23,13 +20,11 @@ import {
   ArrowLeftRegular,
   ChevronUpDownRegular,
   DesktopRegular,
-  DismissRegular,
   GlobeRegular,
   HomeRegular,
   KeyRegular,
   LinkRegular,
   LockClosedRegular,
-  NavigationRegular,
   PeopleRegular,
   PersonAccountsRegular,
   PersonRegular,
@@ -38,68 +33,44 @@ import {
   ShieldPersonRegular,
   ShieldTaskRegular,
   SignOutRegular,
-  WeatherMoonRegular,
-  WeatherSunnyRegular,
   type FluentIcon,
 } from "@fluentui/react-icons";
+import {
+  AppShell,
+  AppShellClose,
+  BrandMark,
+  MenuPanel,
+  MenuPanelButton,
+  MenuPanelDivider,
+  MenuPanelHeader,
+  MenuPanelRow,
+  SearchButton,
+  Segmented,
+  SideNav,
+  ThemeSwitch,
+  TopBar,
+  useSearchShortcut,
+  useUiStrings,
+  type SideNavGroup,
+  type SideNavItem,
+} from "@siiway/ui-react";
 import { useEffect, useState } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useApi } from "../lib/api-context";
 import { useAuthStore } from "../store/auth";
-import { useThemeStore, type ThemeMode } from "../store/theme";
 import { useLanguageStore, type LanguageMode } from "../store/language";
-import { BrandMark } from "./BrandMark";
-import { Segmented } from "./Segmented";
 import { NoticeBoard } from "./NoticeBoard";
 import { LegalFooter } from "./LegalFooter";
-import { CommandPalette } from "./CommandPalette";
+import { SearchPalette } from "./SearchPalette";
 import { useAdminNav } from "../pages/admin/adminNav";
 
 const HEADER_HEIGHT = "52px";
+// Where the sidebar becomes a drawer, for AppShell and TopBar alike.
+const DRAWER_BELOW = 768;
 
 const useStyles = makeStyles({
-  shell: {
-    display: "flex",
-    height: "100vh",
-    overflow: "hidden",
-    background: "var(--prism-canvas)",
-  },
-  sidebar: {
-    width: "240px",
-    display: "flex",
-    flexDirection: "column",
-    borderRight: `1px solid ${tokens.colorNeutralStroke2}`,
-    background: "var(--prism-canvas)",
-    flexShrink: 0,
-    "@media (max-width: 768px)": {
-      position: "fixed",
-      top: 0,
-      left: 0,
-      bottom: 0,
-      zIndex: 200,
-      transform: "translateX(-100%)",
-      transitionProperty: "transform",
-      transitionDuration: "0.2s",
-      transitionTimingFunction: "ease-out",
-    },
-  },
-  sidebarOpen: {
-    "@media (max-width: 768px)": {
-      transform: "translateX(0)",
-    },
-  },
-  backdrop: {
-    display: "none",
-    "@media (max-width: 768px)": {
-      display: "block",
-      position: "fixed",
-      inset: "0",
-      background: "rgba(0,0,0,0.5)",
-      zIndex: 199,
-    },
-  },
   logo: {
     height: HEADER_HEIGHT,
     flexShrink: 0,
@@ -116,100 +87,26 @@ const useStyles = makeStyles({
     flex: 1,
     minWidth: 0,
   },
-  closeBtnHidden: {
-    "@media (min-width: 769px)": {
-      display: "none",
-    },
-  },
   searchWrap: {
     padding: "10px 10px 0",
   },
-  // Looks like a field, acts as a button: opens the command palette.
-  searchBtn: {
-    display: "flex",
-    alignItems: "center",
-    gap: "8px",
-    width: "100%",
-    height: "32px",
-    padding: "0 8px 0 10px",
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    borderRadius: tokens.borderRadiusMedium,
-    background: tokens.colorNeutralBackground1,
-    color: tokens.colorNeutralForeground3,
-    fontFamily: "inherit",
-    fontSize: "13px",
-    cursor: "pointer",
-    "& > svg": { fontSize: "16px", flexShrink: 0 },
-    ":hover": {
-      borderTopColor: tokens.colorNeutralStroke1,
-      borderRightColor: tokens.colorNeutralStroke1,
-      borderBottomColor: tokens.colorNeutralStroke1,
-      borderLeftColor: tokens.colorNeutralStroke1,
-      color: tokens.colorNeutralForeground2,
-    },
-    ":focus-visible": {
-      outline: `2px solid ${tokens.colorStrokeFocus2}`,
-      outlineOffset: "1px",
-    },
-  },
-  searchLabel: { flex: 1, textAlign: "left" },
-  kbd: {
-    padding: "0 5px",
-    borderRadius: tokens.borderRadiusSmall,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    fontSize: "11px",
-    lineHeight: "18px",
-    fontFamily: "inherit",
-  },
-  headerSearch: { marginLeft: "auto" },
+  searchBtn: { width: "100%" },
+  // Scrolls the nav; the Admin Panel link sits at its bottom.
   nav: {
     flex: 1,
     overflowY: "auto",
-    padding: "10px",
     display: "flex",
     flexDirection: "column",
-    gap: "1px",
   },
-  navItem: {
-    display: "flex",
-    alignItems: "center",
-    gap: "10px",
-    minHeight: "32px",
-    padding: "0 10px",
-    borderRadius: tokens.borderRadiusMedium,
-    textDecoration: "none",
-    color: tokens.colorNeutralForeground2,
-    fontSize: "13px",
-    fontWeight: tokens.fontWeightMedium,
-    ":hover": {
-      background: tokens.colorNeutralBackground3,
-      color: tokens.colorNeutralForeground1,
-    },
-    ":focus-visible": {
-      outline: `2px solid ${tokens.colorStrokeFocus2}`,
-      outlineOffset: "-2px",
-    },
-  },
-  navItemActive: {
-    background: tokens.colorNeutralBackground3,
-    color: tokens.colorNeutralForeground1,
-  },
-  navIcon: {
-    fontSize: "16px",
-    flexShrink: 0,
-    color: tokens.colorNeutralForeground3,
-  },
+  // At least as tall as the column, so the group placed at the end sits at
+  // its bottom, and taller when the nav scrolls.
+  navFill: { flexGrow: 1 },
   // Admin mode: a muted way back out, fixed above the scrolling admin nav
   // so it stays reachable however far down the list you are. Which mode you
   // are in is shown by modeTag in the brand row, not by a heading here.
   backWrap: {
     flexShrink: 0,
-    padding: "8px 10px",
     borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
-  },
-  navBack: {
-    color: tokens.colorNeutralForeground3,
-    fontWeight: tokens.fontWeightRegular,
   },
   modeTag: {
     flexShrink: 0,
@@ -220,16 +117,6 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground3,
     border: `1px solid ${tokens.colorNeutralStroke1}`,
     borderRadius: tokens.borderRadiusMedium,
-  },
-  // Pushes the Admin Panel link to the bottom of the regular nav.
-  navSpacer: {
-    flex: 1,
-    minHeight: "16px",
-  },
-  navSection: {
-    padding: "16px 10px 6px",
-    fontSize: "12px",
-    color: tokens.colorNeutralForeground3,
   },
   // Account menu pinned to the sidebar's bottom edge.
   userArea: {
@@ -261,95 +148,8 @@ const useStyles = makeStyles({
     fontSize: "16px",
     color: tokens.colorNeutralForeground3,
   },
-  // Account panel: as wide as its trigger, with sidebar-sized type.
-  // PopoverSurface ships its own filter: drop-shadow() (sized for an
-  // arrow this panel doesn't use) and a transparent border. Replace both
-  // so there is exactly one soft shadow and a hairline edge, matching the
-  // rest of the app's floating surfaces.
-  accountPanel: {
-    padding: "4px",
-    borderRadius: tokens.borderRadiusLarge,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    filter: "none",
-    boxShadow: tokens.shadow8,
-    background: tokens.colorNeutralBackground1,
-    fontSize: "13px",
-  },
-  accountHead: {
-    display: "flex",
-    flexDirection: "column",
-    padding: "8px 8px 10px",
-    minWidth: 0,
-  },
-  accountSep: {
-    height: "1px",
-    margin: "0 -4px",
-    background: tokens.colorNeutralStroke2,
-  },
-  accountGroup: {
-    padding: "4px 0",
-  },
-  prefRow: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: "8px",
-    minHeight: "36px",
-    padding: "0 4px 0 8px",
-    color: tokens.colorNeutralForeground2,
-  },
-  accountAction: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    width: "100%",
-    minHeight: "34px",
-    padding: "0 8px",
-    border: "none",
-    borderRadius: tokens.borderRadiusMedium,
-    background: "transparent",
-    color: tokens.colorNeutralForeground2,
-    fontFamily: "inherit",
-    fontSize: "13px",
-    cursor: "pointer",
-    "& svg": { fontSize: "16px", color: tokens.colorNeutralForeground3 },
-    ":hover": {
-      background: tokens.colorNeutralBackground3,
-      color: tokens.colorNeutralForeground1,
-    },
-    ":focus-visible": {
-      outline: `2px solid ${tokens.colorStrokeFocus2}`,
-      outlineOffset: "-2px",
-    },
-    ":disabled": { cursor: "default", opacity: 0.6 },
-  },
-  column: {
-    flex: 1,
-    display: "flex",
-    flexDirection: "column",
-    minWidth: 0,
-  },
-  // Mobile-only top bar: opens the sidebar drawer.
-  header: {
-    height: HEADER_HEIGHT,
-    flexShrink: 0,
-    display: "none",
-    "@media (max-width: 768px)": {
-      display: "flex",
-    },
-    alignItems: "center",
-    gap: "8px",
-    padding: "0 16px",
-    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
-  },
   muted: {
     color: tokens.colorNeutralForeground3,
-  },
-  main: {
-    flex: 1,
-    overflowY: "auto",
-    display: "flex",
-    flexDirection: "column",
   },
   content: {
     flex: 1,
@@ -387,41 +187,15 @@ const useStyles = makeStyles({
   },
 });
 
-interface NavItemProps {
-  to: string;
-  icon: FluentIcon;
-  label: string;
-  end?: boolean;
-  onNavigate?: () => void;
-  className?: string;
-}
-
-function NavItem({
-  to,
-  icon: Icon,
-  label,
-  end,
-  onNavigate,
-  className,
-}: NavItemProps) {
-  const styles = useStyles();
-  return (
-    <NavLink
-      to={to}
-      end={end}
-      onClick={onNavigate}
-      className={({ isActive }) =>
-        mergeClasses(
-          styles.navItem,
-          isActive && styles.navItemActive,
-          className,
-        )
-      }
-    >
-      <Icon className={styles.navIcon} />
-      {label}
-    </NavLink>
-  );
+/** A sidebar link, current on its own page and (unless `end`) the pages
+ *  under it: SideNav asks the router. */
+function navItem(
+  to: string,
+  Icon: FluentIcon,
+  label: string,
+  end = false,
+): SideNavItem {
+  return { to, label, icon: <Icon />, end };
 }
 
 /**
@@ -430,30 +204,15 @@ function NavItem({
  * Its own component so the admin-only queries in useAdminNav never run for
  * everyone else.
  */
-function AdminSidebarNav({ onNavigate }: { onNavigate: () => void }) {
-  const styles = useStyles();
-  const groups = useAdminNav();
-  return (
-    <>
-      {groups.map((group, i) => (
-        <div key={group.label ?? i}>
-          {group.label && (
-            <div className={styles.navSection}>{group.label}</div>
-          )}
-          {group.items.map((item) => (
-            <NavItem
-              key={item.to}
-              to={item.to}
-              end={item.to === "/admin"}
-              icon={item.icon}
-              label={item.label}
-              onNavigate={onNavigate}
-            />
-          ))}
-        </div>
-      ))}
-    </>
-  );
+function AdminSidebarNav() {
+  const { t } = useTranslation();
+  const groups = useAdminNav().map((group): SideNavGroup => ({
+    label: group.label,
+    items: group.items.map((item) =>
+      navItem(item.to, item.icon, item.label, item.to === "/admin"),
+    ),
+  }));
+  return <SideNav label={t("nav.admin")} groups={groups} />;
 }
 
 export function Layout() {
@@ -466,8 +225,7 @@ export function Layout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const { t } = useTranslation();
-  const themeMode = useThemeStore((s) => s.mode);
-  const setThemeMode = useThemeStore((s) => s.setMode);
+  const uiStrings = useUiStrings();
 
   // Close sidebar on route change (mobile)
   useEffect(() => {
@@ -519,19 +277,7 @@ export function Layout() {
 
   // Command palette: Ctrl/⌘ K anywhere, or the search field in the sidebar.
   const [searchOpen, setSearchOpen] = useState(false);
-  const [isMac, setIsMac] = useState(false);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- platform is only known in the browser; SSR renders "Ctrl"
-    setIsMac(/Mac|iPhone|iPad/.test(navigator.platform));
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setSearchOpen((open) => !open);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  useSearchShortcut(setSearchOpen);
 
   // Search results link to cards as /page#card-id. The router doesn't scroll
   // to hashes, and the target may render only after its data loads, so look
@@ -559,341 +305,235 @@ export function Layout() {
     user?.role === "admin" &&
     (location.pathname === "/admin" || location.pathname.startsWith("/admin/"));
 
-  return (
-    <div className={styles.shell}>
-      {/* Backdrop (mobile only) */}
-      {sidebarOpen && (
-        <div className={styles.backdrop} onClick={closeSidebar} />
-      )}
+  // Developer features are hidden for restricted accounts, whose server-side
+  // capability set denies all of them. Hiding is presentation only — the
+  // refusal lives in the API, this just avoids offering dead ends. Teams
+  // stays visible because a restricted account still belongs to one.
+  const developerItems = [
+    showDeveloperNav && navItem("/apps", AppsRegular, t("nav.myApps")),
+    navItem("/teams", PeopleRegular, t("nav.teams")),
+    showDeveloperNav && navItem("/domains", GlobeRegular, t("nav.domains")),
+    showDeveloperNav && navItem("/tokens", KeyRegular, t("nav.tokens")),
+  ].filter((i) => i !== false);
+  const accountNav: SideNavGroup[] = [
+    {
+      items: [
+        navItem("/", HomeRegular, t("nav.dashboard"), true),
+        navItem("/profile", PersonRegular, t("nav.profile")),
+        navItem("/security", ShieldPersonRegular, t("nav.security")),
+        navItem("/notifications", AlertRegular, t("nav.notifications")),
+        navItem("/audit-log", ShieldTaskRegular, t("nav.auditLog")),
+      ],
+    },
+    {
+      label:
+        showDeveloperNav || restrictedCaps?.["team:create"]
+          ? t("nav.developer")
+          : undefined,
+      items: developerItems,
+    },
+    {
+      label: t("nav.connections"),
+      items: [
+        navItem("/connections", LinkRegular, t("nav.linkedAccounts")),
+        navItem("/connected-apps", LockClosedRegular, t("nav.connectedApps")),
+        navItem("/saml-profiles", PersonAccountsRegular, t("nav.samlProfiles")),
+      ],
+    },
+    ...(user?.role === "admin"
+      ? [
+          {
+            placement: "end" as const,
+            items: [navItem("/admin", SettingsRegular, t("nav.adminPanel"))],
+          },
+        ]
+      : []),
+  ];
 
-      <aside
-        className={mergeClasses(
-          styles.sidebar,
-          sidebarOpen && styles.sidebarOpen,
-        )}
-      >
-        <div className={styles.logo}>
-          <div className={styles.brandRow}>
-            <BrandMark
-              name={site?.site_name}
-              iconUrl={site?.site_icon_url}
-              size={24}
-            />
-            <Text weight="semibold" size={300} truncate wrap={false}>
-              {siteName}
-            </Text>
-            {inAdmin && (
-              <span className={styles.modeTag}>{t("nav.admin")}</span>
-            )}
-          </div>
-          <Button
-            appearance="subtle"
-            icon={<DismissRegular />}
-            size="small"
-            onClick={closeSidebar}
-            className={styles.closeBtnHidden}
-            aria-label={t("nav.closeMenu")}
+  const sidebar = (
+    <>
+      <div className={styles.logo}>
+        <div className={styles.brandRow}>
+          <BrandMark
+            name={site?.site_name}
+            iconUrl={site?.site_icon_url}
+            size={24}
           />
+          <Text weight="semibold" size={300} truncate wrap={false}>
+            {siteName}
+          </Text>
+          {inAdmin && <span className={styles.modeTag}>{t("nav.admin")}</span>}
         </div>
-
-        <div className={styles.searchWrap}>
-          <button
-            type="button"
-            className={styles.searchBtn}
-            onClick={() => {
-              closeSidebar();
-              setSearchOpen(true);
-            }}
-            aria-keyshortcuts="Control+K Meta+K"
-          >
-            <SearchRegular />
-            <span className={styles.searchLabel}>{t("search.button")}</span>
-            <kbd className={styles.kbd}>{isMac ? "⌘K" : "Ctrl K"}</kbd>
-          </button>
-        </div>
-
-        {inAdmin && (
-          <div className={styles.backWrap}>
-            <NavItem
-              to="/"
-              end
-              icon={ArrowLeftRegular}
-              label={t("admin.backToAccount")}
-              onNavigate={closeSidebar}
-              className={styles.navBack}
-            />
-          </div>
-        )}
-
-        <nav className={styles.nav}>
-          {inAdmin ? (
-            <AdminSidebarNav onNavigate={closeSidebar} />
-          ) : (
-            <>
-              <NavItem
-                to="/"
-                icon={HomeRegular}
-                label={t("nav.dashboard")}
-                end
-                onNavigate={closeSidebar}
-              />
-              <NavItem
-                to="/profile"
-                icon={PersonRegular}
-                label={t("nav.profile")}
-                onNavigate={closeSidebar}
-              />
-              <NavItem
-                to="/security"
-                icon={ShieldPersonRegular}
-                label={t("nav.security")}
-                onNavigate={closeSidebar}
-              />
-              <NavItem
-                to="/notifications"
-                icon={AlertRegular}
-                label={t("nav.notifications")}
-                onNavigate={closeSidebar}
-              />
-              <NavItem
-                to="/audit-log"
-                icon={ShieldTaskRegular}
-                label={t("nav.auditLog")}
-                onNavigate={closeSidebar}
-              />
-
-              {/* Hidden for restricted accounts, whose server-side capability set
-              denies all of these. Hiding is presentation only — the refusal
-              lives in the API, this just avoids offering dead ends. Teams
-              stays visible because a restricted account still belongs to
-              one. */}
-              {(showDeveloperNav || restrictedCaps?.["team:create"]) && (
-                <div className={styles.navSection}>{t("nav.developer")}</div>
-              )}
-              {showDeveloperNav && (
-                <NavItem
-                  to="/apps"
-                  icon={AppsRegular}
-                  label={t("nav.myApps")}
-                  onNavigate={closeSidebar}
-                />
-              )}
-              <NavItem
-                to="/teams"
-                icon={PeopleRegular}
-                label={t("nav.teams")}
-                onNavigate={closeSidebar}
-              />
-              {showDeveloperNav && (
-                <NavItem
-                  to="/domains"
-                  icon={GlobeRegular}
-                  label={t("nav.domains")}
-                  onNavigate={closeSidebar}
-                />
-              )}
-              {showDeveloperNav && (
-                <NavItem
-                  to="/tokens"
-                  icon={KeyRegular}
-                  label={t("nav.tokens")}
-                  onNavigate={closeSidebar}
-                />
-              )}
-
-              <div className={styles.navSection}>{t("nav.connections")}</div>
-              <NavItem
-                to="/connections"
-                icon={LinkRegular}
-                label={t("nav.linkedAccounts")}
-                onNavigate={closeSidebar}
-              />
-              <NavItem
-                to="/connected-apps"
-                icon={LockClosedRegular}
-                label={t("nav.connectedApps")}
-                onNavigate={closeSidebar}
-              />
-              <NavItem
-                to="/saml-profiles"
-                icon={PersonAccountsRegular}
-                label={t("nav.samlProfiles")}
-                onNavigate={closeSidebar}
-              />
-
-              {user?.role === "admin" && (
-                <>
-                  <div className={styles.navSpacer} />
-                  <NavItem
-                    to="/admin"
-                    icon={SettingsRegular}
-                    label={t("nav.adminPanel")}
-                    onNavigate={closeSidebar}
-                  />
-                </>
-              )}
-            </>
-          )}
-        </nav>
-
-        {/* Account menu: who you are, appearance (language + theme), and
-            sign-out. Profile and Security already live in the nav above. */}
-        <div className={styles.userArea}>
-          <Popover
-            open={accountOpen}
-            onOpenChange={(_, data) => setAccountOpen(data.open)}
-            positioning={{
-              position: "above",
-              align: "start",
-              matchTargetSize: "width",
-              offset: 6,
-            }}
-            trapFocus
-          >
-            <PopoverTrigger disableButtonEnhancement>
-              <Button appearance="subtle" className={styles.userButton}>
-                <Avatar
-                  name={user?.display_name}
-                  image={
-                    user?.avatar_url ? { src: user.avatar_url } : undefined
-                  }
-                  size={28}
-                />
-                <span className={styles.userText}>
-                  <Text
-                    size={200}
-                    weight="semibold"
-                    truncate
-                    wrap={false}
-                    className={styles.userName}
-                  >
-                    {user?.display_name}
-                  </Text>
-                  <Text
-                    size={100}
-                    truncate
-                    wrap={false}
-                    className={mergeClasses(styles.userName, styles.muted)}
-                  >
-                    @{user?.username}
-                  </Text>
-                </span>
-                <ChevronUpDownRegular className={styles.userChevron} />
-              </Button>
-            </PopoverTrigger>
-            <PopoverSurface className={styles.accountPanel}>
-              <div className={styles.accountHead}>
-                <Text weight="semibold" size={200} truncate wrap={false}>
-                  {user?.display_name}
-                </Text>
-                <Text size={200} className={styles.muted} truncate wrap={false}>
-                  {user?.email}
-                </Text>
-              </div>
-              <div className={styles.accountSep} />
-              <div className={styles.accountGroup}>
-                <div className={styles.prefRow}>
-                  <span>{t("theme.label")}</span>
-                  <Segmented<ThemeMode>
-                    label={t("theme.label")}
-                    value={themeMode}
-                    onChange={setThemeMode}
-                    options={[
-                      {
-                        value: "system",
-                        label: t("theme.system"),
-                        content: <DesktopRegular />,
-                      },
-                      {
-                        value: "light",
-                        label: t("theme.light"),
-                        content: <WeatherSunnyRegular />,
-                      },
-                      {
-                        value: "dark",
-                        label: t("theme.dark"),
-                        content: <WeatherMoonRegular />,
-                      },
-                    ]}
-                  />
-                </div>
-                <div className={styles.prefRow}>
-                  <span>{t("language.label")}</span>
-                  <Segmented<LanguageMode>
-                    label={t("language.label")}
-                    value={languageMode}
-                    onChange={setLanguageMode}
-                    options={[
-                      {
-                        value: "system",
-                        label: t("language.system"),
-                        content: <DesktopRegular />,
-                      },
-                      { value: "en", label: "English", content: "EN" },
-                      { value: "zh", label: "中文", content: "中文" },
-                    ]}
-                  />
-                </div>
-              </div>
-              <div className={styles.accountSep} />
-              <div className={styles.accountGroup}>
-                <button
-                  type="button"
-                  className={styles.accountAction}
-                  onClick={() => {
-                    setAccountOpen(false);
-                    void handleSignOut();
-                  }}
-                  disabled={busy !== null}
-                >
-                  {t("nav.signOut")}
-                  <SignOutRegular />
-                </button>
-              </div>
-            </PopoverSurface>
-          </Popover>
-        </div>
-      </aside>
-
-      <div className={styles.column}>
-        <header className={styles.header}>
-          <Button
-            appearance="subtle"
-            icon={<NavigationRegular />}
-            onClick={() => setSidebarOpen(true)}
-            aria-label={t("nav.openMenu")}
-          />
-          <div className={styles.brandRow}>
-            <BrandMark
-              name={site?.site_name}
-              iconUrl={site?.site_icon_url}
-              size={22}
-            />
-            <Text weight="semibold" size={300} truncate wrap={false}>
-              {siteName}
-            </Text>
-          </div>
-          <Button
-            appearance="subtle"
-            icon={<SearchRegular />}
-            className={styles.headerSearch}
-            onClick={() => setSearchOpen(true)}
-            aria-label={t("search.button")}
-          />
-        </header>
-
-        <main className={styles.main}>
-          <div className={styles.content}>
-            {/* Above the page, not inside it — a notice about the instance is
-                not part of whatever the user came here to do. */}
-            <NoticeBoard />
-            <Outlet />
-          </div>
-          <LegalFooter />
-        </main>
+        <AppShellClose label={t("nav.closeMenu")} />
       </div>
 
-      <CommandPalette open={searchOpen} onClose={() => setSearchOpen(false)} />
+      <div className={styles.searchWrap}>
+        <SearchButton
+          className={styles.searchBtn}
+          onClick={() => {
+            closeSidebar();
+            setSearchOpen(true);
+          }}
+        />
+      </div>
+
+      {inAdmin && (
+        <div className={styles.backWrap}>
+          <SideNav
+            label={t("admin.backToAccount")}
+            groups={[
+              {
+                items: [
+                  {
+                    to: "/",
+                    label: t("admin.backToAccount"),
+                    icon: <ArrowLeftRegular />,
+                    active: false,
+                    muted: true,
+                  },
+                ],
+              },
+            ]}
+          />
+        </div>
+      )}
+
+      <div className={styles.nav}>
+        {inAdmin ? (
+          <AdminSidebarNav />
+        ) : (
+          <SideNav
+            label={uiStrings.primaryNavigation}
+            groups={accountNav}
+            className={styles.navFill}
+          />
+        )}
+      </div>
+
+      {/* Account menu: who you are, appearance (language + theme), and
+          sign-out. Profile and Security already live in the nav above. */}
+      <div className={styles.userArea}>
+        <Popover
+          open={accountOpen}
+          onOpenChange={(_, data) => setAccountOpen(data.open)}
+          positioning={{
+            position: "above",
+            align: "start",
+            matchTargetSize: "width",
+            offset: 6,
+          }}
+          trapFocus
+        >
+          <PopoverTrigger disableButtonEnhancement>
+            <Button appearance="subtle" className={styles.userButton}>
+              <Avatar
+                name={user?.display_name}
+                image={user?.avatar_url ? { src: user.avatar_url } : undefined}
+                size={28}
+              />
+              <span className={styles.userText}>
+                <Text
+                  size={200}
+                  weight="semibold"
+                  truncate
+                  wrap={false}
+                  className={styles.userName}
+                >
+                  {user?.display_name}
+                </Text>
+                <Text
+                  size={100}
+                  truncate
+                  wrap={false}
+                  className={mergeClasses(styles.userName, styles.muted)}
+                >
+                  @{user?.username}
+                </Text>
+              </span>
+              <ChevronUpDownRegular className={styles.userChevron} />
+            </Button>
+          </PopoverTrigger>
+          <MenuPanel>
+            <MenuPanelHeader
+              title={user?.display_name}
+              subtitle={user?.email}
+            />
+            <MenuPanelDivider />
+            <MenuPanelRow label={t("theme.label")}>
+              <ThemeSwitch label={t("theme.label")} />
+            </MenuPanelRow>
+            <MenuPanelRow label={t("language.label")}>
+              <Segmented<LanguageMode>
+                label={t("language.label")}
+                value={languageMode}
+                onChange={setLanguageMode}
+                options={[
+                  {
+                    value: "system",
+                    label: t("language.system"),
+                    content: <DesktopRegular />,
+                  },
+                  { value: "en", label: "English", content: "EN" },
+                  { value: "zh", label: "中文", content: "中文" },
+                ]}
+              />
+            </MenuPanelRow>
+            <MenuPanelDivider />
+            <MenuPanelButton
+              icon={<SignOutRegular />}
+              onClick={() => {
+                setAccountOpen(false);
+                void handleSignOut();
+              }}
+              disabled={busy !== null}
+            >
+              {t("nav.signOut")}
+            </MenuPanelButton>
+          </MenuPanel>
+        </Popover>
+      </div>
+    </>
+  );
+
+  return (
+    <>
+      <AppShell
+        sidebar={sidebar}
+        open={sidebarOpen}
+        onOpenChange={setSidebarOpen}
+        drawerBelow={DRAWER_BELOW}
+        headerOnlyWithDrawer
+        header={
+          <TopBar
+            brand={{
+              label: siteName,
+              to: "/",
+              logo: site?.site_icon_url ?? undefined,
+            }}
+            onMenu={() => setSidebarOpen(true)}
+            menuPosition="start"
+            menuBelow={DRAWER_BELOW}
+            menuLabel={t("nav.openMenu")}
+          >
+            <Button
+              appearance="subtle"
+              icon={<SearchRegular />}
+              onClick={() => setSearchOpen(true)}
+              aria-label={t("search.button")}
+            />
+          </TopBar>
+        }
+      >
+        <div className={styles.content}>
+          {/* Above the page, not inside it — a notice about the instance is
+              not part of whatever the user came here to do. */}
+          <NoticeBoard />
+          <Outlet />
+        </div>
+        <LegalFooter />
+      </AppShell>
+
+      {searchOpen && <SearchPalette onClose={() => setSearchOpen(false)} />}
 
       {/* Blocking feedback while sign-out is in flight. */}
       {busy && (
@@ -903,6 +543,6 @@ export function Layout() {
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

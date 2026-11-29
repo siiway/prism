@@ -23,8 +23,6 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../lib/api";
 import { useApi } from "../../lib/api-context";
-import { useDebouncedSearch } from "../../lib/useDebouncedSearch";
-import { usePageClamp } from "../../lib/usePageClamp";
 import {
   DataList,
   type DataListColumn,
@@ -32,12 +30,14 @@ import {
   DataListName,
   DataListRow,
   DataListSkeleton,
-} from "../../components/DataList";
-import { EmptyState } from "../../components/EmptyState";
-import { GetStartedPanel } from "../../components/GetStartedPanel";
+  EmptyState,
+  GetStartedPanel,
+  ListSearch,
+  Pagination,
+  useDebouncedSearch,
+  usePageClamp,
+} from "@siiway/ui-react";
 import { NoticeArt } from "../../components/Illustrations";
-import { ListSearch } from "../../components/ListSearch";
-import { Pagination } from "../../components/Pagination";
 import { levelColor, noticeWindow } from "./notices/noticeForm";
 
 const PAGE_SIZE = 20;

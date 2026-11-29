@@ -13,7 +13,7 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import { DeleteRegular } from "@fluentui/react-icons";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -21,18 +21,18 @@ import type { ScopeGrantKind } from "../../lib/api";
 import { useApi } from "../../lib/api-context";
 import { apiErrorText } from "../../lib/apiError";
 import { formatDate } from "../../lib/datetime";
-import { setDocumentPageTitle } from "../../lib/documentTitle";
 import { scopeLabel } from "../../lib/scopeLabels";
-import { useConfirm } from "../../lib/useConfirm";
-import { useToastMessage } from "../../lib/useToastMessage";
 import {
+  BackButton,
+  DetailHeader,
   SettingsCard,
   SettingsPage,
   SettingsRow,
   SettingsToast,
-} from "../../components/Settings";
-import { SkeletonSettingsCard } from "../../components/Skeletons";
-import { BackButton, DetailHeader } from "../../components/DetailHeader";
+  SkeletonSettingsCard,
+  useConfirm,
+  useToastMessage,
+} from "@siiway/ui-react";
 
 const useStyles = makeStyles({
   mono: {
@@ -69,12 +69,6 @@ export function AdminScopeGrantDetail() {
   });
   const grant = data?.grant;
   const appName = grant?.app_name ?? t("admin.unknownApp");
-
-  useEffect(() => {
-    if (!grant) return;
-    setDocumentPageTitle(appName);
-    return () => setDocumentPageTitle(null);
-  }, [grant, appName]);
 
   const listPath =
     kind === "team" ? "/admin/scope-grants?view=team" : "/admin/scope-grants";

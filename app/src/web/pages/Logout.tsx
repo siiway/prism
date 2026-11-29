@@ -91,7 +91,7 @@ export function Logout() {
 
   if (confirm && !busy)
     return (
-      <AuthShell maxWidth={440} cardGap={24}>
+      <AuthShell maxWidth={440} gap={24}>
         <Title2>{t("logout.confirmTitle", { siteName })}</Title2>
         <div className={styles.text}>
           <Text>

@@ -12,21 +12,21 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useApi, useAppOrigin } from "../../lib/api-context";
 import { formatDate } from "../../lib/datetime";
-import { useDebouncedSearch } from "../../lib/useDebouncedSearch";
-import { usePageClamp } from "../../lib/usePageClamp";
 import {
+  CopyButton,
   DataList,
   type DataListColumn,
   DataListLink,
   DataListName,
   DataListRow,
   DataListSkeleton,
-} from "../../components/DataList";
-import { CopyButton } from "../../components/CopyButton";
-import { EmptyState } from "../../components/EmptyState";
-import { ListSearch } from "../../components/ListSearch";
-import { Pagination } from "../../components/Pagination";
-import { Segmented } from "../../components/Segmented";
+  EmptyState,
+  ListSearch,
+  Pagination,
+  Segmented,
+  useDebouncedSearch,
+  usePageClamp,
+} from "@siiway/ui-react";
 import { AdminTeamInvites } from "./AdminTeamInvites";
 import { InviteModeBanner } from "./InviteModeBanner";
 

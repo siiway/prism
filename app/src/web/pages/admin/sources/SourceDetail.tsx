@@ -17,18 +17,20 @@ import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi } from "../../../lib/api-context";
 import { setDocumentPageTitle } from "../../../lib/documentTitle";
-import { useConfirm } from "../../../lib/useConfirm";
-import { useToastMessage } from "../../../lib/useToastMessage";
 import {
+  BackButton,
+  DetailHeader,
+  SaveFooter,
+  Segmented,
   SettingsBody,
   SettingsCard,
-  SaveFooter,
   SettingsPage,
   SettingsRow,
   SettingsToast,
-} from "../../../components/Settings";
-import { Segmented } from "../../../components/Segmented";
-import { SkeletonSettingsCard } from "../../../components/Skeletons";
+  SkeletonSettingsCard,
+  useConfirm,
+  useToastMessage,
+} from "@siiway/ui-react";
 import {
   ButtonFields,
   CredentialFields,
@@ -47,7 +49,6 @@ import {
   type Section,
   type SourceForm,
 } from "./sourceForm";
-import { BackButton, DetailHeader } from "../../../components/DetailHeader";
 
 const useStyles = makeStyles({
   muted: { color: tokens.colorNeutralForeground3 },

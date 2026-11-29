@@ -1,6 +1,6 @@
 // Telegram auth callback — reads #tgAuthResult fragment and verifies with backend
 
-import { Spinner, Text, makeStyles, tokens } from "@fluentui/react-components";
+import { LoadingPage } from "@siiway/ui-react";
 import { useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError } from "../lib/api";
@@ -8,21 +8,8 @@ import { useApi } from "../lib/api-context";
 import { useTranslation } from "react-i18next";
 import { useAuthStore } from "../store/auth";
 
-const useStyles = makeStyles({
-  page: {
-    minHeight: "100vh",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    flexDirection: "column",
-    gap: "16px",
-    background: tokens.colorNeutralBackground1,
-  },
-});
-
 export function TgAuthCallback() {
   const api = useApi();
-  const styles = useStyles();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -93,12 +80,5 @@ export function TgAuthCallback() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once on mount with the current params
   }, []);
 
-  return (
-    <div className={styles.page}>
-      <Spinner size="large" />
-      <Text style={{ color: tokens.colorNeutralForeground3 }}>
-        {t("auth.tgVerifying")}
-      </Text>
-    </div>
-  );
+  return <LoadingPage label={t("auth.tgVerifying")} />;
 }

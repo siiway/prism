@@ -24,10 +24,15 @@ import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../lib/apiError";
 import { useApi } from "../../lib/api-context";
 import { setDocumentPageTitle } from "../../lib/documentTitle";
-import { useToastMessage } from "../../lib/useToastMessage";
-import { SettingsPage, SettingsToast } from "../../components/Settings";
-import { ViewBanner } from "../../components/ViewBanner";
-import { SkeletonSettingsPage } from "../../components/Skeletons";
+import {
+  BackButton,
+  DetailHeader,
+  SettingsPage,
+  SettingsToast,
+  SkeletonSettingsPage,
+  useToastMessage,
+  ViewBanner,
+} from "@siiway/ui-react";
 import { useAuthStore } from "../../store/auth";
 import { useAdminViewStore } from "../../store/adminView";
 import {
@@ -44,7 +49,6 @@ import { PermissionsTab } from "./detail/PermissionsTab";
 import { AccessTab } from "./detail/AccessTab";
 import { SamlTab } from "./detail/SamlTab";
 import { ModerationTab } from "./detail/ModerationTab";
-import { BackButton, DetailHeader } from "../../components/DetailHeader";
 
 const TABS = [
   "overview",

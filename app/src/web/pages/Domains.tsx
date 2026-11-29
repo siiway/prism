@@ -23,15 +23,17 @@ import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../lib/apiError";
 import { useApi } from "../lib/api-context";
 import { formatDate } from "../lib/datetime";
-import { useToastMessage } from "../lib/useToastMessage";
-import { EmptyState } from "../components/EmptyState";
-import { GetStartedPanel } from "../components/GetStartedPanel";
+import {
+  EmptyState,
+  GetStartedPanel,
+  ListSearch,
+  PageHeader,
+  Pagination,
+  SettingsToast,
+  useDebouncedSearch,
+  useToastMessage,
+} from "@siiway/ui-react";
 import { DomainArt } from "../components/Illustrations";
-import { PageHeader } from "../components/PageHeader";
-import { Pagination } from "../components/Pagination";
-import { SettingsToast } from "../components/Settings";
-import { useDebouncedSearch } from "../lib/useDebouncedSearch";
-import { ListSearch } from "../components/ListSearch";
 
 const PAGE_SIZE = 20;
 const COLUMNS = "minmax(0, 2.4fr) 110px 120px 120px 80px 20px";
