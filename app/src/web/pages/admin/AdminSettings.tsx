@@ -20,10 +20,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { isSettingsSection } from "./adminNav";
 import { useApi } from "../../lib/api-context";
-import { useToastMessage } from "../../lib/useToastMessage";
+import {
+  SettingsToast,
+  SkeletonSettingsPage,
+  useToastMessage,
+} from "@siiway/ui-react";
 import type { SiteConfig } from "../../types";
-import { SkeletonSettingsPage } from "../../components/Skeletons";
-import { SettingsToast } from "../../components/Settings";
 import { useConfigDraft, useFail, type LegalDraft } from "./settings/shared";
 import { useSettingsStyles } from "./settings/styles";
 import { GeneralSection } from "./settings/GeneralSection";

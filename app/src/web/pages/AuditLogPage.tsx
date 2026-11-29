@@ -1,7 +1,7 @@
 // User-scope audit log — Transparent User Control
 
 import { useTranslation } from "react-i18next";
-import { PageHeader } from "../components/PageHeader";
+import { PageHeader } from "@siiway/ui-react";
 import { AuditLog } from "../components/AuditLog";
 
 export function AuditLogPage() {

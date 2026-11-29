@@ -3,14 +3,14 @@
 
 import { Field, Text } from "@fluentui/react-components";
 import { useTranslation } from "react-i18next";
-import { PasswordInput } from "../../../components/PasswordInput";
-import { Segmented } from "../../../components/Segmented";
 import {
+  PasswordInput,
+  Segmented,
   SettingsBody,
   SettingsCard,
   SettingsRow,
   SettingsSubhead,
-} from "../../../components/Settings";
+} from "@siiway/ui-react";
 import { useSettingsStyles } from "./styles";
 import { CheckGrid } from "./fields";
 import { useSettingRows, type SectionProps } from "./shared";

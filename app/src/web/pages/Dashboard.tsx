@@ -22,8 +22,6 @@ import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useApi } from "../lib/api-context";
 import { useAuthStore } from "../store/auth";
-import { PageHeader } from "../components/PageHeader";
-import { SkeletonStatCards } from "../components/Skeletons";
 import {
   Callout,
   Callouts,
@@ -33,8 +31,10 @@ import {
   Metric,
   MetricGrid,
   MetricSuffix,
+  PageHeader,
   SectionTitle,
-} from "../components/Overview";
+  SkeletonStatCards,
+} from "@siiway/ui-react";
 import { shortTime } from "../lib/datetime";
 import { GetStarted } from "./dashboard/GetStarted";
 

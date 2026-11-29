@@ -1,32 +1,13 @@
-import { Button, Text, makeStyles, tokens } from "@fluentui/react-components";
+// The page a route shows when it throws: a stale chunk after a deploy, or
+// anything else. Reloading fixes the first and is the best offer for the rest.
+
+import { tokens } from "@fluentui/react-components";
+import { ErrorCircleRegular } from "@fluentui/react-icons";
+import { StatusPage } from "@siiway/ui-react";
 import { useTranslation } from "react-i18next";
 import { useRouteError } from "react-router-dom";
 
-const useStyles = makeStyles({
-  page: {
-    minHeight: "100vh",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    background: tokens.colorNeutralBackground1,
-    padding: "32px 16px",
-    boxSizing: "border-box",
-  },
-  card: {
-    width: "100%",
-    maxWidth: "400px",
-    padding: "32px",
-    borderRadius: "8px",
-    border: `1px solid ${tokens.colorNeutralStroke1}`,
-    display: "flex",
-    flexDirection: "column",
-    gap: "16px",
-    textAlign: "center",
-  },
-});
-
 export function ErrorElement() {
-  const styles = useStyles();
   const { t } = useTranslation();
   const error = useRouteError();
 
@@ -38,22 +19,23 @@ export function ErrorElement() {
       error.name === "ChunkLoadError");
 
   return (
-    <div className={styles.page}>
-      <div className={styles.card}>
-        <Text size={500} weight="semibold">
-          {isChunkError
-            ? t("error.chunkLoadTitle")
-            : t("error.genericErrorTitle")}
-        </Text>
-        <Text style={{ color: tokens.colorNeutralForeground3 }}>
-          {isChunkError
-            ? t("error.chunkLoadDesc")
-            : t("error.genericErrorDesc")}
-        </Text>
-        <Button appearance="primary" onClick={() => window.location.reload()}>
-          {t("error.refreshPage")}
-        </Button>
-      </div>
-    </div>
+    <StatusPage
+      mark={
+        <ErrorCircleRegular
+          fontSize={64}
+          style={{ color: tokens.colorPaletteRedForeground1 }}
+        />
+      }
+      title={
+        isChunkError ? t("error.chunkLoadTitle") : t("error.genericErrorTitle")
+      }
+      description={
+        isChunkError ? t("error.chunkLoadDesc") : t("error.genericErrorDesc")
+      }
+      primary={{
+        label: t("error.refreshPage"),
+        onClick: () => window.location.reload(),
+      }}
+    />
   );
 }

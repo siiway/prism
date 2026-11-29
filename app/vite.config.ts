@@ -2,6 +2,8 @@ import path from "node:path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { cloudflare } from "@cloudflare/vite-plugin";
+import { schemeBootScript } from "@siiway/ui-core";
+import { THEME_OPTIONS } from "./src/web/lib/theme.ts";
 import { searchIndexPlugin } from "./vite/searchIndex.ts";
 import { bundledPackagesPlugin } from "./vite/packages.ts";
 
@@ -20,6 +22,20 @@ export default defineConfig({
     // scripts/build.ts reads it from there.
     cloudflare({ viteEnvironment: { name: "prism" } }),
     react(),
+    // Draws <html> in the person's light or dark scheme before the first
+    // paint (the canvas, color-scheme, data-scheme, theme-color), and
+    // refreshes the cookie the server renders the next request in, so an OS
+    // change shows on the next navigation. After the theme-color meta.
+    {
+      name: "prism:scheme",
+      transformIndexHtml: () => [
+        {
+          tag: "script",
+          children: schemeBootScript(THEME_OPTIONS),
+          injectTo: "head",
+        },
+      ],
+    },
   ],
   resolve: {
     // capjs-core (embedded Cap captcha) lazily `import()`s esbuild and

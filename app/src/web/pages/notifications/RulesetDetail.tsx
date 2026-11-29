@@ -20,23 +20,23 @@ import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../lib/apiError";
 import { useApi } from "../../lib/api-context";
 import { setDocumentPageTitle } from "../../lib/documentTitle";
-import { useConfirm } from "../../lib/useConfirm";
-import { useToastMessage } from "../../lib/useToastMessage";
-import { EmptyState } from "../../components/EmptyState";
-import { Segmented } from "../../components/Segmented";
 import {
+  BackButton,
+  EmptyState,
+  Segmented,
   SettingsBody,
   SettingsCard,
   SettingsFooter,
   SettingsPage,
   SettingsToast,
-} from "../../components/Settings";
-import { SkeletonSettingsCard } from "../../components/Skeletons";
+  SkeletonSettingsCard,
+  useConfirm,
+  useToastMessage,
+} from "@siiway/ui-react";
 import { RulesCard } from "./RulesCard";
 import { TraceCard } from "./TraceCard";
 import { useDestinations } from "./useDestinations";
 import { useRuleset } from "./useRuleset";
-import { BackButton } from "../../components/DetailHeader";
 import { RULE_NAME_MAX_LENGTH } from "../../../shared/limits";
 
 const LIST_PATH = "/notifications#rulesets";

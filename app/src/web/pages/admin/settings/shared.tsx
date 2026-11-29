@@ -5,10 +5,8 @@ import { Checkbox } from "@fluentui/react-components";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../../lib/apiError";
-import { useToastMessage } from "../../../lib/useToastMessage";
+import { Segmented, SettingsRow, useToastMessage } from "@siiway/ui-react";
 import { type SiteConfig } from "../../../types";
-import { Segmented } from "../../../components/Segmented";
-import { SettingsRow } from "../../../components/Settings";
 import { NumberInput } from "./fields";
 
 /** A copy of `obj` without `key`. */

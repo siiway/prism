@@ -14,7 +14,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../lib/apiError";
 import { useApi } from "../../lib/api-context";
-import { FormPage } from "../../components/FormPage";
+import { FormPage } from "@siiway/ui-react";
 import { RULE_NAME_MAX_LENGTH } from "../../../shared/limits";
 
 export function RulesetNew() {

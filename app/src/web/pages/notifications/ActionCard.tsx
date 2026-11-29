@@ -22,10 +22,12 @@ import {
   channelKey,
   type RuleSendChannel,
 } from "../../../shared/notificationRules";
-import { CheckboxField } from "../../components/CheckboxField";
-import { Segmented } from "../../components/Segmented";
-import { Select } from "../../components/Select";
-import { SettingsCard } from "../../components/Settings";
+import {
+  CheckboxField,
+  Segmented,
+  Select,
+  SettingsCard,
+} from "@siiway/ui-react";
 import {
   DEST_ICONS,
   DEST_KIND_KEYS,

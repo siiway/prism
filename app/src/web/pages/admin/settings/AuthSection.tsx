@@ -4,11 +4,11 @@
 import { Field, Textarea } from "@fluentui/react-components";
 import { useTranslation } from "react-i18next";
 import {
+  Segmented,
   SettingsBody,
   SettingsCard,
   SettingsRow,
-} from "../../../components/Settings";
-import { Segmented } from "../../../components/Segmented";
+} from "@siiway/ui-react";
 import { useSettingsStyles } from "./styles";
 import { NumberInput } from "./fields";
 import { useSettingRows, type SectionProps } from "./shared";

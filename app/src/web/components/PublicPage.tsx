@@ -4,12 +4,12 @@
 import {
   Avatar,
   Badge,
-  Spinner,
   Text,
   Title2,
   makeStyles,
   tokens,
 } from "@fluentui/react-components";
+import { LoadingPage } from "@siiway/ui-react";
 import { EarthRegular, ShieldRegular } from "@fluentui/react-icons";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -116,12 +116,7 @@ export function PublicPageFallback({
 }) {
   const styles = useStyles();
   const { t } = useTranslation();
-  if (!error)
-    return (
-      <div className={styles.page}>
-        <Spinner size="large" />
-      </div>
-    );
+  if (!error) return <LoadingPage />;
   const notFound = error instanceof ApiError && error.status === 404;
   return (
     <PublicPage>

@@ -4,7 +4,7 @@
 
 import { Text, makeStyles, tokens } from "@fluentui/react-components";
 import { useTranslation } from "react-i18next";
-import { StatusPage } from "../components/StatusPage";
+import { StatusPage } from "@siiway/ui-react";
 
 const useStyles = makeStyles({
   code: {

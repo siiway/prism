@@ -21,21 +21,21 @@ import { ApiError } from "../lib/api";
 import { apiErrorText } from "../lib/apiError";
 import { useApi } from "../lib/api-context";
 import { formatDate } from "../lib/datetime";
-import { useConfirm } from "../lib/useConfirm";
-import { useToastMessage } from "../lib/useToastMessage";
-import { useAuthStore } from "../store/auth";
-import { GetStartedPanel } from "../components/GetStartedPanel";
-import { NoProvidersArt, ProviderSetupArt } from "../components/Illustrations";
-import { PageHeader } from "../components/PageHeader";
 import {
+  GetStartedPanel,
+  PageHeader,
   SettingsCard,
   SettingsEmpty,
   SettingsPage,
   SettingsRow,
   SettingsSubhead,
   SettingsToast,
-} from "../components/Settings";
-import { SkeletonSettingsCard } from "../components/Skeletons";
+  SkeletonSettingsCard,
+  useConfirm,
+  useToastMessage,
+} from "@siiway/ui-react";
+import { useAuthStore } from "../store/auth";
+import { NoProvidersArt, ProviderSetupArt } from "../components/Illustrations";
 
 const useStyles = makeStyles({
   // Provider logos are drawn for a light background, so the tile stays white.

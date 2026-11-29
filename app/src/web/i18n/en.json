@@ -4,8 +4,6 @@
     "yes": "Yes",
     "no": "No",
     "save": "Save",
-    "showPassword": "Show password",
-    "hidePassword": "Hide password",
     "delete": "Delete",
     "close": "Close",
     "add": "Add",
@@ -23,17 +21,10 @@
     "revoke": "Revoke",
     "saveChanges": "Save changes",
     "discard": "Discard changes",
-    "pageOf": "{{page}} / {{total}}",
-    "totalItems": "{{count}} items",
-    "goToPage": "Go to page",
-    "pageNumber": "Page",
-    "go": "Go",
     "saveFailed": "Save failed",
-    "copied": "Copied!",
     "copyClientId": "Copy app client ID",
     "copyUserId": "Copy user ID",
     "copyTeamId": "Copy team ID",
-    "copyFailed": "Copy failed",
     "copiedClientId": "Copied app client ID",
     "copiedUserId": "Copied user ID",
     "copiedTeamId": "Copied team ID",
@@ -41,23 +32,11 @@
     "clear": "Clear",
     "refresh": "Refresh",
     "retry": "Retry",
-    "totalItems_one": "{{count}} item",
     "uploadFailed": "Upload failed",
     "deleteFailed": "Delete failed",
     "revokedDone": "Revoked.",
     "removedDone": "Removed.",
-    "deletedDone": "Deleted.",
-    "required": "Required"
-  },
-  "colorPicker": {
-    "area": "Color saturation and brightness",
-    "saturation": "Saturation",
-    "brightness": "Brightness",
-    "hue": "Hue",
-    "open": "Pick a color",
-    "hex": "Hex color",
-    "optionalHex": "Optional hex color",
-    "invalidHex": "Enter a three- or six-digit hex color."
+    "deletedDone": "Deleted."
   },
   "error": {
     "chunkLoadTitle": "Page failed to load",
@@ -397,7 +376,6 @@
     "gpgSignedMessage": "Signed message (clearsign output)",
     "gpgSignedMessagePlaceholder": "-----BEGIN PGP SIGNED MESSAGE-----\n...\n-----END PGP SIGNATURE-----",
     "gpgVerify": "Verify signature",
-    "gpgCopied": "Challenge copied",
     "gpgCopyCommand": "Copy as GPG command",
     "gpgAutoSignTitle": "Sign in browser",
     "gpgPrivateKey": "Private key (armored)",
@@ -910,7 +888,6 @@
     "leave": "Leave",
     "noActiveInvites": "No invite links.",
     "shareableLink": "Shareable link",
-    "copiedExclamation": "Copied!",
     "copyLink": "Copy link",
     "inviteToTeam": "Invite to team",
     "inviteButton": "Create invite link",
@@ -1213,7 +1190,6 @@
     "tokenNamePlaceholder": "e.g. CI deploy script",
     "expiry": "Expiration",
     "generate": "Generate token",
-    "copied": "Copied!",
     "revoke": "Revoke",
     "searchTokensPlaceholder": "Search tokens",
     "name": "Name",
@@ -2888,10 +2864,7 @@
     "system": "System"
   },
   "theme": {
-    "label": "Theme",
-    "system": "System",
-    "light": "Light",
-    "dark": "Dark"
+    "label": "Theme"
   },
   "captcha": {
     "turnstileFailed": "Turnstile verification failed",
@@ -3100,9 +3073,6 @@
     "button": "Search",
     "placeholder": "Search pages and settings…",
     "noResults": "No results for “{{query}}”",
-    "hintMove": "↑ ↓ to move",
-    "hintOpen": "Enter to open",
-    "hintClose": "Esc to close",
     "group": {
       "pages": "Pages",
       "settings": "Settings",

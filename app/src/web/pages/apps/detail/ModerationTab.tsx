@@ -16,14 +16,14 @@ import { useTranslation } from "react-i18next";
 import { type OAuthApp } from "../../../lib/api";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi } from "../../../lib/api-context";
-import { useConfirm } from "../../../lib/useConfirm";
-import { Segmented } from "../../../components/Segmented";
 import {
+  Segmented,
   SettingsBody,
   SettingsCard,
   SettingsFooter,
   SettingsRow,
-} from "../../../components/Settings";
+  useConfirm,
+} from "@siiway/ui-react";
 import { AdminSamlCard } from "../../admin/AdminSamlCard";
 import type { AppFormApi } from "./form";
 

@@ -22,22 +22,22 @@ import { type SiteInvite } from "../../lib/api";
 import { apiErrorText } from "../../lib/apiError";
 import { useApi, useAppOrigin } from "../../lib/api-context";
 import { formatDate } from "../../lib/datetime";
-import { setDocumentPageTitle } from "../../lib/documentTitle";
-import { useConfirm } from "../../lib/useConfirm";
-import { useToastMessage } from "../../lib/useToastMessage";
-import { CopyButton } from "../../components/CopyButton";
 import {
+  BackButton,
+  CopyButton,
+  DetailHeader,
+  SaveFooter,
+  Segmented,
   SettingsBody,
   SettingsCard,
-  SaveFooter,
   SettingsPage,
   SettingsRow,
   SettingsToast,
-} from "../../components/Settings";
-import { Segmented } from "../../components/Segmented";
-import { SkeletonSettingsCard } from "../../components/Skeletons";
+  SkeletonSettingsCard,
+  useConfirm,
+  useToastMessage,
+} from "@siiway/ui-react";
 import { InviteModeBanner } from "./InviteModeBanner";
-import { BackButton, DetailHeader } from "../../components/DetailHeader";
 
 const useStyles = makeStyles({
   muted: { color: tokens.colorNeutralForeground3 },
@@ -116,12 +116,6 @@ export function AdminInviteDetail() {
   });
   const invite = data?.invite;
   const title = invite?.email ?? t("admin.inviteAnyone");
-
-  useEffect(() => {
-    if (!invite) return;
-    setDocumentPageTitle(title);
-    return () => setDocumentPageTitle(null);
-  }, [invite, title]);
 
   // Arriving from the new-invite page: say so once, then drop the flag so a
   // reload doesn't repeat it.

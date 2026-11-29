@@ -14,6 +14,7 @@ import {
   makeStyles,
   tokens,
 } from "@fluentui/react-components";
+import { LoadingPage } from "@siiway/ui-react";
 import {
   CheckmarkCircleRegular,
   CheckmarkRegular,
@@ -32,15 +33,6 @@ import { OAuthConsentHeader } from "../../components/OAuthConsentHeader";
 import { useAuthStore } from "../../store/auth";
 
 const useStyles = makeStyles({
-  page: {
-    minHeight: "100vh",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    background: tokens.colorNeutralBackground1,
-    padding: "16px",
-    boxSizing: "border-box",
-  },
   scopeList: { display: "flex", flexDirection: "column", gap: "8px" },
   scopeItem: {
     display: "flex",
@@ -51,7 +43,6 @@ const useStyles = makeStyles({
   actions: { display: "flex", flexDirection: "column", gap: "8px" },
   divider: {
     borderTop: `1px solid ${tokens.colorNeutralStroke1}`,
-    margin: "0 calc(-1 * var(--auth-card-pad, 40px))",
   },
   center: {
     display: "flex",
@@ -93,17 +84,13 @@ export function DeviceVerify() {
       window.location.pathname + window.location.search,
     )}`;
     navigate(loginUrl, { replace: true });
-    return (
-      <div className={styles.page}>
-        <Spinner size="large" />
-      </div>
-    );
+    return <LoadingPage />;
   }
 
   // Step 1 — no code yet: prompt for it.
   if (!userCode) {
     return (
-      <AuthShell maxWidth={440} cardGap={24}>
+      <AuthShell maxWidth={440} gap={24}>
         <Title2>{t("oauth.device.title")}</Title2>
         <Text>{t("oauth.device.enterCodePrompt")}</Text>
         <Input
@@ -129,17 +116,13 @@ export function DeviceVerify() {
   }
 
   if (isLoading) {
-    return (
-      <div className={styles.page}>
-        <Spinner size="large" />
-      </div>
-    );
+    return <LoadingPage />;
   }
 
   // Decision already made this session, or the code was invalid/expired.
   if (decision === "approved") {
     return (
-      <AuthShell maxWidth={440} cardGap={24}>
+      <AuthShell maxWidth={440} gap={24}>
         <div className={styles.center}>
           <CheckmarkCircleRegular
             fontSize={48}
@@ -153,7 +136,7 @@ export function DeviceVerify() {
   }
   if (decision === "denied") {
     return (
-      <AuthShell maxWidth={440} cardGap={24}>
+      <AuthShell maxWidth={440} gap={24}>
         <div className={styles.center}>
           <DismissCircleRegular
             fontSize={48}
@@ -168,7 +151,7 @@ export function DeviceVerify() {
 
   if (error || !data) {
     return (
-      <AuthShell maxWidth={440} cardGap={24}>
+      <AuthShell maxWidth={440} gap={24}>
         <div className={styles.center}>
           <DismissCircleRegular
             fontSize={48}
@@ -210,7 +193,7 @@ export function DeviceVerify() {
   };
 
   return (
-    <AuthShell maxWidth={440} cardGap={24}>
+    <AuthShell maxWidth={440} gap={24}>
       <>
         <Title2>{t("oauth.device.title")}</Title2>
         {user && <OAuthConsentHeader app={data.app} user={user} />}

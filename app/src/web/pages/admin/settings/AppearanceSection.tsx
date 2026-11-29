@@ -2,13 +2,13 @@
 
 import { Textarea, tokens } from "@fluentui/react-components";
 import { useTranslation } from "react-i18next";
-import { ColorPickerInput } from "../../../components/ColorPickerInput";
-import { Segmented } from "../../../components/Segmented";
 import {
+  ColorPickerInput,
+  Segmented,
   SettingsBody,
   SettingsCard,
   SettingsRow,
-} from "../../../components/Settings";
+} from "@siiway/ui-react";
 import { type SectionProps } from "./shared";
 
 export function AppearanceSection({ draft }: SectionProps) {

@@ -12,16 +12,10 @@ import {
   Spinner,
   Checkbox,
   Text,
-  Tooltip,
   tokens,
 } from "@fluentui/react-components";
-import { Select } from "../../../components/Select";
-import {
-  CheckmarkRegular,
-  CopyRegular,
-  LinkRegular,
-  MailRegular,
-} from "@fluentui/react-icons";
+import { Select, CopyButton } from "@siiway/ui-react";
+import { LinkRegular, MailRegular } from "@fluentui/react-icons";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -72,7 +66,6 @@ export function InviteDialog({
   const [allowsRegistration, setAllowsRegistration] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createdLink, setCreatedLink] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   const groupsQuery = useQuery({
     queryKey: ["team-groups", teamId],
     queryFn: () => api.listTeamGroups(teamId),
@@ -95,7 +88,6 @@ export function InviteDialog({
     setAllowExistingMembers(false);
     setAllowsRegistration(false);
     setCreatedLink(null);
-    setCopied(false);
     setCreating(false);
   };
 
@@ -150,13 +142,6 @@ export function InviteDialog({
     }
   };
 
-  const handleCopy = async () => {
-    if (!createdLink) return;
-    await navigator.clipboard.writeText(createdLink);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger disableButtonEnhancement>
@@ -193,24 +178,13 @@ export function InviteDialog({
                     onFocus={(e) => e.currentTarget.select()}
                     style={{ flex: 1, fontFamily: "monospace" }}
                   />
-                  <Tooltip
-                    content={
-                      copied
-                        ? t("teams.copiedExclamation")
-                        : t("teams.copyLink")
-                    }
-                    relationship="label"
+                  <CopyButton
+                    text={createdLink}
+                    appearance="primary"
+                    size="medium"
                   >
-                    <Button
-                      appearance={copied ? "subtle" : "primary"}
-                      icon={copied ? <CheckmarkRegular /> : <CopyRegular />}
-                      onClick={handleCopy}
-                    >
-                      {copied
-                        ? t("teams.copiedExclamation")
-                        : t("teams.copyLink")}
-                    </Button>
-                  </Tooltip>
+                    {t("teams.copyLink")}
+                  </CopyButton>
                 </div>
               </div>
             ) : (

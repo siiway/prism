@@ -21,7 +21,6 @@ import {
 import {
   ArrowUploadRegular,
   CodeRegular,
-  CopyRegular,
   KeyMultipleRegular,
   LockClosedRegular,
 } from "@fluentui/react-icons";
@@ -43,7 +42,7 @@ import { apiErrorText } from "../lib/apiError";
 import { useApi } from "../lib/api-context";
 import { AuthShell } from "../components/AuthShell";
 import { Captcha } from "../components/Captcha";
-import { PasswordInput } from "../components/PasswordInput";
+import { PasswordInput, CopyButton } from "@siiway/ui-react";
 import type { CaptchaValue } from "../components/Captcha";
 import { ProviderButton } from "../components/ProviderButton";
 import { useAuthStore } from "../store/auth";
@@ -487,29 +486,13 @@ export function Login() {
                   gap: 2,
                 }}
               >
-                <Tooltip content={t("security.gpgCopied")} relationship="label">
-                  <Button
-                    appearance="transparent"
-                    icon={<CopyRegular />}
-                    size="small"
-                    onClick={() =>
-                      navigator.clipboard.writeText(gpgChallengeText)
-                    }
-                  />
-                </Tooltip>
-                <Tooltip
-                  content={t("security.gpgCopyCommand")}
-                  relationship="label"
-                >
-                  <Button
-                    appearance="transparent"
-                    icon={<CodeRegular />}
-                    size="small"
-                    onClick={() =>
-                      navigator.clipboard.writeText(getGpgCommand())
-                    }
-                  />
-                </Tooltip>
+                <CopyButton text={gpgChallengeText} appearance="transparent" />
+                <CopyButton
+                  text={getGpgCommand}
+                  label={t("security.gpgCopyCommand")}
+                  icon={<CodeRegular />}
+                  appearance="transparent"
+                />
               </div>
             </div>
 

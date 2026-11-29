@@ -11,14 +11,14 @@ import {
 import { ArrowDownRegular, ArrowUpRegular } from "@fluentui/react-icons";
 import { useTranslation } from "react-i18next";
 import { type SiteConfig, type CaptchaProvider } from "../../../types";
-import { PasswordInput } from "../../../components/PasswordInput";
-import { Segmented } from "../../../components/Segmented";
-import { Select } from "../../../components/Select";
 import {
+  PasswordInput,
+  Segmented,
+  Select,
   SettingsBody,
   SettingsCard,
   SettingsRow,
-} from "../../../components/Settings";
+} from "@siiway/ui-react";
 import { useSettingsStyles } from "./styles";
 import { NumberInput } from "./fields";
 import { useSettingRows, type SectionProps } from "./shared";

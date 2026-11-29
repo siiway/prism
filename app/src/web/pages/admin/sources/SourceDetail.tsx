@@ -10,25 +10,26 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import { DeleteRegular } from "@fluentui/react-icons";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi } from "../../../lib/api-context";
-import { setDocumentPageTitle } from "../../../lib/documentTitle";
-import { useConfirm } from "../../../lib/useConfirm";
-import { useToastMessage } from "../../../lib/useToastMessage";
 import {
+  BackButton,
+  DetailHeader,
+  SaveFooter,
+  Segmented,
   SettingsBody,
   SettingsCard,
-  SaveFooter,
   SettingsPage,
   SettingsRow,
   SettingsToast,
-} from "../../../components/Settings";
-import { Segmented } from "../../../components/Segmented";
-import { SkeletonSettingsCard } from "../../../components/Skeletons";
+  SkeletonSettingsCard,
+  useConfirm,
+  useToastMessage,
+} from "@siiway/ui-react";
 import {
   ButtonFields,
   CredentialFields,
@@ -47,7 +48,6 @@ import {
   type Section,
   type SourceForm,
 } from "./sourceForm";
-import { BackButton, DetailHeader } from "../../../components/DetailHeader";
 
 const useStyles = makeStyles({
   muted: { color: tokens.colorNeutralForeground3 },
@@ -72,12 +72,6 @@ export function SourceDetail() {
     retry: false,
   });
   const source = data?.source;
-
-  useEffect(() => {
-    if (!source?.name) return;
-    setDocumentPageTitle(source.name);
-    return () => setDocumentPageTitle(null);
-  }, [source?.name]);
 
   // Unsaved edits on top of the server copy.
   const [edits, setEdits] = useState<SourceForm | null>(null);

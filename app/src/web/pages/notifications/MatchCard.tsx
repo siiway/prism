@@ -21,7 +21,7 @@ import {
   printRuleExpression,
   type ExprError,
 } from "../../../shared/ruleExpression";
-import { SettingsCard } from "../../components/Settings";
+import { SettingsCard } from "@siiway/ui-react";
 import { ExpressionBuilder } from "./ExpressionBuilder";
 import {
   exprToGroups,

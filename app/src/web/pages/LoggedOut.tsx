@@ -5,7 +5,7 @@
 import { makeStyles, tokens } from "@fluentui/react-components";
 import { useTranslation } from "react-i18next";
 import { SignOutRegular } from "@fluentui/react-icons";
-import { StatusPage } from "../components/StatusPage";
+import { StatusPage } from "@siiway/ui-react";
 
 const useStyles = makeStyles({
   icon: { fontSize: "48px", color: tokens.colorNeutralForeground3 },

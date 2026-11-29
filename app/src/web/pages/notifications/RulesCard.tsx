@@ -19,7 +19,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { NotificationRulesetRule } from "../../lib/api";
-import { SettingsCard, SettingsEmpty } from "../../components/Settings";
+import { SettingsCard, SettingsEmpty } from "@siiway/ui-react";
 import type { Destination } from "./destinations";
 import { actionSummary, ruleExpressionText } from "./ruleEdit";
 import { NARROW, useNotificationStyles } from "./styles";

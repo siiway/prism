@@ -10,6 +10,8 @@
         "@fluentui/react-components": "^9.75.0",
         "@fluentui/react-icons": "^2.0.345",
         "@noble/post-quantum": "^0.7.1",
+        "@siiway/ui-core": "^0.2.0",
+        "@siiway/ui-react": "^0.2.0",
         "@simplewebauthn/browser": "^14.0.0",
         "@simplewebauthn/server": "^14.0.3",
         "@tanstack/react-query": "^5.105.1",
@@ -530,6 +532,10 @@
     "@rolldown/binding-win32-x64-msvc": ["@rolldown/binding-win32-x64-msvc@1.2.16", "", { "os": "win32", "cpu": "x64" }, "sha512-1lv1KvX0Z871zfk7vw+dnXMMnHNyDwMzWG8Kv3HxDXMOhzCX4SHc7HK319fInP0i+0p9D8brkfzL7pJOaGl+tw=="],
 
     "@rolldown/pluginutils": ["@rolldown/pluginutils@1.0.1", "", {}, "sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw=="],
+
+    "@siiway/ui-core": ["@siiway/ui-core@0.2.0", "", {}, "sha512-F1Q4WJ6N5DKk7/6dEBfgGUQ2DE+WHlPcujAnZXxG9iV5kAjcO/264bYhTgAPfBbH5iBp9Z6Dj3CivrLxWJMPjw=="],
+
+    "@siiway/ui-react": ["@siiway/ui-react@0.2.0", "", { "dependencies": { "@siiway/ui-core": "0.2.0" }, "peerDependencies": { "@fluentui/react-components": "^9.73.0", "@fluentui/react-icons": "^2.0.300", "react": "^18.3.0 || ^19.0.0", "react-dom": "^18.3.0 || ^19.0.0" } }, "sha512-jB3EGF8DX5kKwYl3Z1V63KccgMmSs51lHJ7Pz9gMdCuX98akj0z9Syb51X7JNdyZWnGNBSUr/OnZZuPz9zVnbg=="],
 
     "@simplewebauthn/browser": ["@simplewebauthn/browser@14.0.0", "", {}, "sha512-1odWVqeEBTl7lJ9zMKLEsmTlnyrDO5iRcTvfMKKk1WThUnp/i8JJdffdj2icP+tty159s4PgwE3BiMoEW9NFow=="],
 

@@ -4,7 +4,7 @@
 
 import { Field, Input, makeStyles } from "@fluentui/react-components";
 import { useTranslation } from "react-i18next";
-import { Select } from "../../components/Select";
+import { Select } from "@siiway/ui-react";
 import { ALL_EVENT_KEYS, EVENT_GROUPS } from "./catalog";
 import { FIELD_LABEL_KEYS, valueChoices } from "./ruleFields";
 import type { Sample } from "./sample";
