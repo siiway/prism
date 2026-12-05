@@ -10,8 +10,9 @@ export const RULE_NAME_MAX_LENGTH = 64;
 export const SAML_PROFILE_NAME_MAX_LENGTH = 64;
 
 /** A TOTP code is six digits; a backup code is eight hex digits. Both may be
- *  typed with spaces or an optional hyphen, so this bounds the raw input. */
-export const TWO_FACTOR_CODE_MAX_LENGTH = 11;
+ *  typed with a separator between characters, so this bounds the raw input
+ *  ("1 2 3 4 5 6", "a b c d e f 1 2") rather than the digits themselves. */
+export const TWO_FACTOR_CODE_MAX_LENGTH = 16;
 
 /** True when `code` is a six-digit TOTP code or an eight-hex-digit backup code,
  *  ignoring spaces and hyphens. The Worker normalises the same way. */

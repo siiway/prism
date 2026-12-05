@@ -4,11 +4,27 @@ import { Hono } from "hono";
 import authRoutes from "../src/worker/routes/auth";
 import { hashPassword } from "../src/worker/lib/crypto";
 import { matchTotpCounter } from "../src/worker/lib/totp";
-import { isTwoFactorCode } from "../src/shared/limits";
+import {
+  isTwoFactorCode,
+  TWO_FACTOR_CODE_MAX_LENGTH,
+} from "../src/shared/limits";
 import { d1, executionCtx, MemoryKv, migratedDatabase } from "./setup/d1";
+
+const SECRET = "JBSWY3DPEHPK3PXP";
 
 let sqlite: Database;
 let app: Hono;
+
+/** A six-digit code the authenticator's current window does not produce.
+ *  Chosen at test time rather than hardcoded, so a clock-dependent match
+ *  cannot turn the wrong-code test into a successful login. */
+async function wrongCode(): Promise<string> {
+  for (let i = 0; i < 20; i++) {
+    const candidate = String(i).padStart(6, "0");
+    if ((await matchTotpCounter(candidate, SECRET)) === null) return candidate;
+  }
+  throw new Error("every candidate matched the current window");
+}
 
 beforeEach(async () => {
   sqlite = migratedDatabase();
@@ -19,11 +35,8 @@ beforeEach(async () => {
     [await hashPassword("correct-horse"), now, now],
   );
   sqlite.run(
-    "INSERT INTO totp_authenticators (id, user_id, secret, enabled, created_at, last_used_counter) VALUES ('t1', 'alice', 'JBSWY3DPEHPK3PXP', 1, 0, ?)",
-    // Retire every time step this authenticator could ever accept, so the
-    // submitted code cannot accidentally be the one the current window
-    // produces and turn this into a successful login.
-    [Number.MAX_SAFE_INTEGER],
+    "INSERT INTO totp_authenticators (id, user_id, secret, enabled, created_at) VALUES ('t1', 'alice', ?, 1, 0)",
+    [SECRET],
   );
   app = new Hono();
   app.route("/api/auth", authRoutes);
@@ -49,14 +62,21 @@ function login(body: Record<string, unknown>) {
 }
 
 describe("login TOTP errors", () => {
-  test("asks for a code first", async () => {
+  test("asks for a code first, without signing anyone in", async () => {
     const res = await login({ password: "correct-horse" });
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ totp_required: true });
+    expect(await res.json()).toEqual({
+      error: "totp_required",
+      totp_required: true,
+    });
+    expect(sqlite.query("SELECT id FROM sessions").get()).toBeNull();
   });
 
   test("a wrong code reports totp_invalid, not invalid_credentials", async () => {
-    const res = await login({ password: "correct-horse", totp_code: "000000" });
+    const res = await login({
+      password: "correct-horse",
+      totp_code: await wrongCode(),
+    });
     expect(res.status).toBe(401);
     expect(await res.json()).toEqual({ error: "totp_invalid" });
     expect(sqlite.query("SELECT id FROM sessions").get()).toBeNull();
@@ -69,6 +89,11 @@ describe("isTwoFactorCode", () => {
     expect(isTwoFactorCode("123 456")).toBe(true);
     expect(isTwoFactorCode("abcd-ef12")).toBe(true);
     expect(isTwoFactorCode("ABCD EF12")).toBe(true);
+    // Character-by-character spacing must fit TWO_FACTOR_CODE_MAX_LENGTH.
+    expect(isTwoFactorCode("a b c d e f 1 2")).toBe(true);
+    expect("a b c d e f 1 2".length).toBeLessThanOrEqual(
+      TWO_FACTOR_CODE_MAX_LENGTH,
+    );
   });
 
   test("refuses input neither shape matches", () => {
