@@ -8,6 +8,9 @@ import {
   Badge,
   Button,
   Image,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
   Spinner,
   Tooltip,
   makeStyles,
@@ -198,7 +201,12 @@ export function Connections() {
     queryKey: ["connections", "providers"],
     queryFn: api.listConnectionsWithProviders,
   });
-  const { data: site, isLoading: siteLoading } = useQuery({
+  const {
+    data: site,
+    isLoading: siteLoading,
+    isError: siteError,
+    refetch: refetchSite,
+  } = useQuery({
     queryKey: ["site"],
     queryFn: api.site,
     staleTime: 60_000,
@@ -343,6 +351,9 @@ export function Connections() {
   const linkedGroups = slugs.map((slug) => ({
     slug,
     ...providerInfo(slug),
+    // When /api/site failed, absence from `providers` says nothing about the
+    // source: it is unknown, not disabled. The warning above offers a retry.
+    statusKnown: !siteError,
     conns: connections.filter((c) => c.provider === slug),
   }));
 
@@ -354,6 +365,23 @@ export function Connections() {
         style={{ marginBottom: 0 }}
       />
       <SettingsToast message={message} />
+
+      {/* Without the provider list we can't tell an enabled source from a
+          disabled one, so say so rather than marking every group disabled. */}
+      {siteError && (
+        <MessageBar intent="warning">
+          <MessageBarBody>
+            {t("connections.providersUnavailable")}
+          </MessageBarBody>
+          <MessageBarActions
+            containerAction={
+              <Button size="small" onClick={() => void refetchSite()}>
+                {t("common.retry")}
+              </Button>
+            }
+          />
+        </MessageBar>
+      )}
 
       {isLoading && <SkeletonSettingsCard rows={4} />}
 
@@ -403,27 +431,31 @@ export function Connections() {
               />
             );
             // A disabled source refuses connectionBegin, so it gets no link
-            // action — only the accounts already linked through it.
-            const linkButton = g.enabled ? (
-              <Button
-                size="small"
-                disabled={busy !== null}
-                onClick={() => void connect(g.slug)}
-              >
-                {busy === `connect:${g.slug}` ? (
-                  <Spinner size="tiny" />
-                ) : g.conns.length > 0 ? (
-                  t("connections.linkAnother")
-                ) : (
-                  t("connections.linkAction")
-                )}
-              </Button>
-            ) : undefined;
+            // action — only the accounts already linked through it. While the
+            // provider list is unavailable the source's status is unknown, and
+            // the action is offered so a failed start can be caught and the
+            // list refreshed.
+            const linkButton =
+              g.enabled || !g.statusKnown ? (
+                <Button
+                  size="small"
+                  disabled={busy !== null}
+                  onClick={() => void connect(g.slug)}
+                >
+                  {busy === `connect:${g.slug}` ? (
+                    <Spinner size="tiny" />
+                  ) : g.conns.length > 0 ? (
+                    t("connections.linkAnother")
+                  ) : (
+                    t("connections.linkAction")
+                  )}
+                </Button>
+              ) : undefined;
             return (
               <Fragment key={g.slug}>
                 <SettingsSubhead icon={providerIcon} action={linkButton}>
                   {g.name}
-                  {!g.enabled && (
+                  {g.statusKnown && !g.enabled && (
                     <Badge appearance="tint" color="warning" size="small">
                       {t("connections.providerDisabled")}
                     </Badge>

@@ -1176,6 +1176,7 @@
     "setupStep3": "之后用户就可以在这里关联该账号，并用它登录。",
     "linkedTitle": "已关联的账号",
     "linkedDesc": "关联任一提供方的账号后，即可用它登录。",
+    "providersUnavailable": "无法加载登录方式列表，关联按钮的状态可能不是最新的。",
     "linkAction": "关联",
     "linkAnother": "再关联一个",
     "disconnectConfirm": "断开 {{name}}（{{provider}}）？",

@@ -58,7 +58,13 @@ async function listConnections(query = "?providers=1") {
     executionCtx,
   );
   return (await res.json()) as {
-    connections: Array<{ provider: string }>;
+    connections: Array<{
+      id: string;
+      provider: string;
+      provider_user_id: string;
+      profile: unknown;
+      connected_at: number;
+    }>;
     providers?: Array<{
       slug: string;
       name: string;
@@ -82,7 +88,13 @@ describe("listing a user's connections", () => {
 
     const body = await listConnections();
     expect(body.connections).toEqual([
-      expect.objectContaining({ provider: "github-work" }),
+      {
+        id: "c1",
+        provider: "github-work",
+        provider_user_id: "gh-1",
+        profile: {},
+        connected_at: 0,
+      },
     ]);
     expect(body.providers).toEqual([
       {
@@ -106,7 +118,15 @@ describe("listing a user's connections", () => {
     );
 
     const body = await listConnections("");
-    expect(body.connections).toHaveLength(1);
+    expect(body.connections).toEqual([
+      {
+        id: "c1",
+        provider: "github-work",
+        provider_user_id: "gh-1",
+        profile: {},
+        connected_at: 0,
+      },
+    ]);
     expect(body.providers).toBeUndefined();
   });
 });
