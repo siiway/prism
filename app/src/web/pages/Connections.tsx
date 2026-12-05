@@ -253,11 +253,13 @@ export function Connections() {
       });
       window.location.assign(redirect);
     } catch (err) {
-      // The source may have been turned off since this page loaded its
-      // provider list. Re-read it so the button that cannot work goes away.
+      // The source may have been turned off or deleted since this page loaded
+      // its lists. Re-read both so a button that cannot work goes away: the
+      // source rows come with the connections query, not /api/site.
       if (err instanceof ApiError && err.code === "provider_unavailable") {
         void qc.invalidateQueries({ queryKey: ["site"] });
-        showMsg("error", t("connections.providerDisabled"));
+        void qc.invalidateQueries({ queryKey: ["connections"] });
+        showMsg("error", t("connections.providerUnavailable"));
       } else {
         showMsg(
           "error",
@@ -322,10 +324,9 @@ export function Connections() {
 
   const providers = site?.enabled_providers ?? [];
   const connections = connectionsData?.connections ?? [];
-  // Accounts linked through a provider an admin has since turned off still
-  // exist; they're listed so they can be seen and disconnected, using the
-  // name and icon the source had rather than its slug.
-  const disabledSources = connectionsData?.providers ?? [];
+  // Sources read alongside the connections, enabled or not: a connection
+  // outlives its source being switched off, and the page still has to name
+  // and illustrate the provider it came from rather than showing its slug.
   const slugs = [
     ...providers.map((p) => p.slug),
     ...new Set(
@@ -336,6 +337,7 @@ export function Connections() {
   ];
   const providerInfo = (slug: string) => {
     const p = providers.find((x) => x.slug === slug);
+    const row = connectionsData?.providers?.find((x) => x.slug === slug);
     if (p)
       return {
         name: p.name,
@@ -343,35 +345,37 @@ export function Connections() {
         logo: p.icon_proxied_url ?? null,
         invertOnDark: p.icon_invert_on_dark ?? false,
         enabled: true,
-        found: true,
+        row,
       };
-    const off = disabledSources.find((x) => x.slug === slug);
     return {
-      name: off?.name ?? slug,
-      type: off?.provider,
-      logo: off?.icon_proxied_url ?? null,
-      invertOnDark: off?.icon_invert_on_dark ?? false,
-      // Only a source the lookup returned but /api/site did not list is
-      // known to be disabled. One missing from both was never looked up,
-      // so its status is unknown and the group must not claim otherwise.
-      enabled: false,
-      found: !!off,
+      name: row?.name ?? slug,
+      type: row?.provider,
+      logo: row?.icon_proxied_url ?? null,
+      invertOnDark: row?.icon_invert_on_dark ?? false,
+      // /api/site did not list it, but that response can be a minute stale:
+      // the row read just now is the fresher word on whether it is on.
+      enabled: row?.enabled ?? false,
+      row,
     };
   };
   const linkedGroups = slugs.map((slug) => {
     const info = providerInfo(slug);
-    // Disabled means positively established: /api/site loaded and did not
-    // list the source, and either its metadata row exists (turned off) or the
-    // lookup finished without it (deleted). Anything less is unknown, and an
+    // The source's state, each only once it is positively established.
+    // A row that says enabled beats a stale /api/site; a row that says
+    // disabled, or a complete lookup that found no row at all (the source
+    // was deleted), settles it as off. Until then it is unknown, and an
     // unknown source keeps its link button so a stale page can still try.
-    const disabled =
-      !info.enabled &&
-      !siteError &&
-      (info.found || !!connectionsData?.sources_complete);
+    const state: "on" | "off" | "deleted" | "unknown" = info.enabled
+      ? "on"
+      : info.row
+        ? "off"
+        : siteError || !connectionsData?.sources_complete
+          ? "unknown"
+          : "deleted";
     return {
       slug,
       ...info,
-      disabled,
+      state,
       conns: connections.filter((c) => c.provider === slug),
       connsKnown: !connsError,
     };
@@ -473,31 +477,38 @@ export function Connections() {
             );
             // A disabled source refuses connectionBegin, so it gets no link
             // action — only the accounts already linked through it. While the
-            // provider list is unavailable the source's status is unknown, and
-            // the action is offered so a failed start can be caught and the
-            // list refreshed.
-            const linkButton = !g.disabled ? (
-              <Button
-                size="small"
-                disabled={busy !== null}
-                onClick={() => void connect(g.slug)}
-              >
-                {busy === `connect:${g.slug}` ? (
-                  <Spinner size="tiny" />
-                ) : g.conns.length > 0 ? (
-                  t("connections.linkAnother")
-                ) : (
-                  t("connections.linkAction")
-                )}
-              </Button>
-            ) : undefined;
+            // A source known to be off or deleted refuses connectionBegin, so
+            // it gets no link action — only the accounts already linked
+            // through it. An unknown one keeps the button so a stale page can
+            // still try, and a failed start refreshes both lists.
+            const linkButton =
+              g.state !== "off" && g.state !== "deleted" ? (
+                <Button
+                  size="small"
+                  disabled={busy !== null}
+                  onClick={() => void connect(g.slug)}
+                >
+                  {busy === `connect:${g.slug}` ? (
+                    <Spinner size="tiny" />
+                  ) : g.conns.length > 0 ? (
+                    t("connections.linkAnother")
+                  ) : (
+                    t("connections.linkAction")
+                  )}
+                </Button>
+              ) : undefined;
             return (
               <Fragment key={g.slug}>
                 <SettingsSubhead icon={providerIcon} action={linkButton}>
                   {g.name}
-                  {g.disabled && (
+                  {g.state === "off" && (
                     <Badge appearance="tint" color="warning" size="small">
                       {t("connections.providerDisabled")}
+                    </Badge>
+                  )}
+                  {g.state === "deleted" && (
+                    <Badge appearance="tint" color="warning" size="small">
+                      {t("connections.providerDeleted")}
                     </Badge>
                   )}
                 </SettingsSubhead>

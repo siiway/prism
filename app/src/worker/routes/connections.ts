@@ -420,7 +420,7 @@ app.get("/", requireAuth, async (c) => {
   // the accounts stay listed and disconnectable regardless.
   const sources: Pick<
     OAuthSourceRow,
-    "slug" | "name" | "provider" | "icon_url" | "show_icon"
+    "slug" | "name" | "provider" | "icon_url" | "show_icon" | "enabled"
   >[] = [];
   // False when a chunk failed: the sources it covered are then unknown rather
   // than absent, and the page must not label them disabled.
@@ -428,17 +428,22 @@ app.get("/", requireAuth, async (c) => {
   for (let i = 0; i < slugs.length; i += SOURCE_LOOKUP_CHUNK) {
     const chunk = slugs.slice(i, i + SOURCE_LOOKUP_CHUNK);
     const rows = await c.env.DB.prepare(
-      `SELECT slug, name, provider, icon_url, show_icon FROM oauth_sources
+      `SELECT slug, name, provider, icon_url, show_icon, enabled FROM oauth_sources
         WHERE slug IN (${chunk.map(() => "?").join(", ")})`,
     )
       .bind(...chunk)
       .all<
         Pick<
           OAuthSourceRow,
-          "slug" | "name" | "provider" | "icon_url" | "show_icon"
+          "slug" | "name" | "provider" | "icon_url" | "show_icon" | "enabled"
         >
       >()
-      .catch(() => null);
+      .catch((err) => {
+        // Partial response, but not a silent one: this is the only trace
+        // that a chunk of source metadata went missing.
+        console.error("[connections] source lookup failed:", err);
+        return null;
+      });
     if (rows) sources.push(...rows.results);
     else sourcesComplete = false;
   }
@@ -462,6 +467,9 @@ app.get("/", requireAuth, async (c) => {
         !s.icon_url &&
         resolved !== null &&
         isMonochromeDarkProvider(s.provider),
+      // Read from the row rather than inferred from /api/site, which may be
+      // a minute stale.
+      enabled: s.enabled === 1,
     });
   }
 

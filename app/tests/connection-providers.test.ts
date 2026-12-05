@@ -71,6 +71,7 @@ async function listConnections(query = "?providers=1") {
       provider: string;
       icon_proxied_url: string;
       icon_invert_on_dark: boolean;
+      enabled: boolean;
     }>;
     sources_complete?: boolean;
   };
@@ -104,9 +105,26 @@ describe("listing a user's connections", () => {
         provider: "github",
         icon_proxied_url: "/provider-icons/github.svg",
         icon_invert_on_dark: true,
+        enabled: false,
       },
     ]);
     expect(body.sources_complete).toBe(true);
+  });
+
+  test("reads a source's own enabled flag, whatever /api/site said", async () => {
+    sqlite.run(
+      `INSERT INTO oauth_sources (id, slug, provider, name, client_id, client_secret, enabled, created_at)
+       VALUES ('o1', 'github-work', 'github', 'GitHub (Work)', 'id', 'secret', 1, 0)`,
+    );
+    sqlite.run(
+      `INSERT INTO social_connections (id, user_id, provider, provider_user_id, access_token, profile_data, connected_at)
+       VALUES ('c1', 'alice', 'github-work', 'gh-1', 'token', '{}', 0)`,
+    );
+
+    const body = await listConnections();
+    expect(body.providers).toEqual([
+      expect.objectContaining({ slug: "github-work", enabled: true }),
+    ]);
   });
 
   test("leaves the display metadata out when it is not asked for", async () => {

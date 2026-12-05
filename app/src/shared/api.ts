@@ -1231,6 +1231,9 @@ export interface SocialConnectionProvider {
   provider: string;
   icon_proxied_url: string | null;
   icon_invert_on_dark?: boolean;
+  /** From the source row itself, so a source enabled after /api/site was
+   *  cached is not reported as off. */
+  enabled: boolean;
 }
 
 export interface OAuthAuthorizeInfo {

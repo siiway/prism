@@ -1170,6 +1170,8 @@
     "noProvidersAdminDesc": "Let people sign in with an account they already have, like GitHub or Google, and link it here.",
     "setUpProviders": "Set up providers",
     "providerDisabled": "Turned off by admin",
+    "providerDeleted": "Removed by admin",
+    "providerUnavailable": "This sign-in provider is no longer available.",
     "noProvidersAdminTitle": "Set up a sign-in provider",
     "setupStep1": "Register an OAuth app with the provider, such as GitHub or Google.",
     "setupStep2": "Add its client ID and secret under Admin panel → OAuth sources.",

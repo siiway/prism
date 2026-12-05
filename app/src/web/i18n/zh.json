@@ -1170,6 +1170,8 @@
     "noProvidersAdminDesc": "让用户使用已有账号（如 GitHub、Google）登录，并在这里关联。",
     "setUpProviders": "配置登录方式",
     "providerDisabled": "已被管理员关闭",
+    "providerDeleted": "已被管理员移除",
+    "providerUnavailable": "此登录方式已不可用。",
     "noProvidersAdminTitle": "设置登录方式",
     "setupStep1": "在 GitHub、Google 等平台注册一个 OAuth 应用。",
     "setupStep2": "在 管理面板 → OAuth 来源 中填写它的客户端 ID 和密钥。",
