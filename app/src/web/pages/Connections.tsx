@@ -360,16 +360,20 @@ export function Connections() {
   };
   const linkedGroups = slugs.map((slug) => {
     const info = providerInfo(slug);
+    // Disabled means positively established: /api/site loaded and did not
+    // list the source, and either its metadata row exists (turned off) or the
+    // lookup finished without it (deleted). Anything less is unknown, and an
+    // unknown source keeps its link button so a stale page can still try.
+    const disabled =
+      !info.enabled &&
+      !siteError &&
+      (info.found || !!connectionsData?.sources_complete);
     return {
       slug,
       ...info,
-      // When either list failed to load, absence says nothing about the
-      // source: it is unknown, not disabled. The warning above offers a retry.
-      statusKnown:
-        !siteError &&
-        !connsError &&
-        (info.enabled || (info.found && connectionsData?.sources_complete)),
+      disabled,
       conns: connections.filter((c) => c.provider === slug),
+      connsKnown: !connsError,
     };
   });
 
@@ -418,9 +422,11 @@ export function Connections() {
 
       {isLoading && <SkeletonSettingsCard rows={4} />}
 
-      {/* Nothing to link. An admin can fix that, so they get the steps;
-          everyone else learns why the page is empty. */}
+      {/* Nothing to link — but only say so when both lists actually loaded;
+          otherwise the error bars above explain the empty page. */}
       {!isLoading &&
+        !siteError &&
+        !connsError &&
         slugs.length === 0 &&
         (isAdmin ? (
           <GetStartedPanel
@@ -449,9 +455,9 @@ export function Connections() {
           />
         ))}
 
-      {/* With the connections list unavailable, "Not connected" would be a
-          claim the page cannot make; the error bar above has the retry. */}
-      {!isLoading && !connsError && slugs.length > 0 && (
+      {/* The accounts may be unknown, but a provider from /api/site is known
+          enabled, and its link button does not depend on that list. */}
+      {!isLoading && slugs.length > 0 && (
         <SettingsCard
           id="linked"
           title={t("connections.linkedTitle")}
@@ -470,33 +476,32 @@ export function Connections() {
             // provider list is unavailable the source's status is unknown, and
             // the action is offered so a failed start can be caught and the
             // list refreshed.
-            const linkButton =
-              g.enabled || !g.statusKnown ? (
-                <Button
-                  size="small"
-                  disabled={busy !== null}
-                  onClick={() => void connect(g.slug)}
-                >
-                  {busy === `connect:${g.slug}` ? (
-                    <Spinner size="tiny" />
-                  ) : g.conns.length > 0 ? (
-                    t("connections.linkAnother")
-                  ) : (
-                    t("connections.linkAction")
-                  )}
-                </Button>
-              ) : undefined;
+            const linkButton = !g.disabled ? (
+              <Button
+                size="small"
+                disabled={busy !== null}
+                onClick={() => void connect(g.slug)}
+              >
+                {busy === `connect:${g.slug}` ? (
+                  <Spinner size="tiny" />
+                ) : g.conns.length > 0 ? (
+                  t("connections.linkAnother")
+                ) : (
+                  t("connections.linkAction")
+                )}
+              </Button>
+            ) : undefined;
             return (
               <Fragment key={g.slug}>
                 <SettingsSubhead icon={providerIcon} action={linkButton}>
                   {g.name}
-                  {g.statusKnown && !g.enabled && (
+                  {g.disabled && (
                     <Badge appearance="tint" color="warning" size="small">
                       {t("connections.providerDisabled")}
                     </Badge>
                   )}
                 </SettingsSubhead>
-                {g.conns.length === 0 && (
+                {g.connsKnown && g.conns.length === 0 && (
                   <SettingsEmpty>{t("connections.notConnected")}</SettingsEmpty>
                 )}
                 {g.conns.map((conn) => {
