@@ -399,7 +399,7 @@ app.post("/login", async (c) => {
           { user_id: user.id },
         ).catch(() => {}),
       );
-      return c.json({ error: "invalid_credentials" }, 401);
+      return c.json({ error: "totp_invalid" }, 401);
     }
   }
 

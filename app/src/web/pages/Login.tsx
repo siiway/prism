@@ -48,6 +48,10 @@ import type { CaptchaValue } from "../components/Captcha";
 import { ProviderButton } from "../components/ProviderButton";
 import { useAuthStore } from "../store/auth";
 import type { SessionUser } from "../lib/api";
+import {
+  isTwoFactorCode,
+  TWO_FACTOR_CODE_MAX_LENGTH,
+} from "../../shared/limits";
 
 const useStyles = makeStyles({
   form: { display: "flex", flexDirection: "column", gap: "12px" },
@@ -76,6 +80,7 @@ export function Login() {
   const identifierRef = useRef<HTMLInputElement>(null);
   const [password, setPassword] = useState("");
   const [totpCode, setTotpCode] = useState("");
+  const [totpCodeError, setTotpCodeError] = useState("");
   const [totpRequired, setTotpRequired] = useState(false);
   // Which sign-in method is waiting on the shared 2FA prompt.
   const [totpFlow, setTotpFlow] = useState<"password" | "gpg">("password");
@@ -145,6 +150,10 @@ export function Login() {
     // to whichever one asked for it.
     if (totpRequired && totpFlow === "gpg") {
       await handleGpgVerify();
+      return;
+    }
+    if (totpRequired && !isTwoFactorCode(totpCode)) {
+      setTotpCodeError(t("auth.twoFactorCodeInvalid"));
       return;
     }
     setError("");
@@ -228,6 +237,10 @@ export function Login() {
   };
 
   const handleGpgVerify = async () => {
+    if (totpRequired && !isTwoFactorCode(totpCode)) {
+      setTotpCodeError(t("auth.twoFactorCodeInvalid"));
+      return;
+    }
     setError("");
     setGpgLoading(true);
     try {
@@ -345,12 +358,18 @@ export function Login() {
               </Field>
             </>
           ) : (
-            <Field label={t("auth.twoFactorCode")}>
+            <Field
+              label={t("auth.twoFactorCode")}
+              validationMessage={totpCodeError || undefined}
+            >
               <Input
                 value={totpCode}
-                onChange={(e) => setTotpCode(e.target.value)}
+                onChange={(e) => {
+                  setTotpCode(e.target.value);
+                  if (totpCodeError) setTotpCodeError("");
+                }}
                 placeholder={t("auth.twoFactorPlaceholder")}
-                maxLength={11}
+                maxLength={TWO_FACTOR_CODE_MAX_LENGTH}
                 autoFocus
                 autoComplete="one-time-code"
               />
@@ -391,6 +410,7 @@ export function Login() {
               onClick={() => {
                 setTotpRequired(false);
                 setTotpFlow("password");
+                setTotpCodeError("");
                 setCaptcha({});
                 setCaptchaKey((v) => v + 1);
               }}
