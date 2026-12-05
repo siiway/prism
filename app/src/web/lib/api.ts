@@ -1021,10 +1021,19 @@ const buildApi = (request: ApiRequest, getToken: () => string | undefined) => ({
 
   // ─── Connections ─────────────────────────────────────────────────────────
   listConnections: () =>
+    request<{ connections: SocialConnection[] }>(
+      "GET",
+      "/connections",
+      undefined,
+      getToken(),
+    ),
+  /** The same list with display metadata for the sources it came through;
+   *  only the connections page groups by provider. */
+  listConnectionsWithProviders: () =>
     request<{
       connections: SocialConnection[];
       providers: SocialConnectionProvider[];
-    }>("GET", "/connections", undefined, getToken()),
+    }>("GET", "/connections?providers=1", undefined, getToken()),
   connectionBegin: (slug: string, params: Record<string, string>) =>
     request<{ redirect: string }>(
       "GET",

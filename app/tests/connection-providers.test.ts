@@ -26,7 +26,7 @@ beforeEach(async () => {
 
 afterEach(() => sqlite.close());
 
-async function listConnections() {
+async function listConnections(query = "?providers=1") {
   sqlite.run(
     "INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at) VALUES ('s-alice', 'alice', 'h-alice', 9999999999, 0)",
   );
@@ -44,7 +44,7 @@ async function listConnections() {
     3600,
   );
   const res = await app.fetch(
-    new Request("https://prism.example/api/connections", {
+    new Request(`https://prism.example/api/connections${query}`, {
       headers: { Cookie: `${SESSION_COOKIE}=${jwt}` },
     }),
     {
@@ -59,7 +59,7 @@ async function listConnections() {
   );
   return (await res.json()) as {
     connections: Array<{ provider: string }>;
-    providers: Array<{
+    providers?: Array<{
       slug: string;
       name: string;
       provider: string;
@@ -93,5 +93,20 @@ describe("listing a user's connections", () => {
         icon_invert_on_dark: true,
       },
     ]);
+  });
+
+  test("leaves the display metadata out when it is not asked for", async () => {
+    sqlite.run(
+      `INSERT INTO oauth_sources (id, slug, provider, name, client_id, client_secret, enabled, created_at)
+       VALUES ('o1', 'github-work', 'github', 'GitHub (Work)', 'id', 'secret', 1, 0)`,
+    );
+    sqlite.run(
+      `INSERT INTO social_connections (id, user_id, provider, provider_user_id, access_token, profile_data, connected_at)
+       VALUES ('c1', 'alice', 'github-work', 'gh-1', 'token', '{}', 0)`,
+    );
+
+    const body = await listConnections("");
+    expect(body.connections).toHaveLength(1);
+    expect(body.providers).toBeUndefined();
   });
 });

@@ -186,8 +186,8 @@ export function Connections() {
   const { confirm, confirmDialog } = useConfirm();
 
   const { data: connectionsData, isLoading: connsLoading } = useQuery({
-    queryKey: ["connections"],
-    queryFn: api.listConnections,
+    queryKey: ["connections", "providers"],
+    queryFn: api.listConnectionsWithProviders,
   });
   const { data: site, isLoading: siteLoading } = useQuery({
     queryKey: ["site"],

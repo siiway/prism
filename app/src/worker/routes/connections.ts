@@ -385,57 +385,66 @@ app.get("/", requireAuth, async (c) => {
       >
     >();
 
-  // Display metadata for the connected sources, enabled or not: a connection
-  // outlives its source being switched off, and the page still has to name
-  // and illustrate the provider it came from. /api/site only carries enabled
-  // sources, so those are listed here.
-  const slugs = [...new Set(rows.results.map((r) => r.provider))];
-  const sources = slugs.length
-    ? (
-        await c.env.DB.prepare(
-          `SELECT slug, name, provider, icon_url, show_icon FROM oauth_sources
-            WHERE slug IN (${slugs.map(() => "?").join(", ")})`,
+  const connections = rows.results.map(
+    (
+      r: Pick<
+        SocialConnectionRow,
+        "id" | "provider" | "provider_user_id" | "profile_data" | "connected_at"
+      >,
+    ) => ({
+      id: r.id,
+      provider: r.provider,
+      provider_user_id: r.provider_user_id,
+      profile: JSON.parse(r.profile_data) as unknown,
+      connected_at: r.connected_at,
+    }),
+  );
+  // The dashboard and profile only read `connections`, so the display
+  // metadata for its sources is sent only when asked for — the connections
+  // page, which groups by provider, passes ?providers=1.
+  if (c.req.query("providers") !== "1") return c.json({ connections });
+
+  // A connection outlives its source being switched off, and the page still
+  // has to name and illustrate the provider it came from. /api/site only
+  // carries enabled sources, so those are looked up here.
+  const slugs = [...new Set(connections.map((r) => r.provider))];
+  // One row per slug, each with its own bind: a single IN (...) would exceed
+  // D1's bound-parameter limit for a user with enough connections, taking the
+  // whole list down with it.
+  const sources = (
+    await Promise.all(
+      slugs.map((slug) =>
+        c.env.DB.prepare(
+          "SELECT slug, name, provider, icon_url, show_icon FROM oauth_sources WHERE slug = ?",
         )
-          .bind(...slugs)
-          .all<
+          .bind(slug)
+          .first<
             Pick<
               OAuthSourceRow,
               "slug" | "name" | "provider" | "icon_url" | "show_icon"
             >
-          >()
-      ).results
-    : [];
+          >(),
+      ),
+    )
+  ).filter((s) => s !== null);
 
   return c.json({
-    connections: rows.results.map(
-      (
-        r: Pick<
-          SocialConnectionRow,
-          | "id"
-          | "provider"
-          | "provider_user_id"
-          | "profile_data"
-          | "connected_at"
-        >,
-      ) => ({
-        id: r.id,
-        provider: r.provider,
-        provider_user_id: r.provider_user_id,
-        profile: JSON.parse(r.profile_data) as unknown,
-        connected_at: r.connected_at,
-      }),
-    ),
+    connections,
     providers: await Promise.all(
       sources.map(async (s) => {
         const resolved = resolveProviderIconUrl(s);
+        // A failed proxy registration costs this one icon, not the list: the
+        // account must stay visible and disconnectable either way.
+        const icon = resolved?.startsWith("/")
+          ? resolved
+          : await proxyImageUrl(c.env.APP_URL, c.env.DB, resolved).catch(
+              () => null,
+            );
         return {
           slug: s.slug,
           name: s.name,
           provider: s.provider,
-          // Built-in icons are same-origin paths; anything else is proxied.
-          icon_proxied_url: resolved?.startsWith("/")
-            ? resolved
-            : await proxyImageUrl(c.env.APP_URL, c.env.DB, resolved),
+          icon_proxied_url: icon,
           icon_invert_on_dark:
             !s.icon_url &&
             resolved !== null &&
