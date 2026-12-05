@@ -45,6 +45,10 @@ import {
   notificationActorMetaFromHeaders,
 } from "../lib/notifications";
 import { proxyImageUrl } from "../lib/proxyImage";
+import {
+  resolveProviderIconUrl,
+  isMonochromeDarkProvider,
+} from "../../shared/providerIcons";
 import { verifyAnyTotp } from "../lib/totp";
 import { checkLoginTotpLimit } from "../lib/loginRateLimit";
 import { issueSession } from "../lib/session";
@@ -381,6 +385,27 @@ app.get("/", requireAuth, async (c) => {
       >
     >();
 
+  // Display metadata for the connected sources, enabled or not: a connection
+  // outlives its source being switched off, and the page still has to name
+  // and illustrate the provider it came from. /api/site only carries enabled
+  // sources, so those are listed here.
+  const slugs = [...new Set(rows.results.map((r) => r.provider))];
+  const sources = slugs.length
+    ? (
+        await c.env.DB.prepare(
+          `SELECT slug, name, provider, icon_url, show_icon FROM oauth_sources
+            WHERE slug IN (${slugs.map(() => "?").join(", ")})`,
+        )
+          .bind(...slugs)
+          .all<
+            Pick<
+              OAuthSourceRow,
+              "slug" | "name" | "provider" | "icon_url" | "show_icon"
+            >
+          >()
+      ).results
+    : [];
+
   return c.json({
     connections: rows.results.map(
       (
@@ -398,6 +423,24 @@ app.get("/", requireAuth, async (c) => {
         provider_user_id: r.provider_user_id,
         profile: JSON.parse(r.profile_data) as unknown,
         connected_at: r.connected_at,
+      }),
+    ),
+    providers: await Promise.all(
+      sources.map(async (s) => {
+        const resolved = resolveProviderIconUrl(s);
+        return {
+          slug: s.slug,
+          name: s.name,
+          provider: s.provider,
+          // Built-in icons are same-origin paths; anything else is proxied.
+          icon_proxied_url: resolved?.startsWith("/")
+            ? resolved
+            : await proxyImageUrl(c.env.APP_URL, c.env.DB, resolved),
+          icon_invert_on_dark:
+            !s.icon_url &&
+            resolved !== null &&
+            isMonochromeDarkProvider(s.provider),
+        };
       }),
     ),
   });

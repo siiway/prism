@@ -1175,7 +1175,7 @@
     "setupStep2": "Add its client ID and secret under Admin panel → OAuth sources.",
     "setupStep3": "People can then link it here and use it to sign in.",
     "linkedTitle": "Linked accounts",
-    "linkedDesc": "Any of these can sign you in.",
+    "linkedDesc": "Link an account from any of these providers, then use it to sign in.",
     "linkAction": "Link",
     "linkAnother": "Link another",
     "disconnectConfirm": "Disconnect {{name}} ({{provider}})?",

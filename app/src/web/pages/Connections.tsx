@@ -294,7 +294,9 @@ export function Connections() {
   const providers = site?.enabled_providers ?? [];
   const connections = connectionsData?.connections ?? [];
   // Accounts linked through a provider an admin has since turned off still
-  // exist; they're listed so they can be seen and disconnected.
+  // exist; they're listed so they can be seen and disconnected, using the
+  // name and icon the source had rather than its slug.
+  const disabledSources = connectionsData?.providers ?? [];
   const slugs = [
     ...providers.map((p) => p.slug),
     ...new Set(
@@ -305,11 +307,19 @@ export function Connections() {
   ];
   const providerInfo = (slug: string) => {
     const p = providers.find((x) => x.slug === slug);
+    if (p)
+      return {
+        name: p.name,
+        type: p.provider,
+        logo: p.icon_proxied_url ?? null,
+        enabled: true,
+      };
+    const off = disabledSources.find((x) => x.slug === slug);
     return {
-      name: p?.name ?? slug,
-      type: p?.provider,
-      logo: p?.icon_proxied_url ?? null,
-      enabled: !!p,
+      name: off?.name ?? slug,
+      type: off?.provider,
+      logo: off?.icon_proxied_url ?? null,
+      enabled: false,
     };
   };
   const linkedGroups = slugs.map((slug) => ({
@@ -327,12 +337,7 @@ export function Connections() {
       />
       <SettingsToast message={message} />
 
-      {isLoading && (
-        <>
-          <SkeletonSettingsCard rows={2} />
-          <SkeletonSettingsCard rows={3} />
-        </>
-      )}
+      {isLoading && <SkeletonSettingsCard rows={4} />}
 
       {/* Nothing to link. An admin can fix that, so they get the steps;
           everyone else learns why the page is empty. */}
@@ -373,7 +378,9 @@ export function Connections() {
         >
           {linkedGroups.map((g) => {
             const providerIcon = <ProviderLogo url={g.logo} name={g.name} />;
-            const linkButton = (
+            // A disabled source refuses connectionBegin, so it gets no link
+            // action — only the accounts already linked through it.
+            const linkButton = g.enabled ? (
               <Button
                 size="small"
                 disabled={busy !== null}
@@ -387,7 +394,7 @@ export function Connections() {
                   t("connections.linkAction")
                 )}
               </Button>
-            );
+            ) : undefined;
             return (
               <Fragment key={g.slug}>
                 <SettingsSubhead icon={providerIcon} action={linkButton}>

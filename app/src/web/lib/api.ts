@@ -90,6 +90,7 @@ import type {
   SocialPendingInfo,
   Social2faPendingInfo,
   SocialConnection,
+  SocialConnectionProvider,
   OAuthAuthorizeInfo,
   OAuth2FAInfo,
   OAuth2FAAuthorizeBody,
@@ -1020,12 +1021,10 @@ const buildApi = (request: ApiRequest, getToken: () => string | undefined) => ({
 
   // ─── Connections ─────────────────────────────────────────────────────────
   listConnections: () =>
-    request<{ connections: SocialConnection[] }>(
-      "GET",
-      "/connections",
-      undefined,
-      getToken(),
-    ),
+    request<{
+      connections: SocialConnection[];
+      providers: SocialConnectionProvider[];
+    }>("GET", "/connections", undefined, getToken()),
   connectionBegin: (slug: string, params: Record<string, string>) =>
     request<{ redirect: string }>(
       "GET",

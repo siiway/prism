@@ -1222,6 +1222,17 @@ export interface SocialConnection {
   connected_at: number;
 }
 
+/** Display metadata for a source a user has a connection through. Listed by
+ *  /api/connections so a source an admin has since disabled still renders
+ *  with its own name and icon. */
+export interface SocialConnectionProvider {
+  slug: string;
+  name: string;
+  provider: string;
+  icon_proxied_url: string | null;
+  icon_invert_on_dark?: boolean;
+}
+
 export interface OAuthAuthorizeInfo {
   app: {
     id: string;
