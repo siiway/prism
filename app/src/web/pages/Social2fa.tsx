@@ -86,7 +86,7 @@ export function Social2fa() {
       <SocialForm
         onSubmit={handleVerify}
         submitting={submitting}
-        canSubmit={isTwoFactorCode(totpCode)}
+        canSubmit={!!totpCode.trim()}
         label={t("common.verify")}
         busyLabel={t("auth.signingIn")}
       >

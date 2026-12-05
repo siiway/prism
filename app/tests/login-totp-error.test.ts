@@ -3,6 +3,7 @@ import { Database } from "bun:sqlite";
 import { Hono } from "hono";
 import authRoutes from "../src/worker/routes/auth";
 import { hashPassword } from "../src/worker/lib/crypto";
+import { matchTotpCounter } from "../src/worker/lib/totp";
 import { isTwoFactorCode } from "../src/shared/limits";
 import { d1, executionCtx, MemoryKv, migratedDatabase } from "./setup/d1";
 
@@ -18,7 +19,11 @@ beforeEach(async () => {
     [await hashPassword("correct-horse"), now, now],
   );
   sqlite.run(
-    "INSERT INTO totp_authenticators (id, user_id, secret, enabled, created_at) VALUES ('t1', 'alice', 'JBSWY3DPEHPK3PXP', 1, 0)",
+    "INSERT INTO totp_authenticators (id, user_id, secret, enabled, created_at, last_used_counter) VALUES ('t1', 'alice', 'JBSWY3DPEHPK3PXP', 1, 0, ?)",
+    // Retire every time step this authenticator could ever accept, so the
+    // submitted code cannot accidentally be the one the current window
+    // produces and turn this into a successful login.
+    [Number.MAX_SAFE_INTEGER],
   );
   app = new Hono();
   app.route("/api/auth", authRoutes);
@@ -73,5 +78,15 @@ describe("isTwoFactorCode", () => {
     expect(isTwoFactorCode("aaaa-bbbb c")).toBe(false);
     expect(isTwoFactorCode("not-a-code")).toBe(false);
     expect(isTwoFactorCode("abcd-efg")).toBe(false);
+  });
+});
+
+describe("matchTotpCounter", () => {
+  test("accepts a code grouped with a space or hyphen", async () => {
+    // RFC 4226 test vector: secret "12345678901234567890", counter 0 → 755224.
+    const secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    expect(await matchTotpCounter("755224", secret, 1, 0)).toBe(0n);
+    expect(await matchTotpCounter("755 224", secret, 1, 0)).toBe(0n);
+    expect(await matchTotpCounter("755-224", secret, 1, 0)).toBe(0n);
   });
 });

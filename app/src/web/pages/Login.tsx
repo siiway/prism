@@ -372,7 +372,6 @@ export function Login() {
                 maxLength={TWO_FACTOR_CODE_MAX_LENGTH}
                 autoFocus
                 autoComplete="one-time-code"
-                inputMode="numeric"
               />
             </Field>
           )}
