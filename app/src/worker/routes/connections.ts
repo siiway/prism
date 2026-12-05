@@ -45,6 +45,10 @@ import {
   notificationActorMetaFromHeaders,
 } from "../lib/notifications";
 import { proxyImageUrl } from "../lib/proxyImage";
+import {
+  resolveProviderIconUrl,
+  isMonochromeDarkProvider,
+} from "../../shared/providerIcons";
 import { verifyAnyTotp } from "../lib/totp";
 import { checkLoginTotpLimit } from "../lib/loginRateLimit";
 import { issueSession } from "../lib/session";
@@ -60,6 +64,11 @@ import type {
 
 /** Social sign-in sessions last 30 days. */
 const SOCIAL_SESSION_TTL = 30 * 24 * 60 * 60;
+
+/** How many source slugs one `IN (...)` lookup binds. D1 allows 100 bound
+ *  parameters per statement; a chunk well under that leaves room, and few
+ *  enough queries to stay inside the request's subrequest budget. */
+const SOURCE_LOOKUP_CHUNK = 25;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -381,26 +390,90 @@ app.get("/", requireAuth, async (c) => {
       >
     >();
 
-  return c.json({
-    connections: rows.results.map(
-      (
-        r: Pick<
-          SocialConnectionRow,
-          | "id"
-          | "provider"
-          | "provider_user_id"
-          | "profile_data"
-          | "connected_at"
-        >,
-      ) => ({
-        id: r.id,
-        provider: r.provider,
-        provider_user_id: r.provider_user_id,
-        profile: JSON.parse(r.profile_data) as unknown,
-        connected_at: r.connected_at,
-      }),
-    ),
-  });
+  const connections = rows.results.map(
+    (
+      r: Pick<
+        SocialConnectionRow,
+        "id" | "provider" | "provider_user_id" | "profile_data" | "connected_at"
+      >,
+    ) => ({
+      id: r.id,
+      provider: r.provider,
+      provider_user_id: r.provider_user_id,
+      profile: JSON.parse(r.profile_data) as unknown,
+      connected_at: r.connected_at,
+    }),
+  );
+  // The dashboard and profile only read `connections`, so the display
+  // metadata for its sources is sent only when asked for — the connections
+  // page, which groups by provider, passes ?providers=1.
+  if (c.req.query("providers") !== "1") return c.json({ connections });
+
+  // A connection outlives its source being switched off, and the page still
+  // has to name and illustrate the provider it came from. /api/site only
+  // carries enabled sources, so those are looked up here.
+  const slugs = [...new Set(connections.map((r) => r.provider))];
+  // Look them up in chunks rather than one query per slug: a single IN (...)
+  // with every slug would exceed D1's bound-parameter limit for a user with
+  // enough connections, and one query each would spend the request's
+  // subrequest budget. A chunk that fails costs its sources' names only —
+  // the accounts stay listed and disconnectable regardless.
+  const sources: Pick<
+    OAuthSourceRow,
+    "slug" | "name" | "provider" | "icon_url" | "show_icon" | "enabled"
+  >[] = [];
+  // False when a chunk failed: the sources it covered are then unknown rather
+  // than absent, and the page must not label them disabled.
+  let sourcesComplete = true;
+  for (let i = 0; i < slugs.length; i += SOURCE_LOOKUP_CHUNK) {
+    const chunk = slugs.slice(i, i + SOURCE_LOOKUP_CHUNK);
+    const rows = await c.env.DB.prepare(
+      `SELECT slug, name, provider, icon_url, show_icon, enabled FROM oauth_sources
+        WHERE slug IN (${chunk.map(() => "?").join(", ")})`,
+    )
+      .bind(...chunk)
+      .all<
+        Pick<
+          OAuthSourceRow,
+          "slug" | "name" | "provider" | "icon_url" | "show_icon" | "enabled"
+        >
+      >()
+      .catch((err) => {
+        // Partial response, but not a silent one: this is the only trace
+        // that a chunk of source metadata went missing.
+        console.error("[connections] source lookup failed:", err);
+        return null;
+      });
+    if (rows) sources.push(...rows.results);
+    else sourcesComplete = false;
+  }
+
+  // Icons one at a time: a custom icon costs a proxy-mapping write, and
+  // fanning those out would spend the same budget again.
+  const providers = [];
+  for (const s of sources) {
+    const resolved = resolveProviderIconUrl(s);
+    const icon = resolved?.startsWith("/")
+      ? resolved
+      : await proxyImageUrl(c.env.APP_URL, c.env.DB, resolved).catch(
+          () => null,
+        );
+    providers.push({
+      slug: s.slug,
+      name: s.name,
+      provider: s.provider,
+      icon_proxied_url: icon,
+      icon_invert_on_dark:
+        !s.icon_url &&
+        resolved !== null &&
+        isMonochromeDarkProvider(s.provider),
+      // Read from the row rather than inferred from /api/site, which may be
+      // a minute stale.
+      enabled: s.enabled === 1,
+    });
+  }
+
+  return c.json({ connections, providers, sources_complete: sourcesComplete });
 });
 
 // ─── Connect intent (pre-flight API call so userId survives the browser redirect) ──

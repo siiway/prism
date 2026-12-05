@@ -127,12 +127,18 @@ const useStyles = makeStyles({
     [NARROW]: { justifyContent: "flex-start" },
   },
   subhead: {
+    display: "flex",
+    alignItems: "center",
+    gap: "8px",
     padding: "10px var(--card-pad)",
     borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
     background: tokens.colorNeutralBackground2,
     fontSize: tokens.fontSizeBase200,
     color: tokens.colorNeutralForeground3,
   },
+  subheadIcon: { display: "inline-flex", flexShrink: 0 },
+  subheadText: { flex: "1 1 auto", minWidth: 0 },
+  subheadAction: { display: "flex", alignItems: "center", flexShrink: 0 },
   empty: {
     padding: "16px var(--card-pad)",
     borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
@@ -294,10 +300,25 @@ export function SettingsRow({
   );
 }
 
-/** A quiet heading between groups of rows. */
-export function SettingsSubhead({ children }: { children: ReactNode }) {
+/** A quiet heading between groups of rows. An optional icon sits at the far
+ *  left and an optional action at the far right. */
+export function SettingsSubhead({
+  icon,
+  action,
+  children,
+}: {
+  icon?: ReactNode;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
   const styles = useStyles();
-  return <div className={styles.subhead}>{children}</div>;
+  return (
+    <div className={styles.subhead}>
+      {icon && <span className={styles.subheadIcon}>{icon}</span>}
+      <span className={styles.subheadText}>{children}</span>
+      {action && <div className={styles.subheadAction}>{action}</div>}
+    </div>
+  );
 }
 
 export function SettingsEmpty({ children }: { children: ReactNode }) {
