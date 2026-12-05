@@ -1153,7 +1153,6 @@
   "connections": {
     "title": "Linked accounts",
     "description": "Accounts from other sites you can use to sign in. You can link more than one from the same site.",
-    "connected": "{{count}} connected",
     "notConnected": "Not connected",
     "connectedOn": "Connected {{date}}",
     "failedStartConnection": "Failed to start connection",
@@ -1177,9 +1176,6 @@
     "setupStep3": "People can then link it here and use it to sign in.",
     "linkedTitle": "Linked accounts",
     "linkedDesc": "Any of these can sign you in.",
-    "noneLinked": "You haven't linked any accounts yet.",
-    "linkTitle": "Link an account",
-    "linkDesc": "You'll sign in on the other site, then come back here.",
     "linkAction": "Link",
     "linkAnother": "Link another",
     "disconnectConfirm": "Disconnect {{name}} ({{provider}})?",

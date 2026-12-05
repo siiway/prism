@@ -1,6 +1,7 @@
 // Linked accounts: third-party accounts (GitHub, Google, …) linked for
-// sign-in. Two settings cards: the accounts you've linked, grouped by
-// provider, and the providers you can link.
+// sign-in. One settings card lists every provider, with its linked accounts
+// (or a "not linked yet" row) under a header that carries the provider icon
+// and a link button.
 
 import {
   Avatar,
@@ -311,13 +312,11 @@ export function Connections() {
       enabled: !!p,
     };
   };
-  const linkedGroups = slugs
-    .map((slug) => ({
-      slug,
-      ...providerInfo(slug),
-      conns: connections.filter((c) => c.provider === slug),
-    }))
-    .filter((g) => g.conns.length > 0);
+  const linkedGroups = slugs.map((slug) => ({
+    slug,
+    ...providerInfo(slug),
+    conns: connections.filter((c) => c.provider === slug),
+  }));
 
   return (
     <SettingsPage>
@@ -372,12 +371,36 @@ export function Connections() {
           title={t("connections.linkedTitle")}
           description={t("connections.linkedDesc")}
         >
-          {linkedGroups.length === 0 ? (
-            <SettingsEmpty>{t("connections.noneLinked")}</SettingsEmpty>
-          ) : (
-            linkedGroups.map((g) => (
+          {linkedGroups.map((g) => {
+            const providerIcon = <ProviderLogo url={g.logo} name={g.name} />;
+            const linkButton = (
+              <Button
+                size="small"
+                disabled={busy !== null}
+                onClick={() => void connect(g.slug)}
+              >
+                {busy === `connect:${g.slug}` ? (
+                  <Spinner size="tiny" />
+                ) : g.conns.length > 0 ? (
+                  t("connections.linkAnother")
+                ) : (
+                  t("connections.linkAction")
+                )}
+              </Button>
+            );
+            return (
               <Fragment key={g.slug}>
-                <SettingsSubhead>{g.name}</SettingsSubhead>
+                <SettingsSubhead icon={providerIcon} action={linkButton}>
+                  {g.name}
+                  {!g.enabled && (
+                    <Badge appearance="tint" color="warning" size="small">
+                      {t("connections.providerDisabled")}
+                    </Badge>
+                  )}
+                </SettingsSubhead>
+                {g.conns.length === 0 && (
+                  <SettingsEmpty>{t("connections.notConnected")}</SettingsEmpty>
+                )}
                 {g.conns.map((conn) => {
                   const d = accountDetails(conn);
                   const canRefresh = g.enabled && g.type !== "telegram";
@@ -406,20 +429,7 @@ export function Connections() {
                           })()}
                         />
                       }
-                      label={
-                        <>
-                          <span className={styles.wrap}>{d.name}</span>
-                          {!g.enabled && (
-                            <Badge
-                              appearance="tint"
-                              color="warning"
-                              size="small"
-                            >
-                              {t("connections.providerDisabled")}
-                            </Badge>
-                          )}
-                        </>
-                      }
+                      label={<span className={styles.wrap}>{d.name}</span>}
                       description={
                         <span className={styles.wrap}>{facts.join(" · ")}</span>
                       }
@@ -460,51 +470,6 @@ export function Connections() {
                   );
                 })}
               </Fragment>
-            ))
-          )}
-        </SettingsCard>
-      )}
-
-      {!isLoading && providers.length > 0 && (
-        <SettingsCard
-          id="link"
-          title={t("connections.linkTitle")}
-          description={t("connections.linkDesc")}
-        >
-          {providers.map((p) => {
-            const count = connections.filter(
-              (c) => c.provider === p.slug,
-            ).length;
-            return (
-              <SettingsRow
-                key={p.slug}
-                icon={
-                  <ProviderLogo
-                    url={p.icon_proxied_url ?? null}
-                    name={p.name}
-                  />
-                }
-                label={p.name}
-                description={
-                  count > 0
-                    ? t("connections.connected", { count })
-                    : t("connections.notConnected")
-                }
-              >
-                <Button
-                  size="small"
-                  disabled={busy !== null}
-                  onClick={() => void connect(p.slug)}
-                >
-                  {busy === `connect:${p.slug}` ? (
-                    <Spinner size="tiny" />
-                  ) : count > 0 ? (
-                    t("connections.linkAnother")
-                  ) : (
-                    t("connections.linkAction")
-                  )}
-                </Button>
-              </SettingsRow>
             );
           })}
         </SettingsCard>
