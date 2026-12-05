@@ -65,6 +65,11 @@ import type {
 /** Social sign-in sessions last 30 days. */
 const SOCIAL_SESSION_TTL = 30 * 24 * 60 * 60;
 
+/** How many source slugs one `IN (...)` lookup binds. D1 allows 100 bound
+ *  parameters per statement; a chunk well under that leaves room, and few
+ *  enough queries to stay inside the request's subrequest budget. */
+const SOURCE_LOOKUP_CHUNK = 25;
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface PendingState {
@@ -408,51 +413,55 @@ app.get("/", requireAuth, async (c) => {
   // has to name and illustrate the provider it came from. /api/site only
   // carries enabled sources, so those are looked up here.
   const slugs = [...new Set(connections.map((r) => r.provider))];
-  // One row per slug, each with its own bind: a single IN (...) would exceed
-  // D1's bound-parameter limit for a user with enough connections, taking the
-  // whole list down with it.
-  const sources = (
-    await Promise.all(
-      slugs.map((slug) =>
-        c.env.DB.prepare(
-          "SELECT slug, name, provider, icon_url, show_icon FROM oauth_sources WHERE slug = ?",
-        )
-          .bind(slug)
-          .first<
-            Pick<
-              OAuthSourceRow,
-              "slug" | "name" | "provider" | "icon_url" | "show_icon"
-            >
-          >(),
-      ),
+  // Look them up in chunks rather than one query per slug: a single IN (...)
+  // with every slug would exceed D1's bound-parameter limit for a user with
+  // enough connections, and one query each would spend the request's
+  // subrequest budget. A chunk that fails costs its sources' names only —
+  // the accounts stay listed and disconnectable regardless.
+  const sources: Pick<
+    OAuthSourceRow,
+    "slug" | "name" | "provider" | "icon_url" | "show_icon"
+  >[] = [];
+  for (let i = 0; i < slugs.length; i += SOURCE_LOOKUP_CHUNK) {
+    const chunk = slugs.slice(i, i + SOURCE_LOOKUP_CHUNK);
+    const rows = await c.env.DB.prepare(
+      `SELECT slug, name, provider, icon_url, show_icon FROM oauth_sources
+        WHERE slug IN (${chunk.map(() => "?").join(", ")})`,
     )
-  ).filter((s) => s !== null);
+      .bind(...chunk)
+      .all<
+        Pick<
+          OAuthSourceRow,
+          "slug" | "name" | "provider" | "icon_url" | "show_icon"
+        >
+      >()
+      .catch(() => null);
+    if (rows) sources.push(...rows.results);
+  }
 
-  return c.json({
-    connections,
-    providers: await Promise.all(
-      sources.map(async (s) => {
-        const resolved = resolveProviderIconUrl(s);
-        // A failed proxy registration costs this one icon, not the list: the
-        // account must stay visible and disconnectable either way.
-        const icon = resolved?.startsWith("/")
-          ? resolved
-          : await proxyImageUrl(c.env.APP_URL, c.env.DB, resolved).catch(
-              () => null,
-            );
-        return {
-          slug: s.slug,
-          name: s.name,
-          provider: s.provider,
-          icon_proxied_url: icon,
-          icon_invert_on_dark:
-            !s.icon_url &&
-            resolved !== null &&
-            isMonochromeDarkProvider(s.provider),
-        };
-      }),
-    ),
-  });
+  // Icons one at a time: a custom icon costs a proxy-mapping write, and
+  // fanning those out would spend the same budget again.
+  const providers = [];
+  for (const s of sources) {
+    const resolved = resolveProviderIconUrl(s);
+    const icon = resolved?.startsWith("/")
+      ? resolved
+      : await proxyImageUrl(c.env.APP_URL, c.env.DB, resolved).catch(
+          () => null,
+        );
+    providers.push({
+      slug: s.slug,
+      name: s.name,
+      provider: s.provider,
+      icon_proxied_url: icon,
+      icon_invert_on_dark:
+        !s.icon_url &&
+        resolved !== null &&
+        isMonochromeDarkProvider(s.provider),
+    });
+  }
+
+  return c.json({ connections, providers });
 });
 
 // ─── Connect intent (pre-flight API call so userId survives the browser redirect) ──

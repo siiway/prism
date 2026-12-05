@@ -58,7 +58,15 @@ const useStyles = makeStyles({
 });
 
 // URL is pre-proxied by /api/site, so no client-side proxy registration.
-function ProviderLogo({ url, name }: { url: string | null; name: string }) {
+function ProviderLogo({
+  url,
+  name,
+  invertOnDark,
+}: {
+  url: string | null;
+  name: string;
+  invertOnDark?: boolean;
+}) {
   const styles = useStyles();
   // A dead icon URL would otherwise show the browser's broken-image glyph.
   const [failed, setFailed] = useState(false);
@@ -71,6 +79,7 @@ function ProviderLogo({ url, name }: { url: string | null; name: string }) {
           width={20}
           height={20}
           fit="contain"
+          className={invertOnDark ? "provider-icon--invert-on-dark" : undefined}
           onError={() => setFailed(true)}
         />
       ) : (
@@ -231,10 +240,17 @@ export function Connections() {
       });
       window.location.assign(redirect);
     } catch (err) {
-      showMsg(
-        "error",
-        apiErrorText(err, t("connections.failedStartConnection")),
-      );
+      // The source may have been turned off since this page loaded its
+      // provider list. Re-read it so the button that cannot work goes away.
+      if (err instanceof ApiError && err.code === "provider_unavailable") {
+        void qc.invalidateQueries({ queryKey: ["site"] });
+        showMsg("error", t("connections.providerDisabled"));
+      } else {
+        showMsg(
+          "error",
+          apiErrorText(err, t("connections.failedStartConnection")),
+        );
+      }
       setBusy(null);
     }
   };
@@ -312,6 +328,7 @@ export function Connections() {
         name: p.name,
         type: p.provider,
         logo: p.icon_proxied_url ?? null,
+        invertOnDark: p.icon_invert_on_dark ?? false,
         enabled: true,
       };
     const off = disabledSources.find((x) => x.slug === slug);
@@ -319,6 +336,7 @@ export function Connections() {
       name: off?.name ?? slug,
       type: off?.provider,
       logo: off?.icon_proxied_url ?? null,
+      invertOnDark: off?.icon_invert_on_dark ?? false,
       enabled: false,
     };
   };
@@ -377,7 +395,13 @@ export function Connections() {
           description={t("connections.linkedDesc")}
         >
           {linkedGroups.map((g) => {
-            const providerIcon = <ProviderLogo url={g.logo} name={g.name} />;
+            const providerIcon = (
+              <ProviderLogo
+                url={g.logo}
+                name={g.name}
+                invertOnDark={g.invertOnDark}
+              />
+            );
             // A disabled source refuses connectionBegin, so it gets no link
             // action — only the accounts already linked through it.
             const linkButton = g.enabled ? (
