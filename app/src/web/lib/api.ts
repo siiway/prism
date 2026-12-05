@@ -1033,6 +1033,9 @@ const buildApi = (request: ApiRequest, getToken: () => string | undefined) => ({
     request<{
       connections: SocialConnection[];
       providers: SocialConnectionProvider[];
+      /** False when a source lookup failed: a source missing from `providers`
+       *  is then unknown rather than disabled. */
+      sources_complete: boolean;
     }>("GET", "/connections?providers=1", undefined, getToken()),
   connectionBegin: (slug: string, params: Record<string, string>) =>
     request<{ redirect: string }>(

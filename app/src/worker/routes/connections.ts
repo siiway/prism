@@ -422,6 +422,9 @@ app.get("/", requireAuth, async (c) => {
     OAuthSourceRow,
     "slug" | "name" | "provider" | "icon_url" | "show_icon"
   >[] = [];
+  // False when a chunk failed: the sources it covered are then unknown rather
+  // than absent, and the page must not label them disabled.
+  let sourcesComplete = true;
   for (let i = 0; i < slugs.length; i += SOURCE_LOOKUP_CHUNK) {
     const chunk = slugs.slice(i, i + SOURCE_LOOKUP_CHUNK);
     const rows = await c.env.DB.prepare(
@@ -437,6 +440,7 @@ app.get("/", requireAuth, async (c) => {
       >()
       .catch(() => null);
     if (rows) sources.push(...rows.results);
+    else sourcesComplete = false;
   }
 
   // Icons one at a time: a custom icon costs a proxy-mapping write, and
@@ -461,7 +465,7 @@ app.get("/", requireAuth, async (c) => {
     });
   }
 
-  return c.json({ connections, providers });
+  return c.json({ connections, providers, sources_complete: sourcesComplete });
 });
 
 // ─── Connect intent (pre-flight API call so userId survives the browser redirect) ──

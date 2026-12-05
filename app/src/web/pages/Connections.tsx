@@ -197,7 +197,12 @@ export function Connections() {
   const { message, showMsg } = useToastMessage(8000);
   const { confirm, confirmDialog } = useConfirm();
 
-  const { data: connectionsData, isLoading: connsLoading } = useQuery({
+  const {
+    data: connectionsData,
+    isLoading: connsLoading,
+    isError: connsError,
+    refetch: refetchConnections,
+  } = useQuery({
     queryKey: ["connections", "providers"],
     queryFn: api.listConnectionsWithProviders,
   });
@@ -338,6 +343,7 @@ export function Connections() {
         logo: p.icon_proxied_url ?? null,
         invertOnDark: p.icon_invert_on_dark ?? false,
         enabled: true,
+        found: true,
       };
     const off = disabledSources.find((x) => x.slug === slug);
     return {
@@ -345,17 +351,27 @@ export function Connections() {
       type: off?.provider,
       logo: off?.icon_proxied_url ?? null,
       invertOnDark: off?.icon_invert_on_dark ?? false,
+      // Only a source the lookup returned but /api/site did not list is
+      // known to be disabled. One missing from both was never looked up,
+      // so its status is unknown and the group must not claim otherwise.
       enabled: false,
+      found: !!off,
     };
   };
-  const linkedGroups = slugs.map((slug) => ({
-    slug,
-    ...providerInfo(slug),
-    // When /api/site failed, absence from `providers` says nothing about the
-    // source: it is unknown, not disabled. The warning above offers a retry.
-    statusKnown: !siteError,
-    conns: connections.filter((c) => c.provider === slug),
-  }));
+  const linkedGroups = slugs.map((slug) => {
+    const info = providerInfo(slug);
+    return {
+      slug,
+      ...info,
+      // When either list failed to load, absence says nothing about the
+      // source: it is unknown, not disabled. The warning above offers a retry.
+      statusKnown:
+        !siteError &&
+        !connsError &&
+        (info.enabled || (info.found && connectionsData?.sources_complete)),
+      conns: connections.filter((c) => c.provider === slug),
+    };
+  });
 
   return (
     <SettingsPage>
@@ -376,6 +392,23 @@ export function Connections() {
           <MessageBarActions
             containerAction={
               <Button size="small" onClick={() => void refetchSite()}>
+                {t("common.retry")}
+              </Button>
+            }
+          />
+        </MessageBar>
+      )}
+
+      {/* Nothing loaded means nothing can be said about which accounts are
+          linked, so say that instead of showing every provider as unlinked. */}
+      {connsError && (
+        <MessageBar intent="error">
+          <MessageBarBody>
+            {t("connections.connectionsUnavailable")}
+          </MessageBarBody>
+          <MessageBarActions
+            containerAction={
+              <Button size="small" onClick={() => void refetchConnections()}>
                 {t("common.retry")}
               </Button>
             }
@@ -416,7 +449,9 @@ export function Connections() {
           />
         ))}
 
-      {!isLoading && slugs.length > 0 && (
+      {/* With the connections list unavailable, "Not connected" would be a
+          claim the page cannot make; the error bar above has the retry. */}
+      {!isLoading && !connsError && slugs.length > 0 && (
         <SettingsCard
           id="linked"
           title={t("connections.linkedTitle")}

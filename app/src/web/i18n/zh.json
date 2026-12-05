@@ -1177,6 +1177,7 @@
     "linkedTitle": "已关联的账号",
     "linkedDesc": "关联任一提供方的账号后，即可用它登录。",
     "providersUnavailable": "无法加载登录方式列表，关联按钮的状态可能不是最新的。",
+    "connectionsUnavailable": "无法加载已关联的账号。它们可能仍然处于关联状态，请重试后再判断。",
     "linkAction": "关联",
     "linkAnother": "再关联一个",
     "disconnectConfirm": "断开 {{name}}（{{provider}}）？",

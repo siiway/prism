@@ -72,6 +72,7 @@ async function listConnections(query = "?providers=1") {
       icon_proxied_url: string;
       icon_invert_on_dark: boolean;
     }>;
+    sources_complete?: boolean;
   };
 }
 
@@ -105,6 +106,7 @@ describe("listing a user's connections", () => {
         icon_invert_on_dark: true,
       },
     ]);
+    expect(body.sources_complete).toBe(true);
   });
 
   test("leaves the display metadata out when it is not asked for", async () => {
