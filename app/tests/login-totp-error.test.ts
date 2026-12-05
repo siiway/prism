@@ -88,5 +88,8 @@ describe("matchTotpCounter", () => {
     expect(await matchTotpCounter("755224", secret, 1, 0)).toBe(0n);
     expect(await matchTotpCounter("755 224", secret, 1, 0)).toBe(0n);
     expect(await matchTotpCounter("755-224", secret, 1, 0)).toBe(0n);
+    // A six-digit token that is not the code for this secret and window must
+    // not match, or a matcher that accepts anything would pass the above.
+    expect(await matchTotpCounter("755225", secret, 1, 0)).toBeNull();
   });
 });
