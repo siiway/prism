@@ -385,11 +385,7 @@ export function Layout() {
     <>
       <div className={styles.logo}>
         <div className={styles.brandRow}>
-          <BrandMark
-            name={site?.site_name}
-            iconUrl={site?.site_icon_url}
-            size={24}
-          />
+          <BrandMark iconUrl={site?.site_icon_url} size={24} />
           <Text weight="semibold" size={300} truncate wrap={false}>
             {siteName}
           </Text>
