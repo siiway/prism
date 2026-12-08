@@ -340,6 +340,8 @@ export function Layout() {
   // capability set denies all of them. Hiding is presentation only — the
   // refusal lives in the API, this just avoids offering dead ends. Teams
   // stays visible because a restricted account still belongs to one.
+  const showDeveloperHeading =
+    showDeveloperNav || !!restrictedCaps?.["team:create"];
   const developerItems = [
     showDeveloperNav && navItem("/apps", AppsRegular, t("nav.myApps")),
     navItem("/teams", PeopleRegular, t("nav.teams")),
@@ -354,15 +356,17 @@ export function Layout() {
         navItem("/security", ShieldPersonRegular, t("nav.security")),
         navItem("/notifications", AlertRegular, t("nav.notifications")),
         navItem("/audit-log", ShieldTaskRegular, t("nav.auditLog")),
+        ...(!showDeveloperHeading ? developerItems : []),
       ],
     },
-    {
-      label:
-        showDeveloperNav || restrictedCaps?.["team:create"]
-          ? t("nav.developer")
-          : undefined,
-      items: developerItems,
-    },
+    ...(showDeveloperHeading
+      ? [
+          {
+            label: t("nav.developer"),
+            items: developerItems,
+          },
+        ]
+      : []),
     {
       label: t("nav.connections"),
       items: [
