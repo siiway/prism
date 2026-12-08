@@ -1005,7 +1005,9 @@ export function Security() {
                   unit="minutes"
                   onChange={setAccessTtl}
                   placeholder={t("security.tokenTtlPlaceholder", {
-                    value: `${me?.site_access_token_ttl_minutes ?? 60} min`,
+                    value: t("security.durationMinutes", {
+                      count: me?.site_access_token_ttl_minutes ?? 60,
+                    }),
                   })}
                 />
               </div>
@@ -1022,7 +1024,9 @@ export function Security() {
                   unit="days"
                   onChange={setRefreshTtl}
                   placeholder={t("security.tokenTtlPlaceholder", {
-                    value: `${me?.site_refresh_token_ttl_days ?? 30} days`,
+                    value: t("security.durationDays", {
+                      count: me?.site_refresh_token_ttl_days ?? 30,
+                    }),
                   })}
                 />
               </div>
