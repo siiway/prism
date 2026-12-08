@@ -72,8 +72,7 @@ description: 在 Prism 管理面板中管理用户、应用、OAuth 来源、设
 ### 外观与法律条款
 
 - **主题色**和**自定义 CSS**，应用于每个页面。深色模式会设置
-  `html[data-scheme="dark"]`，页面背景使用 `--siiway-canvas`（以内联样式应用在根元素上，覆盖画布背景时需要
-  `!important`）。
+  `html[data-scheme="dark"]`，`<html>` 上的 `--siiway-canvas` 暴露当前的画布颜色供自定义样式读取。
 - **页脚署名**：在每个页面底部显示“由 Prism 驱动”及源代码链接。默认显示，设为隐藏即可移除。
 - **隐私政策**和**服务条款**，使用 Markdown 编写，发布于 `/privacy` 和 `/terms` 并在页脚提供链接。留空则隐藏。每份上限 256 KiB。
 
