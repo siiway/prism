@@ -22,7 +22,7 @@ import { useApi } from "../lib/api-context";
 import { inviteCodeFrom } from "../lib/inviteCode";
 import { AuthShell } from "../components/AuthShell";
 import { Captcha } from "../components/Captcha";
-import { PasswordInput } from "../components/PasswordInput";
+import { PasswordInput } from "@siiway/ui-react";
 import type { CaptchaValue } from "../components/Captcha";
 import { ProviderButton } from "../components/ProviderButton";
 import { useAuthStore } from "../store/auth";

@@ -24,8 +24,6 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import {
-  CheckmarkRegular,
-  CopyRegular,
   DeleteRegular,
   EditRegular,
   LinkRegular,
@@ -41,18 +39,19 @@ import { apiErrorText } from "../../../lib/apiError";
 import { useApi } from "../../../lib/api-context";
 import { formatDate } from "../../../lib/datetime";
 import { toLocalDateTimeInput } from "../../../lib/inviteExpiry";
-import type { ConfirmOptions } from "../../../lib/useConfirm";
-import { Pagination } from "../../../components/Pagination";
-import { RoleBadge } from "../../../components/RoleBadge";
 import {
+  type ConfirmOptions,
+  ListSearch,
+  Pagination,
   SettingsCard,
   SettingsEmpty,
   SettingsTable,
-} from "../../../components/Settings";
-import { SkeletonTableBodyRows } from "../../../components/Skeletons";
+  SkeletonTableBodyRows,
+  useDebouncedSearch,
+  CopyButton,
+} from "@siiway/ui-react";
+import { RoleBadge } from "../../../components/RoleBadge";
 import { InviteDialog } from "../dialogs/InviteDialog";
-import { ListSearch } from "../../../components/ListSearch";
-import { useDebouncedSearch } from "../../../lib/useDebouncedSearch";
 
 const PAGE_SIZE = 20;
 
@@ -115,16 +114,10 @@ export function InvitesCard({ team, showMsg, confirm }: Props) {
   const fail = (err: unknown) =>
     showMsg("error", apiErrorText(err, t("teams.failedUpdateInvite")));
 
-  const [copied, setCopied] = useState<string | null>(null);
-  const copyLink = async (inv: TeamInvite) => {
-    if (!inv.token) return;
-    const link = inv.allows_registration
+  const inviteLink = (inv: TeamInvite) =>
+    inv.allows_registration
       ? `${window.location.origin}/join/${teamId}?invite=${inv.token}`
       : `${window.location.origin}/teams/join/${inv.token}`;
-    await navigator.clipboard.writeText(link);
-    setCopied(inv.token);
-    setTimeout(() => setCopied(null), 1500);
-  };
 
   const setEnabled = async (inv: TeamInvite, enabled: boolean) => {
     try {
@@ -307,20 +300,15 @@ export function InvitesCard({ team, showMsg, confirm }: Props) {
                     </TableCell>
                     <TableCell>
                       <div className={styles.actions}>
-                        {iconButton(
-                          hashed
-                            ? t("teams.hashedInviteCopyHint")
-                            : copied === inv.token
-                              ? t("teams.copiedExclamation")
-                              : t("teams.copyLink"),
-                          copied === inv.token ? (
-                            <CheckmarkRegular />
-                          ) : (
-                            <CopyRegular />
-                          ),
-                          () => copyLink(inv),
-                          !inv.token || hashed,
-                        )}
+                        <CopyButton
+                          text={() => inviteLink(inv)}
+                          label={
+                            hashed
+                              ? t("teams.hashedInviteCopyHint")
+                              : t("teams.copyLink")
+                          }
+                          disabled={!inv.token || hashed}
+                        />
                         {manageable &&
                           iconButton(t("common.edit"), <EditRegular />, () =>
                             openEdit(inv),

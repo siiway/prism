@@ -31,13 +31,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../lib/apiError";
 import { useApi } from "../lib/api-context";
-import { useToastMessage } from "../lib/useToastMessage";
-import { useConfirm } from "../lib/useConfirm";
-import { useAuthStore } from "../store/auth";
-import { ImageUrlInput } from "../components/ImageUrlInput";
-import { PageHeader } from "../components/PageHeader";
-import { PasswordInput } from "../components/PasswordInput";
 import {
+  PageHeader,
+  PasswordInput,
   SettingsBody,
   SettingsCard,
   SettingsFooter,
@@ -45,8 +41,12 @@ import {
   SettingsRow,
   SettingsSubhead,
   SettingsToast,
-} from "../components/Settings";
-import { SkeletonSettingsPage } from "../components/Skeletons";
+  SkeletonSettingsPage,
+  useConfirm,
+  useToastMessage,
+} from "@siiway/ui-react";
+import { useAuthStore } from "../store/auth";
+import { ImageUrlInput } from "../components/ImageUrlInput";
 
 const useStyles = makeStyles({
   input: { width: "300px", maxWidth: "100%" },

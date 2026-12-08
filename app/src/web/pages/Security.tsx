@@ -30,7 +30,6 @@ import {
 import {
   AddRegular,
   ArrowDownloadRegular,
-  CopyRegular,
   DeleteRegular,
   DesktopRegular,
   KeyMultipleRegular,
@@ -53,12 +52,11 @@ import {
 } from "../lib/geo";
 import { formatDate } from "../lib/datetime";
 import { useAuthStore } from "../store/auth";
-import { PageHeader } from "../components/PageHeader";
-import { PasswordInput } from "../components/PasswordInput";
-import { SkeletonSettingsPage } from "../components/Skeletons";
-import { DurationInput } from "../components/DurationInput";
-import { LabeledLine } from "../components/LabeledLine";
 import {
+  DurationInput,
+  LabeledLine,
+  PageHeader,
+  PasswordInput,
   SettingsBody,
   SettingsCard,
   SettingsEmpty,
@@ -66,9 +64,11 @@ import {
   SettingsPage,
   SettingsRow,
   SettingsToast,
-} from "../components/Settings";
-import { useToastMessage } from "../lib/useToastMessage";
-import { useConfirm } from "../lib/useConfirm";
+  SkeletonSettingsPage,
+  useConfirm,
+  useToastMessage,
+  CopyButton,
+} from "@siiway/ui-react";
 
 // Turn a raw User-Agent string into a friendly "Browser on OS" label for
 // the sessions list. Returns null when the UA is empty/unparseable so the
@@ -1005,7 +1005,9 @@ export function Security() {
                   unit="minutes"
                   onChange={setAccessTtl}
                   placeholder={t("security.tokenTtlPlaceholder", {
-                    value: `${me?.site_access_token_ttl_minutes ?? 60} min`,
+                    value: t("security.durationMinutes", {
+                      count: me?.site_access_token_ttl_minutes ?? 60,
+                    }),
                   })}
                 />
               </div>
@@ -1022,7 +1024,9 @@ export function Security() {
                   unit="days"
                   onChange={setRefreshTtl}
                   placeholder={t("security.tokenTtlPlaceholder", {
-                    value: `${me?.site_refresh_token_ttl_days ?? 30} days`,
+                    value: t("security.durationDays", {
+                      count: me?.site_refresh_token_ttl_days ?? 30,
+                    }),
                   })}
                 />
               </div>
@@ -1175,14 +1179,13 @@ export function Security() {
               </div>
             </DialogContent>
             <DialogActions>
-              <Button
-                icon={<CopyRegular />}
-                onClick={() =>
-                  navigator.clipboard.writeText((backupCodes ?? []).join("\n"))
-                }
+              <CopyButton
+                text={(backupCodes ?? []).join("\n")}
+                appearance="secondary"
+                size="medium"
               >
                 {t("common.copy")}
-              </Button>
+              </CopyButton>
               <Button
                 icon={<ArrowDownloadRegular />}
                 onClick={() => {

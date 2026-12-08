@@ -18,10 +18,8 @@ import { useTranslation } from "react-i18next";
 import { useProxiedImage } from "../../../lib/api";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi, useAppOrigin } from "../../../lib/api-context";
-import { CopyButton } from "../../../components/CopyButton";
-import { PasswordInput } from "../../../components/PasswordInput";
+import { CopyButton, PasswordInput, Segmented } from "@siiway/ui-react";
 import { ProviderButton } from "../../../components/ProviderButton";
-import { Segmented } from "../../../components/Segmented";
 import {
   NO_AUTOFILL,
   credentialLabels,

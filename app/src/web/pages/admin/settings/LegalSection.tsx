@@ -8,11 +8,7 @@ import { useState, type Dispatch, type SetStateAction } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useApi } from "../../../lib/api-context";
-import {
-  SettingsBody,
-  SettingsCard,
-  SettingsFooter,
-} from "../../../components/Settings";
+import { SettingsBody, SettingsCard, SettingsFooter } from "@siiway/ui-react";
 import { dropKey, useFail, type LegalDraft, type SectionProps } from "./shared";
 
 export function LegalSection({

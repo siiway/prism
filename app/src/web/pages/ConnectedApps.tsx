@@ -32,23 +32,23 @@ import { apiErrorText } from "../lib/apiError";
 import { useApi } from "../lib/api-context";
 import { formatDate } from "../lib/datetime";
 import { scopeLabel } from "../lib/scopeLabels";
-import { useConfirm } from "../lib/useConfirm";
-import { useToastMessage } from "../lib/useToastMessage";
-import { CopyIdText } from "../components/CopyIdTrigger";
-import { EmptyState } from "../components/EmptyState";
-import { GetStartedPanel } from "../components/GetStartedPanel";
-import { ConnectedAppsArt } from "../components/Illustrations";
-import { PageHeader } from "../components/PageHeader";
-import { Pagination } from "../components/Pagination";
 import {
+  CopyIdText,
+  EmptyState,
+  GetStartedPanel,
+  ListSearch,
+  PageHeader,
+  Pagination,
   SettingsEmpty,
   SettingsFooter,
   SettingsRow,
   SettingsSubhead,
   SettingsToast,
-} from "../components/Settings";
-import { useDebouncedSearch } from "../lib/useDebouncedSearch";
-import { ListSearch } from "../components/ListSearch";
+  useConfirm,
+  useDebouncedSearch,
+  useToastMessage,
+} from "@siiway/ui-react";
+import { ConnectedAppsArt } from "../components/Illustrations";
 
 const PAGE_SIZE = 20;
 const COLUMNS = "minmax(0, 2.2fr) minmax(0, 2fr) 90px 110px 20px";

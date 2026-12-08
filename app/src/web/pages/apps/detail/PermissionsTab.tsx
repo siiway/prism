@@ -38,15 +38,15 @@ import {
 } from "../../../lib/api";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi } from "../../../lib/api-context";
-import { useConfirm } from "../../../lib/useConfirm";
 import {
+  CopyButton,
   SettingsCard,
   SettingsEmpty,
   SettingsRow,
   SettingsSubhead,
-} from "../../../components/Settings";
-import { SkeletonSettingsCard } from "../../../components/Skeletons";
-import { CopyButton } from "../../../components/CopyButton";
+  SkeletonSettingsCard,
+  useConfirm,
+} from "@siiway/ui-react";
 import { useDetailStyles } from "./styles";
 import type { AppFormApi } from "./form";
 import { ScopesCard } from "./ScopesCard";

@@ -17,14 +17,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi } from "../../../lib/api-context";
-import { useConfirm } from "../../../lib/useConfirm";
-import { useAuthStore } from "../../../store/auth";
 import {
   SettingsBody,
   SettingsCard,
   SettingsFooter,
   SettingsRow,
-} from "../../../components/Settings";
+  useConfirm,
+} from "@siiway/ui-react";
+import { useAuthStore } from "../../../store/auth";
 import { useSettingsStyles } from "./styles";
 import { useFail, type SectionProps } from "./shared";
 import type { MaintenanceJobKey } from "../../../../shared/codes";

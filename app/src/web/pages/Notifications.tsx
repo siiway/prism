@@ -17,8 +17,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import type { NotificationRules } from "../lib/api";
-import { PageHeader } from "../components/PageHeader";
-import { SkeletonSettingsPage } from "../components/Skeletons";
+import { PageHeader, SkeletonSettingsPage } from "@siiway/ui-react";
 import { EventsCard } from "./notifications/EventsCard";
 import { RulesetsCard } from "./notifications/RulesetsCard";
 import { useDestinations } from "./notifications/useDestinations";

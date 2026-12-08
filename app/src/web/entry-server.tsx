@@ -9,7 +9,7 @@
 // dehydrated query cache. The worker stitches these into the prebuilt
 // dist/client/index.html template before responding.
 
-import { renderToString } from "react-dom/server";
+import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import {
   StaticRouterProvider,
   createStaticHandler,
@@ -242,27 +242,12 @@ export async function render(
     appHtml = renderOnce();
   }
 
-  // Griffel emits an array of <style> elements; we serialise them to a
-  // markup string so the worker can splice them into <head>.
-  const styleElements = renderToStyleElements(renderer);
-  const styleHtml = styleElements
-    .map((el) => {
-      // Each element is { type: 'style', props: { dangerouslySetInnerHTML, ... } }
-      const props = (el.props ?? {}) as {
-        dangerouslySetInnerHTML?: { __html: string };
-        "data-make-styles-bucket"?: string;
-        "data-priority"?: string;
-      };
-      const css = props.dangerouslySetInnerHTML?.__html ?? "";
-      const bucket = props["data-make-styles-bucket"]
-        ? ` data-make-styles-bucket="${props["data-make-styles-bucket"]}"`
-        : "";
-      const prio = props["data-priority"]
-        ? ` data-priority="${props["data-priority"]}"`
-        : "";
-      return `<style${bucket}${prio}>${css}</style>`;
-    })
-    .join("");
+  // Griffel emits an array of <style> elements with bucket, priority, media,
+  // container and rehydration attributes; render them with React so every
+  // attribute survives for client cache rehydration.
+  const styleHtml = renderToStaticMarkup(
+    <>{renderToStyleElements(renderer)}</>,
+  );
 
   const initialPayload = {
     queryState: dehydrate(queryClient),

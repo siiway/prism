@@ -17,9 +17,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { NoticeAudience, NoticeLevel } from "../../../lib/api";
 import { useApi } from "../../../lib/api-context";
-import { useDebouncedSearch } from "../../../lib/useDebouncedSearch";
+import { Select, useDebouncedSearch } from "@siiway/ui-react";
 import { NoticeBar } from "../../../components/NoticeBoard";
-import { Select } from "../../../components/Select";
 import { AUDIENCES, LEVELS, type NoticeForm } from "./noticeForm";
 import { NOTICE_TITLE_MAX_LENGTH } from "../../../../shared/limits";
 

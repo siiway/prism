@@ -19,7 +19,7 @@ import { ChevronRightRegular, CopyRegular } from "@fluentui/react-icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { NotificationRules } from "../../lib/api";
-import { Segmented, type SegmentedOption } from "../../components/Segmented";
+import { Segmented, type SegmentedOption } from "@siiway/ui-react";
 import { ALL_EVENT_KEYS, EVENT_GROUPS } from "./catalog";
 import {
   DEST_ICONS,

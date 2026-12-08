@@ -46,7 +46,7 @@ import { useApi } from "../lib/api-context";
 import { maskIp, parseClient } from "../lib/auditFormat";
 import { formatIpGeo } from "../lib/geo";
 import { AuditWebhooks } from "./AuditWebhooks";
-import { Pagination } from "./Pagination";
+import { Pagination } from "@siiway/ui-react";
 
 const NARROW = "@media (max-width: 768px)";
 

@@ -36,24 +36,22 @@ import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../lib/apiError";
 import { useApi } from "../../lib/api-context";
 import { formatDateTime } from "../../lib/datetime";
-import { useConfirm } from "../../lib/useConfirm";
-import { useDebouncedSearch } from "../../lib/useDebouncedSearch";
 import {
   DataList,
   type DataListColumn,
   DataListName,
   DataListRow,
   DataListSkeleton,
-} from "../../components/DataList";
-import { EmptyState } from "../../components/EmptyState";
-import { ListSearch } from "../../components/ListSearch";
-import { Select } from "../../components/Select";
-import {
+  EmptyState,
+  ListSearch,
+  Select,
   SettingsBody,
   SettingsCard,
   SettingsFooter,
-} from "../../components/Settings";
-import { SkeletonSettingsCard } from "../../components/Skeletons";
+  SkeletonSettingsCard,
+  useConfirm,
+  useDebouncedSearch,
+} from "@siiway/ui-react";
 import type { KvNamespaceKey } from "../../../shared/codes";
 
 const useStyles = makeStyles({

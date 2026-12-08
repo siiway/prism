@@ -23,14 +23,14 @@ import { apiErrorText } from "../../../lib/apiError";
 import { docsUrl } from "../../../lib/docsUrl";
 import { formatDate } from "../../../lib/datetime";
 import { useApi, useAppOrigin } from "../../../lib/api-context";
-import { useConfirm } from "../../../lib/useConfirm";
-import { CopyButton } from "../../../components/CopyButton";
-import { RedirectUriEditor } from "../../../components/RedirectUriEditor";
 import {
+  CopyButton,
   SettingsBody,
   SettingsCard,
   SettingsRow,
-} from "../../../components/Settings";
+  useConfirm,
+} from "@siiway/ui-react";
+import { RedirectUriEditor } from "../../../components/RedirectUriEditor";
 import { SectionFooter } from "./shared";
 import { useDetailStyles } from "./styles";
 import { type AppFormApi } from "./form";

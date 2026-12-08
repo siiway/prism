@@ -20,16 +20,16 @@ import { useTranslation } from "react-i18next";
 import { type Team } from "../../../lib/api";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi, useAppOrigin } from "../../../lib/api-context";
-import { useConfirm } from "../../../lib/useConfirm";
-import { useSiteName } from "../../../lib/useSiteName";
-import { ImageUrlInput } from "../../../components/ImageUrlInput";
 import {
+  SaveFooter,
   SettingsBody,
   SettingsCard,
-  SaveFooter,
   SettingsRow,
   SettingsSubhead,
-} from "../../../components/Settings";
+  useConfirm,
+} from "@siiway/ui-react";
+import { useSiteName } from "../../../lib/useSiteName";
+import { ImageUrlInput } from "../../../components/ImageUrlInput";
 import type { TeamTabProps } from "./types";
 
 const useStyles = makeStyles({

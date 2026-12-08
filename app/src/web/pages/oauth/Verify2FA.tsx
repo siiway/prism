@@ -11,6 +11,7 @@ import {
   makeStyles,
   tokens,
 } from "@fluentui/react-components";
+import { LoadingPage } from "@siiway/ui-react";
 import {
   CheckmarkRegular,
   DismissRegular,
@@ -31,19 +32,8 @@ import { Captcha, type CaptchaValue } from "../../components/Captcha";
 import { OAuthConsentHeader } from "../../components/OAuthConsentHeader";
 
 const useStyles = makeStyles({
-  page: {
-    minHeight: "100vh",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    background: tokens.colorNeutralBackground1,
-    padding: "16px",
-    boxSizing: "border-box",
-  },
   divider: {
     borderTop: `1px solid ${tokens.colorNeutralStroke1}`,
-    // Full-bleed across the AuthShell card regardless of its padding
-    margin: "0 calc(-1 * var(--auth-card-pad, 40px))",
   },
   actionBox: {
     padding: "16px",
@@ -259,16 +249,12 @@ export function Verify2FA() {
 
   // While waiting for the auth-redirect effect to fire, show a spinner.
   if (!user) {
-    return (
-      <div className={styles.page}>
-        <Spinner size="large" />
-      </div>
-    );
+    return <LoadingPage />;
   }
 
   if (!challengeId) {
     return (
-      <AuthShell maxWidth={440} cardGap={24}>
+      <AuthShell maxWidth={440} gap={24}>
         <Title2>{t("oauth.authorizationError")}</Title2>
         <Text style={{ color: tokens.colorPaletteRedForeground1 }}>
           {t("oauth.invalidRequest")}
@@ -278,16 +264,12 @@ export function Verify2FA() {
   }
 
   if (isLoading) {
-    return (
-      <div className={styles.page}>
-        <Spinner size="large" />
-      </div>
-    );
+    return <LoadingPage />;
   }
 
   if (error || !data) {
     return (
-      <AuthShell maxWidth={440} cardGap={24}>
+      <AuthShell maxWidth={440} gap={24}>
         <Title2>{t("oauth.authorizationError")}</Title2>
         <Text style={{ color: tokens.colorPaletteRedForeground1 }}>
           {apiErrorText(error, t("oauth.invalidRequest"))}
@@ -297,7 +279,7 @@ export function Verify2FA() {
   }
 
   return (
-    <AuthShell maxWidth={440} cardGap={24}>
+    <AuthShell maxWidth={440} gap={24}>
       <>
         <Title2>{t("oauth.twoFa.title")}</Title2>
 

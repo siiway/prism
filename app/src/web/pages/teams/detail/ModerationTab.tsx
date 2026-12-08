@@ -20,15 +20,15 @@ import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi } from "../../../lib/api-context";
 import { formatDateTime } from "../../../lib/datetime";
-import { useConfirm } from "../../../lib/useConfirm";
-import { useSiteName } from "../../../lib/useSiteName";
 import {
+  Select,
   SettingsBody,
   SettingsCard,
   SettingsFooter,
   SettingsRow,
-} from "../../../components/Settings";
-import { Select } from "../../../components/Select";
+  useConfirm,
+} from "@siiway/ui-react";
+import { useSiteName } from "../../../lib/useSiteName";
 import { AdminSamlCard } from "../../admin/AdminSamlCard";
 import type { TeamTabProps } from "./types";
 

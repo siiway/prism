@@ -13,13 +13,13 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../../lib/apiError";
-import type { ConfirmOptions } from "../../../lib/useConfirm";
 import {
+  type ConfirmOptions,
   SettingsCard,
   SettingsEmpty,
   SettingsRow,
-} from "../../../components/Settings";
-import { SkeletonSettingsCard } from "../../../components/Skeletons";
+  SkeletonSettingsCard,
+} from "@siiway/ui-react";
 import type { ShowMsg } from "./types";
 
 const useStyles = makeStyles({

@@ -24,19 +24,20 @@ import { ApiError, type NoticeInput } from "../../../lib/api";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi } from "../../../lib/api-context";
 import { formatDate } from "../../../lib/datetime";
-import { setDocumentPageTitle } from "../../../lib/documentTitle";
-import { useConfirm } from "../../../lib/useConfirm";
-import { useToastMessage } from "../../../lib/useToastMessage";
 import {
+  BackButton,
+  DetailHeader,
+  SaveFooter,
+  Segmented,
   SettingsBody,
   SettingsCard,
-  SaveFooter,
   SettingsPage,
   SettingsRow,
   SettingsToast,
-} from "../../../components/Settings";
-import { Segmented } from "../../../components/Segmented";
-import { SkeletonSettingsCard } from "../../../components/Skeletons";
+  SkeletonSettingsCard,
+  useConfirm,
+  useToastMessage,
+} from "@siiway/ui-react";
 import { AudienceFields, ContentFields } from "./NoticeFields";
 import {
   SECTION_FIELDS,
@@ -49,7 +50,6 @@ import {
   type NoticeForm,
   type Section,
 } from "./noticeForm";
-import { BackButton, DetailHeader } from "../../../components/DetailHeader";
 
 const useStyles = makeStyles({
   muted: { color: tokens.colorNeutralForeground3 },
@@ -73,12 +73,6 @@ export function NoticeDetail() {
     retry: false,
   });
   const notice = data?.notice;
-
-  useEffect(() => {
-    if (!notice?.title) return;
-    setDocumentPageTitle(notice.title);
-    return () => setDocumentPageTitle(null);
-  }, [notice?.title]);
 
   // Arriving from the new-notice page: say so once, then drop the flag so a
   // reload doesn't repeat it.

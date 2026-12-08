@@ -18,9 +18,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi } from "../../../lib/api-context";
-import { CheckboxField } from "../../../components/CheckboxField";
-import { FormPage } from "../../../components/FormPage";
-import { Select } from "../../../components/Select";
+import { CheckboxField, FormPage, Select } from "@siiway/ui-react";
 import {
   ButtonFields,
   CredentialFields,

@@ -27,7 +27,16 @@ import {
   makeStyles,
   tokens,
 } from "@fluentui/react-components";
-import { Select } from "../../components/Select";
+import {
+  ColorPickerInput,
+  Select,
+  SettingsBody,
+  SettingsCard,
+  SettingsEmpty,
+  SettingsRow,
+  SettingsTable,
+  SkeletonTableBodyRows,
+} from "@siiway/ui-react";
 import { AddRegular, DeleteRegular, EditRegular } from "@fluentui/react-icons";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -36,15 +45,6 @@ import { useSiteName } from "../../lib/useSiteName";
 import { type TeamGroup } from "../../lib/api";
 import { apiErrorText } from "../../lib/apiError";
 import { useApi } from "../../lib/api-context";
-import {
-  SettingsBody,
-  SettingsCard,
-  SettingsEmpty,
-  SettingsRow,
-  SettingsTable,
-} from "../../components/Settings";
-import { SkeletonTableBodyRows } from "../../components/Skeletons";
-import { ColorPickerInput } from "../../components/ColorPickerInput";
 
 const useStyles = makeStyles({
   muted: { color: tokens.colorNeutralForeground3 },

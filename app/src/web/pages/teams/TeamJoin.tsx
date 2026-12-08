@@ -17,7 +17,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../lib/apiError";
 import { useApi } from "../../lib/api-context";
-import { EmptyState } from "../../components/EmptyState";
+import { EmptyState } from "@siiway/ui-react";
 import { useAuthStore } from "../../store/auth";
 
 const ROLE_COLORS: Record<
