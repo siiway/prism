@@ -60,6 +60,7 @@
     "notifications": "通知",
     "admin": "管理",
     "adminPanel": "管理面板",
+    "primary": "主导航",
     "closeMenu": "关闭菜单",
     "openMenu": "打开菜单",
     "signOut": "退出登录",

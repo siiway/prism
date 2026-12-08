@@ -51,7 +51,6 @@ import {
   UiLink,
   TopBar,
   useSearchShortcut,
-  useUiStrings,
   type SideNavGroup,
   type SideNavItem,
 } from "@siiway/ui-react";
@@ -258,7 +257,6 @@ export function Layout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const { t } = useTranslation();
-  const uiStrings = useUiStrings();
 
   // Close sidebar on route change (mobile)
   useEffect(() => {
@@ -402,6 +400,7 @@ export function Layout() {
 
       <div className={styles.searchWrap}>
         <SearchButton
+          label={t("search.button")}
           className={styles.searchBtn}
           onClick={() => {
             closeSidebar();
@@ -424,7 +423,7 @@ export function Layout() {
           <AdminSidebarNav />
         ) : (
           <SideNav
-            label={uiStrings.primaryNavigation}
+            label={t("nav.primary")}
             groups={accountNav}
             className={styles.navFill}
           />
