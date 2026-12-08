@@ -48,6 +48,7 @@ import {
   Segmented,
   SideNav,
   ThemeSwitch,
+  TOP_BAR_HEIGHT,
   UiLink,
   TopBar,
   useSearchShortcut,
@@ -66,13 +67,12 @@ import { LegalFooter } from "./LegalFooter";
 import { SearchPalette } from "./SearchPalette";
 import { useAdminNav } from "../pages/admin/adminNav";
 
-const HEADER_HEIGHT = "52px";
 // Where the sidebar becomes a drawer, for AppShell and TopBar alike.
 const DRAWER_BELOW = 768;
 
 const useStyles = makeStyles({
   logo: {
-    height: HEADER_HEIGHT,
+    height: `${TOP_BAR_HEIGHT}px`,
     flexShrink: 0,
     padding: "0 12px 0 18px",
     display: "flex",
