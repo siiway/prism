@@ -431,8 +431,16 @@ export function Layout() {
       </div>
 
       {/* Account menu: who you are, appearance (language + theme), and
-          sign-out. Profile and Security already live in the nav above. */}
-      <div className={styles.userArea}>
+          sign-out. Profile and Security already live in the nav above.
+          Fluent's Popover calls preventDefault() (not stopPropagation()) on
+          Escape, so stop a handled Escape here before it bubbles to AppShell
+          and closes the mobile drawer too. */}
+      <div
+        className={styles.userArea}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && e.defaultPrevented) e.stopPropagation();
+        }}
+      >
         <Popover
           open={accountOpen}
           onOpenChange={(_, data) => setAccountOpen(data.open)}
