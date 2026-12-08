@@ -258,11 +258,11 @@ export function Layout() {
   const [busy, setBusy] = useState<string | null>(null);
   const { t } = useTranslation();
 
-  // Close sidebar on route change (mobile)
+  // Close sidebar on navigation (mobile), including same-page hash jumps.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing UI state to route changes; rerender cost is negligible vs. tracking with refs
     setSidebarOpen(false);
-  }, [location.pathname]);
+  }, [location.pathname, location.hash, location.key]);
   const { data: site } = useQuery({
     queryKey: ["site"],
     queryFn: api.site,
