@@ -38,7 +38,7 @@ const useStyles = makeStyles({
   },
 });
 
-export function LegalFooter() {
+export function LegalFooter({ as = "footer" }: { as?: "footer" | "div" }) {
   const api = useApi();
   const styles = useStyles();
   const { t } = useTranslation();
@@ -58,8 +58,9 @@ export function LegalFooter() {
 
   if (links.length === 0 && !poweredBy) return null;
 
+  const Tag = as;
   return (
-    <footer className={styles.footer}>
+    <Tag className={styles.footer}>
       {links.map((l) => (
         <Link key={l.to} to={l.to} className={styles.link}>
           {l.label}
@@ -75,6 +76,6 @@ export function LegalFooter() {
           {t("legal.poweredBy")}
         </a>
       )}
-    </footer>
+    </Tag>
   );
 }

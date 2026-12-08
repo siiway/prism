@@ -32,6 +32,12 @@ export function AuthShell({
     staleTime: 60_000,
   });
 
+  const hasFooter = !!(
+    site?.has_privacy_policy ||
+    site?.has_terms_of_service ||
+    site?.show_powered_by
+  );
+
   return (
     <UiAuthShell
       brand={
@@ -42,7 +48,7 @@ export function AuthShell({
       // "Maintenance at 02:00" matters most to the person who can't sign in,
       // so the notices show here, not only behind the login.
       above={<NoticeBoard />}
-      footer={<LegalFooter />}
+      footer={hasFooter ? <LegalFooter as="div" /> : undefined}
       maxWidth={maxWidth}
       gap={gap}
     >
