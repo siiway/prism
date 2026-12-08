@@ -106,7 +106,10 @@ deliver chat notifications. Leave empty to disable that channel. See
 
 ### Appearance and Legal
 
-- **Accent color** and **custom CSS**, applied on every page.
+- **Accent color** and **custom CSS**, applied on every page. Dark mode sets
+  `html[data-scheme="dark"]` and the page background uses `--siiway-canvas`
+  (applied inline on the root element, so overriding the canvas background
+  requires `!important`).
 - **Footer credit**: a "Powered by Prism" link to the source code at the
   bottom of every page. Shown by default; set it to Hidden to remove it.
 - **Privacy Policy** and **Terms of Service** in Markdown, published at
