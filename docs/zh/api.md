@@ -109,6 +109,9 @@ OAuth 和 OpenID Connect 协议端点（`/api/oauth/token`、`/api/oauth/registe
 { "error": "totp_required", "totp_required": true }
 ```
 
+携带 `totp_code` 重新提交。验证码错误返回 `{ "error": "totp_invalid" }`，
+状态码 401 —— 与 `invalid_credentials`（标识或密码错误）区分开。
+
 ### `POST /api/auth/logout`
 
 结束当前会话。Prism 同一时间只支持一个浏览器会话；切换账号意味着退出后重新登录。

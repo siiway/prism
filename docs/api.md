@@ -127,6 +127,10 @@ Passkeys use the dedicated endpoints below.
 { "error": "totp_required", "totp_required": true }
 ```
 
+Resubmit with `totp_code`. A wrong code answers `{ "error": "totp_invalid" }`
+with status 401 — distinct from `invalid_credentials`, which means the
+identifier or password was wrong.
+
 ### `POST /api/auth/logout`
 
 Ends the current session. Prism supports one browser session at a time;

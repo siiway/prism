@@ -20,6 +20,10 @@ import {
   SocialShell,
 } from "../components/SocialPending";
 import { useAuthStore } from "../store/auth";
+import {
+  isTwoFactorCode,
+  TWO_FACTOR_CODE_MAX_LENGTH,
+} from "../../shared/limits";
 
 export function Social2fa() {
   const api = useApi();
@@ -30,6 +34,7 @@ export function Social2fa() {
   const key = searchParams.get("key") ?? "";
 
   const [totpCode, setTotpCode] = useState("");
+  const [codeError, setCodeError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -45,6 +50,13 @@ export function Social2fa() {
   }, [key, navigate]);
 
   const handleVerify = async () => {
+    if (!isTwoFactorCode(totpCode)) {
+      // Clear the form-level error too, or both it and this field error
+      // would sit on screen at once after a wrong-but-valid attempt.
+      setError("");
+      setCodeError(t("auth.twoFactorCodeInvalid"));
+      return;
+    }
     setError("");
     setSubmitting(true);
     try {
@@ -81,12 +93,18 @@ export function Social2fa() {
         label={t("common.verify")}
         busyLabel={t("auth.signingIn")}
       >
-        <Field label={t("auth.twoFactorCode")}>
+        <Field
+          label={t("auth.twoFactorCode")}
+          validationMessage={codeError || undefined}
+        >
           <Input
             value={totpCode}
-            onChange={(e) => setTotpCode(e.target.value)}
+            onChange={(e) => {
+              setTotpCode(e.target.value);
+              if (codeError) setCodeError("");
+            }}
             placeholder={t("auth.twoFactorPlaceholder")}
-            maxLength={11}
+            maxLength={TWO_FACTOR_CODE_MAX_LENGTH}
             autoComplete="one-time-code"
             autoFocus
           />
