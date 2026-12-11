@@ -141,6 +141,8 @@ Each source has its own slug and credentials, so you can add as many as you need
 
 Every enabled source gets its own button on the login and registration pages.
 
+A signed-in user links accounts from **Profile → Linked Accounts**.
+
 ## Cookies
 
 Social login needs cookies to be enabled for the Prism site. Finish a login in the same browser that started it; a callback URL copied into another browser or profile is rejected with `invalid_state`. If you see that, just start again.

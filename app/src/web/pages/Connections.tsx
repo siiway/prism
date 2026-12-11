@@ -1,15 +1,20 @@
 // Linked accounts: third-party accounts (GitHub, Google, …) linked for
-// sign-in. Two settings cards: the accounts you've linked, grouped by
-// provider, and the providers you can link.
+// sign-in. One settings card lists every provider, with its linked accounts
+// (or a "not linked yet" row) under a header that carries the provider icon
+// and a link button.
 
 import {
   Avatar,
   Badge,
   Button,
   Image,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
   Spinner,
   Tooltip,
   makeStyles,
+  mergeClasses,
   tokens,
 } from "@fluentui/react-components";
 import { ArrowClockwiseRegular, GlobeRegular } from "@fluentui/react-icons";
@@ -51,18 +56,51 @@ const useStyles = makeStyles({
     color: "#616161",
     fontSize: "18px",
   },
+  // A dark-mode-aware tile for monochrome icons: the background follows the
+  // theme instead of staying white, so the inverted icon stays visible.
+  logoInvertible: {
+    background: tokens.colorNeutralBackground1,
+    color: tokens.colorNeutralForeground1,
+  },
   // Provider ids can be long unbroken strings (Cloudflare's are 32 hex chars).
   wrap: { overflowWrap: "anywhere" },
   danger: { color: tokens.colorPaletteRedForeground1 },
+  // The subhead's own line: icon at the far left, name, badges, action right.
+  subheadLine: {
+    display: "flex",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: "8px",
+  },
+  subheadName: {
+    flex: "1 1 auto",
+    minWidth: 0,
+    overflowWrap: "anywhere",
+  },
 });
 
 // URL is pre-proxied by /api/site, so no client-side proxy registration.
-function ProviderLogo({ url, name }: { url: string | null; name: string }) {
+function ProviderLogo({
+  url,
+  name,
+  invertOnDark,
+}: {
+  url: string | null;
+  name: string;
+  invertOnDark?: boolean;
+}) {
   const styles = useStyles();
   // A dead icon URL would otherwise show the browser's broken-image glyph.
   const [failed, setFailed] = useState(false);
   return (
-    <span className={styles.logo}>
+    <span
+      className={mergeClasses(
+        styles.logo,
+        // The tile stays white in dark mode too, so a black monochrome icon
+        // never needs the dark-mode invert the free-floating icons do.
+        invertOnDark ? styles.logoInvertible : undefined,
+      )}
+    >
       {url && !failed ? (
         <Image
           src={url}
@@ -184,11 +222,21 @@ export function Connections() {
   const { message, showMsg } = useToastMessage(8000);
   const { confirm, confirmDialog } = useConfirm();
 
-  const { data: connectionsData, isLoading: connsLoading } = useQuery({
-    queryKey: ["connections"],
-    queryFn: api.listConnections,
+  const {
+    data: connectionsData,
+    isLoading: connsLoading,
+    isError: connsError,
+    refetch: refetchConnections,
+  } = useQuery({
+    queryKey: ["connections", "providers"],
+    queryFn: api.listConnectionsWithProviders,
   });
-  const { data: site, isLoading: siteLoading } = useQuery({
+  const {
+    data: site,
+    isLoading: siteLoading,
+    isError: siteError,
+    refetch: refetchSite,
+  } = useQuery({
     queryKey: ["site"],
     queryFn: api.site,
     staleTime: 60_000,
@@ -230,10 +278,19 @@ export function Connections() {
       });
       window.location.assign(redirect);
     } catch (err) {
-      showMsg(
-        "error",
-        apiErrorText(err, t("connections.failedStartConnection")),
-      );
+      // The source may have been turned off or deleted since this page loaded
+      // its lists. Re-read both so a button that cannot work goes away: the
+      // source rows come with the connections query, not /api/site.
+      if (err instanceof ApiError && err.code === "provider_unavailable") {
+        void qc.invalidateQueries({ queryKey: ["site"] });
+        void qc.invalidateQueries({ queryKey: ["connections"] });
+        showMsg("error", t("connections.providerUnavailable"));
+      } else {
+        showMsg(
+          "error",
+          apiErrorText(err, t("connections.failedStartConnection")),
+        );
+      }
       setBusy(null);
     }
   };
@@ -292,8 +349,9 @@ export function Connections() {
 
   const providers = site?.enabled_providers ?? [];
   const connections = connectionsData?.connections ?? [];
-  // Accounts linked through a provider an admin has since turned off still
-  // exist; they're listed so they can be seen and disconnected.
+  // Sources read alongside the connections, enabled or not: a connection
+  // outlives its source being switched off, and the page still has to name
+  // and illustrate the provider it came from rather than showing its slug.
   const slugs = [
     ...providers.map((p) => p.slug),
     ...new Set(
@@ -304,20 +362,42 @@ export function Connections() {
   ];
   const providerInfo = (slug: string) => {
     const p = providers.find((x) => x.slug === slug);
+    const row = connectionsData?.providers?.find((x) => x.slug === slug);
     return {
-      name: p?.name ?? slug,
-      type: p?.provider,
-      logo: p?.icon_proxied_url ?? null,
-      enabled: !!p,
+      name: row?.name ?? p?.name ?? slug,
+      type: row?.provider ?? p?.provider,
+      logo: row?.icon_proxied_url ?? p?.icon_proxied_url ?? null,
+      invertOnDark: row?.icon_invert_on_dark ?? p?.icon_invert_on_dark ?? false,
+      // /api/site is cached for a minute, so when the row read alongside the
+      // connections exists, its `enabled` is the fresher word in both
+      // directions — a source just turned on shows on, one just turned off
+      // shows off.
+      enabled: row ? row.enabled : !!p,
+      row,
     };
   };
-  const linkedGroups = slugs
-    .map((slug) => ({
+  const linkedGroups = slugs.map((slug) => {
+    const info = providerInfo(slug);
+    // The source's state, each only once it is positively established.
+    // A row that says enabled beats a stale /api/site; a row that says
+    // disabled, or a complete lookup that found no row at all (the source
+    // was deleted), settles it as off. Until then it is unknown, and an
+    // unknown source keeps its link button so a stale page can still try.
+    const state: "on" | "off" | "deleted" | "unknown" = info.enabled
+      ? "on"
+      : info.row
+        ? "off"
+        : siteError || !connectionsData?.sources_complete
+          ? "unknown"
+          : "deleted";
+    return {
       slug,
-      ...providerInfo(slug),
+      ...info,
+      state,
       conns: connections.filter((c) => c.provider === slug),
-    }))
-    .filter((g) => g.conns.length > 0);
+      connsKnown: !connsError,
+    };
+  });
 
   return (
     <SettingsPage>
@@ -328,16 +408,47 @@ export function Connections() {
       />
       <SettingsToast message={message} />
 
-      {isLoading && (
-        <>
-          <SkeletonSettingsCard rows={2} />
-          <SkeletonSettingsCard rows={3} />
-        </>
+      {/* Without the provider list we can't tell an enabled source from a
+          disabled one, so say so rather than marking every group disabled. */}
+      {siteError && (
+        <MessageBar intent="warning">
+          <MessageBarBody>
+            {t("connections.providersUnavailable")}
+          </MessageBarBody>
+          <MessageBarActions
+            containerAction={
+              <Button size="small" onClick={() => void refetchSite()}>
+                {t("common.retry")}
+              </Button>
+            }
+          />
+        </MessageBar>
       )}
 
-      {/* Nothing to link. An admin can fix that, so they get the steps;
-          everyone else learns why the page is empty. */}
+      {/* Nothing loaded means nothing can be said about which accounts are
+          linked, so say that instead of showing every provider as unlinked. */}
+      {connsError && (
+        <MessageBar intent="error">
+          <MessageBarBody>
+            {t("connections.connectionsUnavailable")}
+          </MessageBarBody>
+          <MessageBarActions
+            containerAction={
+              <Button size="small" onClick={() => void refetchConnections()}>
+                {t("common.retry")}
+              </Button>
+            }
+          />
+        </MessageBar>
+      )}
+
+      {isLoading && <SkeletonSettingsCard rows={4} />}
+
+      {/* Nothing to link — but only say so when both lists actually loaded;
+          otherwise the error bars above explain the empty page. */}
       {!isLoading &&
+        !siteError &&
+        !connsError &&
         slugs.length === 0 &&
         (isAdmin ? (
           <GetStartedPanel
@@ -366,18 +477,64 @@ export function Connections() {
           />
         ))}
 
+      {/* The accounts may be unknown, but a provider from /api/site is known
+          enabled, and its link button does not depend on that list. */}
       {!isLoading && slugs.length > 0 && (
         <SettingsCard
           id="linked"
           title={t("connections.linkedTitle")}
           description={t("connections.linkedDesc")}
         >
-          {linkedGroups.length === 0 ? (
-            <SettingsEmpty>{t("connections.noneLinked")}</SettingsEmpty>
-          ) : (
-            linkedGroups.map((g) => (
+          {linkedGroups.map((g) => {
+            const providerIcon = (
+              <ProviderLogo
+                url={g.logo}
+                name={g.name}
+                invertOnDark={g.invertOnDark}
+              />
+            );
+            // A source known to be off or deleted refuses connectionBegin, so
+            // it gets no link action — only the accounts already linked
+            // through it. An unknown one keeps the button so a stale page can
+            // still try, and a failed start refreshes both lists.
+            const linkButton =
+              g.state !== "off" && g.state !== "deleted" ? (
+                <Button
+                  size="small"
+                  disabled={busy !== null}
+                  onClick={() => void connect(g.slug)}
+                >
+                  {busy === `connect:${g.slug}` ? (
+                    <Spinner size="tiny" />
+                  ) : g.conns.length > 0 ? (
+                    t("connections.linkAnother")
+                  ) : (
+                    t("connections.linkAction")
+                  )}
+                </Button>
+              ) : undefined;
+            return (
               <Fragment key={g.slug}>
-                <SettingsSubhead>{g.name}</SettingsSubhead>
+                <SettingsSubhead>
+                  <div className={styles.subheadLine}>
+                    {providerIcon}
+                    <span className={styles.subheadName}>{g.name}</span>
+                    {g.state === "off" && (
+                      <Badge appearance="tint" color="warning" size="small">
+                        {t("connections.providerDisabled")}
+                      </Badge>
+                    )}
+                    {g.state === "deleted" && (
+                      <Badge appearance="tint" color="warning" size="small">
+                        {t("connections.providerDeleted")}
+                      </Badge>
+                    )}
+                    {linkButton}
+                  </div>
+                </SettingsSubhead>
+                {g.connsKnown && g.conns.length === 0 && (
+                  <SettingsEmpty>{t("connections.notConnected")}</SettingsEmpty>
+                )}
                 {g.conns.map((conn) => {
                   const d = accountDetails(conn);
                   const canRefresh = g.enabled && g.type !== "telegram";
@@ -406,20 +563,7 @@ export function Connections() {
                           })()}
                         />
                       }
-                      label={
-                        <>
-                          <span className={styles.wrap}>{d.name}</span>
-                          {!g.enabled && (
-                            <Badge
-                              appearance="tint"
-                              color="warning"
-                              size="small"
-                            >
-                              {t("connections.providerDisabled")}
-                            </Badge>
-                          )}
-                        </>
-                      }
+                      label={<span className={styles.wrap}>{d.name}</span>}
                       description={
                         <span className={styles.wrap}>{facts.join(" · ")}</span>
                       }
@@ -460,51 +604,6 @@ export function Connections() {
                   );
                 })}
               </Fragment>
-            ))
-          )}
-        </SettingsCard>
-      )}
-
-      {!isLoading && providers.length > 0 && (
-        <SettingsCard
-          id="link"
-          title={t("connections.linkTitle")}
-          description={t("connections.linkDesc")}
-        >
-          {providers.map((p) => {
-            const count = connections.filter(
-              (c) => c.provider === p.slug,
-            ).length;
-            return (
-              <SettingsRow
-                key={p.slug}
-                icon={
-                  <ProviderLogo
-                    url={p.icon_proxied_url ?? null}
-                    name={p.name}
-                  />
-                }
-                label={p.name}
-                description={
-                  count > 0
-                    ? t("connections.connected", { count })
-                    : t("connections.notConnected")
-                }
-              >
-                <Button
-                  size="small"
-                  disabled={busy !== null}
-                  onClick={() => void connect(p.slug)}
-                >
-                  {busy === `connect:${p.slug}` ? (
-                    <Spinner size="tiny" />
-                  ) : count > 0 ? (
-                    t("connections.linkAnother")
-                  ) : (
-                    t("connections.linkAction")
-                  )}
-                </Button>
-              </SettingsRow>
             );
           })}
         </SettingsCard>

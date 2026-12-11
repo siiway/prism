@@ -90,6 +90,7 @@ import type {
   SocialPendingInfo,
   Social2faPendingInfo,
   SocialConnection,
+  SocialConnectionProvider,
   OAuthAuthorizeInfo,
   OAuth2FAInfo,
   OAuth2FAAuthorizeBody,
@@ -1026,6 +1027,16 @@ const buildApi = (request: ApiRequest, getToken: () => string | undefined) => ({
       undefined,
       getToken(),
     ),
+  /** The same list with display metadata for the sources it came through;
+   *  only the connections page groups by provider. */
+  listConnectionsWithProviders: () =>
+    request<{
+      connections: SocialConnection[];
+      providers: SocialConnectionProvider[];
+      /** False when a source lookup failed: a source missing from `providers`
+       *  is then unknown rather than disabled. */
+      sources_complete: boolean;
+    }>("GET", "/connections?providers=1", undefined, getToken()),
   connectionBegin: (slug: string, params: Record<string, string>) =>
     request<{ redirect: string }>(
       "GET",
