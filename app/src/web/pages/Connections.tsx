@@ -14,6 +14,7 @@ import {
   Spinner,
   Tooltip,
   makeStyles,
+  mergeClasses,
   tokens,
 } from "@fluentui/react-components";
 import { ArrowClockwiseRegular, GlobeRegular } from "@fluentui/react-icons";
@@ -55,9 +56,27 @@ const useStyles = makeStyles({
     color: "#616161",
     fontSize: "18px",
   },
+  // A dark-mode-aware tile for monochrome icons: the background follows the
+  // theme instead of staying white, so the inverted icon stays visible.
+  logoInvertible: {
+    background: tokens.colorNeutralBackground1,
+    color: tokens.colorNeutralForeground1,
+  },
   // Provider ids can be long unbroken strings (Cloudflare's are 32 hex chars).
   wrap: { overflowWrap: "anywhere" },
   danger: { color: tokens.colorPaletteRedForeground1 },
+  // The subhead's own line: icon at the far left, name, badges, action right.
+  subheadLine: {
+    display: "flex",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: "8px",
+  },
+  subheadName: {
+    flex: "1 1 auto",
+    minWidth: 0,
+    overflowWrap: "anywhere",
+  },
 });
 
 // URL is pre-proxied by /api/site, so no client-side proxy registration.
@@ -74,7 +93,14 @@ function ProviderLogo({
   // A dead icon URL would otherwise show the browser's broken-image glyph.
   const [failed, setFailed] = useState(false);
   return (
-    <span className={styles.logo}>
+    <span
+      className={mergeClasses(
+        styles.logo,
+        // The tile stays white in dark mode too, so a black monochrome icon
+        // never needs the dark-mode invert the free-floating icons do.
+        invertOnDark ? styles.logoInvertible : undefined,
+      )}
+    >
       {url && !failed ? (
         <Image
           src={url}
@@ -82,7 +108,6 @@ function ProviderLogo({
           width={20}
           height={20}
           fit="contain"
-          className={invertOnDark ? "provider-icon--invert-on-dark" : undefined}
           onError={() => setFailed(true)}
         />
       ) : (
@@ -338,23 +363,16 @@ export function Connections() {
   const providerInfo = (slug: string) => {
     const p = providers.find((x) => x.slug === slug);
     const row = connectionsData?.providers?.find((x) => x.slug === slug);
-    if (p)
-      return {
-        name: p.name,
-        type: p.provider,
-        logo: p.icon_proxied_url ?? null,
-        invertOnDark: p.icon_invert_on_dark ?? false,
-        enabled: true,
-        row,
-      };
     return {
-      name: row?.name ?? slug,
-      type: row?.provider,
-      logo: row?.icon_proxied_url ?? null,
-      invertOnDark: row?.icon_invert_on_dark ?? false,
-      // /api/site did not list it, but that response can be a minute stale:
-      // the row read just now is the fresher word on whether it is on.
-      enabled: row?.enabled ?? false,
+      name: row?.name ?? p?.name ?? slug,
+      type: row?.provider ?? p?.provider,
+      logo: row?.icon_proxied_url ?? p?.icon_proxied_url ?? null,
+      invertOnDark: row?.icon_invert_on_dark ?? p?.icon_invert_on_dark ?? false,
+      // /api/site is cached for a minute, so when the row read alongside the
+      // connections exists, its `enabled` is the fresher word in both
+      // directions — a source just turned on shows on, one just turned off
+      // shows off.
+      enabled: row ? row.enabled : !!p,
       row,
     };
   };
@@ -475,8 +493,6 @@ export function Connections() {
                 invertOnDark={g.invertOnDark}
               />
             );
-            // A disabled source refuses connectionBegin, so it gets no link
-            // action — only the accounts already linked through it. While the
             // A source known to be off or deleted refuses connectionBegin, so
             // it gets no link action — only the accounts already linked
             // through it. An unknown one keeps the button so a stale page can
@@ -499,18 +515,22 @@ export function Connections() {
               ) : undefined;
             return (
               <Fragment key={g.slug}>
-                <SettingsSubhead icon={providerIcon} action={linkButton}>
-                  {g.name}
-                  {g.state === "off" && (
-                    <Badge appearance="tint" color="warning" size="small">
-                      {t("connections.providerDisabled")}
-                    </Badge>
-                  )}
-                  {g.state === "deleted" && (
-                    <Badge appearance="tint" color="warning" size="small">
-                      {t("connections.providerDeleted")}
-                    </Badge>
-                  )}
+                <SettingsSubhead>
+                  <div className={styles.subheadLine}>
+                    {providerIcon}
+                    <span className={styles.subheadName}>{g.name}</span>
+                    {g.state === "off" && (
+                      <Badge appearance="tint" color="warning" size="small">
+                        {t("connections.providerDisabled")}
+                      </Badge>
+                    )}
+                    {g.state === "deleted" && (
+                      <Badge appearance="tint" color="warning" size="small">
+                        {t("connections.providerDeleted")}
+                      </Badge>
+                    )}
+                    {linkButton}
+                  </div>
                 </SettingsSubhead>
                 {g.connsKnown && g.conns.length === 0 && (
                   <SettingsEmpty>{t("connections.notConnected")}</SettingsEmpty>
