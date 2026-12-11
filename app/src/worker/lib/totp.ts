@@ -86,7 +86,9 @@ export async function matchTotpCounter(
   window = 1,
   timestampMs = Date.now(),
 ): Promise<bigint | null> {
-  const normalized = token.replace(/\s+/g, "");
+  // Accept the grouped forms a user may type or paste ("123 456", "123-456"),
+  // matching how the form itself normalises the code before submitting.
+  const normalized = token.replace(/[\s-]/g, "");
   if (normalized.length !== 6 || !/^\d{6}$/.test(normalized)) return null;
   const secretBytes = base32ToBytes(secret);
   const counter = BigInt(Math.floor(timestampMs / 30_000));

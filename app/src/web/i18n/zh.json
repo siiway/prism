@@ -80,6 +80,7 @@
     "password": "密码",
     "twoFactorCode": "两步验证码",
     "twoFactorPlaceholder": "000000 或备用码",
+    "twoFactorCodeInvalid": "请输入 6 位验证器验证码或 8 位备用码。",
     "orContinueWith": "或通过以下方式继续",
     "dontHaveAccount": "还没有账号？",
     "signUp": "注册",
