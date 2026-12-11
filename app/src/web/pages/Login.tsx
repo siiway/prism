@@ -153,6 +153,9 @@ export function Login() {
       return;
     }
     if (totpRequired && !isTwoFactorCode(totpCode)) {
+      // Clear the form-level error too, or both it and this field error
+      // would sit on screen at once after a wrong-but-valid attempt.
+      setError("");
       setTotpCodeError(t("auth.twoFactorCodeInvalid"));
       return;
     }
@@ -238,6 +241,8 @@ export function Login() {
 
   const handleGpgVerify = async () => {
     if (totpRequired && !isTwoFactorCode(totpCode)) {
+      // Same as the password flow: don't leave the form-level error up.
+      setError("");
       setTotpCodeError(t("auth.twoFactorCodeInvalid"));
       return;
     }

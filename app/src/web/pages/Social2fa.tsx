@@ -51,6 +51,9 @@ export function Social2fa() {
 
   const handleVerify = async () => {
     if (!isTwoFactorCode(totpCode)) {
+      // Clear the form-level error too, or both it and this field error
+      // would sit on screen at once after a wrong-but-valid attempt.
+      setError("");
       setCodeError(t("auth.twoFactorCodeInvalid"));
       return;
     }

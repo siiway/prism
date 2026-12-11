@@ -100,7 +100,7 @@
     "password": "Password",
     "twoFactorCode": "Two-factor authentication code",
     "twoFactorPlaceholder": "000000 or backup code",
-    "twoFactorCodeInvalid": "Enter a 6-digit authenticator code or an 8-digit backup code.",
+    "twoFactorCodeInvalid": "Enter a 6-digit authenticator code or an 8-character backup code.",
     "orContinueWith": "or continue with",
     "dontHaveAccount": "Don't have an account?",
     "signUp": "Sign up",
