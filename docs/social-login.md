@@ -141,7 +141,7 @@ Each source has its own slug and credentials, so you can add as many as you need
 
 Every enabled source gets its own button on the login and registration pages.
 
-A signed-in user links accounts from **Profile → Linked Accounts**, one source per group: the source's icon sits at the left of the group heading, and a **Link** or **Link another** button at the right; a source with nothing linked yet shows **Not connected** under its heading. Linked accounts through a source an administrator has since disabled stay listed and can be disconnected, but the group offers no link button.
+A signed-in user links accounts from **Profile → Linked Accounts**.
 
 ## Cookies
 
