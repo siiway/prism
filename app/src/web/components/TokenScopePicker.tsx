@@ -14,8 +14,7 @@ import {
   type Resource,
   type ScopeLevels,
 } from "../lib/tokenScopes";
-import { Segmented } from "./Segmented";
-import { SettingsRow, SettingsSubhead } from "./Settings";
+import { Segmented, SettingsRow, SettingsSubhead } from "@siiway/ui-react";
 
 const useStyles = makeStyles({
   box: {

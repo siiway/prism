@@ -27,16 +27,16 @@ import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi } from "../../../lib/api-context";
 import { formatDate } from "../../../lib/datetime";
-import { Pagination } from "../../../components/Pagination";
 import {
+  ListSearch,
+  Pagination,
   SettingsCard,
   SettingsEmpty,
   SettingsTable,
-} from "../../../components/Settings";
-import { SkeletonSettingsCard } from "../../../components/Skeletons";
+  SkeletonSettingsCard,
+  useDebouncedSearch,
+} from "@siiway/ui-react";
 import type { TeamTabProps } from "./types";
-import { ListSearch } from "../../../components/ListSearch";
-import { useDebouncedSearch } from "../../../lib/useDebouncedSearch";
 
 const PAGE_SIZE = 20;
 

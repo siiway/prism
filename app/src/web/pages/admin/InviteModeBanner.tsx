@@ -7,7 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { useApi } from "../../lib/api-context";
-import { ViewBanner } from "../../components/ViewBanner";
+import { ViewBanner } from "@siiway/ui-react";
 
 export function InviteModeBanner({ className }: { className?: string }) {
   const api = useApi();

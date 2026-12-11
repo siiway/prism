@@ -4,12 +4,12 @@
 import { Field, Input } from "@fluentui/react-components";
 import { useTranslation } from "react-i18next";
 import { ImageUrlInput } from "../../../components/ImageUrlInput";
-import { Segmented } from "../../../components/Segmented";
 import {
+  Segmented,
   SettingsBody,
   SettingsCard,
   SettingsRow,
-} from "../../../components/Settings";
+} from "@siiway/ui-react";
 import { type SectionProps } from "./shared";
 
 export function GeneralSection({ draft }: SectionProps) {

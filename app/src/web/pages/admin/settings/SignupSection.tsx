@@ -3,14 +3,14 @@
 
 import { Checkbox, Text } from "@fluentui/react-components";
 import { useTranslation } from "react-i18next";
-import { Segmented } from "../../../components/Segmented";
-import { Select } from "../../../components/Select";
 import {
+  Segmented,
+  Select,
   SettingsBody,
   SettingsCard,
   SettingsRow,
   SettingsSubhead,
-} from "../../../components/Settings";
+} from "@siiway/ui-react";
 import { useSettingsStyles } from "./styles";
 import { CheckGrid } from "./fields";
 import { useSettingRows, type SectionProps } from "./shared";

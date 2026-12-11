@@ -27,7 +27,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useApi } from "../lib/api-context";
 import { renderMarkdown } from "../lib/markdown";
-import { CopyButton } from "../components/CopyButton";
+import { CopyButton } from "@siiway/ui-react";
 import {
   PublicAppRow,
   PublicChip,

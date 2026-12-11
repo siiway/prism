@@ -6,18 +6,18 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useApi } from "../../../lib/api-context";
-import { Pagination } from "../../../components/Pagination";
-import { RoleBadge } from "../../../components/RoleBadge";
 import {
+  ListSearch,
+  Pagination,
   SettingsCard,
   SettingsEmpty,
   SettingsLinkRow,
-} from "../../../components/Settings";
-import { SkeletonSettingsCard } from "../../../components/Skeletons";
+  SkeletonSettingsCard,
+  useDebouncedSearch,
+} from "@siiway/ui-react";
+import { RoleBadge } from "../../../components/RoleBadge";
 import { CreateSubTeamDialog } from "../dialogs/CreateSubTeamDialog";
 import type { TeamTabProps } from "./types";
-import { ListSearch } from "../../../components/ListSearch";
-import { useDebouncedSearch } from "../../../lib/useDebouncedSearch";
 
 const PAGE_SIZE = 20;
 

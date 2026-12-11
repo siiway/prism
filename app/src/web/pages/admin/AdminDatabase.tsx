@@ -47,18 +47,18 @@ import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../lib/apiError";
 import type { DbColumn, DbQueryResult, DbRowPage } from "../../lib/api";
 import { useApi } from "../../lib/api-context";
-import { useConfirm } from "../../lib/useConfirm";
-import { useToastMessage } from "../../lib/useToastMessage";
-import { Pagination } from "../../components/Pagination";
-import { Segmented } from "../../components/Segmented";
-import { Select } from "../../components/Select";
 import {
+  Pagination,
+  Segmented,
+  Select,
   SettingsBody,
   SettingsCard,
   SettingsFooter,
   SettingsToast,
-} from "../../components/Settings";
-import { SkeletonTableBodyRows } from "../../components/Skeletons";
+  SkeletonTableBodyRows,
+  useConfirm,
+  useToastMessage,
+} from "@siiway/ui-react";
 import { AdminKvBrowser } from "./AdminKvBrowser";
 
 const PAGE_SIZE = 50;

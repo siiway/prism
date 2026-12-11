@@ -16,8 +16,7 @@ import { useTranslation } from "react-i18next";
 import { type NoticeInput } from "../../../lib/api";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi } from "../../../lib/api-context";
-import { CheckboxField } from "../../../components/CheckboxField";
-import { FormPage } from "../../../components/FormPage";
+import { CheckboxField, FormPage } from "@siiway/ui-react";
 import { AudienceFields, ContentFields } from "./NoticeFields";
 import { BLANK, formErrors, payloadFor, type NoticeForm } from "./noticeForm";
 

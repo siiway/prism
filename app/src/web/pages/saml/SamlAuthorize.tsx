@@ -47,7 +47,6 @@ const useStyles = makeStyles({
   actions: { display: "flex", flexDirection: "column", gap: "8px" },
   divider: {
     borderTop: `1px solid ${tokens.colorNeutralStroke1}`,
-    margin: "0 calc(-1 * var(--auth-card-pad, 40px))",
   },
   center: {
     display: "flex",
@@ -160,7 +159,7 @@ export function SamlAuthorize() {
   // the service provider with a refusal instead of leaving it hanging.
   if (data.error)
     return (
-      <AuthShell maxWidth={440} cardGap={24}>
+      <AuthShell maxWidth={440} gap={24}>
         {data.user && <OAuthConsentHeader app={data.app} user={data.user} />}
         <div className={styles.center}>
           <Title2>{t("saml.errorTitle")}</Title2>
@@ -188,7 +187,7 @@ export function SamlAuthorize() {
 
   if (data.next === "profile")
     return (
-      <AuthShell maxWidth={440} cardGap={24}>
+      <AuthShell maxWidth={440} gap={24}>
         <Title2>{t("saml.title", { appName: data.app.name })}</Title2>
         {data.user && <OAuthConsentHeader app={data.app} user={data.user} />}
         {profilePicker}
@@ -218,7 +217,7 @@ export function SamlAuthorize() {
   ];
 
   return (
-    <AuthShell maxWidth={440} cardGap={24}>
+    <AuthShell maxWidth={440} gap={24}>
       <Title2>{t("saml.title", { appName: data.app.name })}</Title2>
       {data.user && <OAuthConsentHeader app={data.app} user={data.user} />}
       <div className={styles.divider} />

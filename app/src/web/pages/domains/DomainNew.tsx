@@ -19,8 +19,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../lib/apiError";
 import { useApi } from "../../lib/api-context";
-import { FormPage } from "../../components/FormPage";
-import { Select } from "../../components/Select";
+import { FormPage, Select } from "@siiway/ui-react";
 
 const useStyles = makeStyles({
   muted: { color: tokens.colorNeutralForeground3 },

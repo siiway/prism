@@ -1,5 +1,5 @@
 import type { AdminUserDetail } from "../../../lib/api";
-import type { ConfirmOptions } from "../../../lib/useConfirm";
+import { type ConfirmOptions } from "@siiway/ui-react";
 
 export type ShowMsg = (type: "success" | "error", text: string) => void;
 

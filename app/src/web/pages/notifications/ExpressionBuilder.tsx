@@ -18,7 +18,7 @@ import {
   fieldType,
   type RuleField,
 } from "../../../shared/ruleExpression";
-import { Select } from "../../components/Select";
+import { Select } from "@siiway/ui-react";
 import {
   BUILDER_OPS,
   isSetOp,

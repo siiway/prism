@@ -20,14 +20,14 @@ import { useApi } from "../../lib/api-context";
 import { formatDate } from "../../lib/datetime";
 import {
   DataList,
+  type DataListColumn,
   DataListRow,
   DataListSkeleton,
-  type DataListColumn,
-} from "../../components/DataList";
-import { GetStartedPanel } from "../../components/GetStartedPanel";
+  GetStartedPanel,
+  ListSearch,
+  PageHeader,
+} from "@siiway/ui-react";
 import { SamlProfileArt } from "../../components/Illustrations";
-import { ListSearch } from "../../components/ListSearch";
-import { PageHeader } from "../../components/PageHeader";
 import { profileTitle } from "./profileTitle";
 
 const useStyles = makeStyles({

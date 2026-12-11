@@ -32,7 +32,7 @@ import { apiErrorText } from "../lib/apiError";
 import { useApi } from "../lib/api-context";
 import { AuthShell } from "../components/AuthShell";
 import { Captcha, type CaptchaValue } from "../components/Captcha";
-import { PasswordInput } from "../components/PasswordInput";
+import { PasswordInput } from "@siiway/ui-react";
 import { useAuthStore } from "../store/auth";
 
 const useStyles = makeStyles({

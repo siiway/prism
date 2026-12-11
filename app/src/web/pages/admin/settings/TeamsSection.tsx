@@ -2,13 +2,13 @@
 // team has, and sub-teams.
 
 import { useTranslation } from "react-i18next";
-import { Segmented } from "../../../components/Segmented";
 import {
+  Segmented,
   SettingsBody,
   SettingsCard,
   SettingsRow,
   SettingsSubhead,
-} from "../../../components/Settings";
+} from "@siiway/ui-react";
 import { CheckGrid } from "./fields";
 import { useSettingRows, type SectionProps } from "./shared";
 

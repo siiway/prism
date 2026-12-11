@@ -19,13 +19,13 @@ import { AddRegular, DismissRegular } from "@fluentui/react-icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { PLATFORM_SCOPES } from "../../../../shared/scopes";
-import { Segmented } from "../../../components/Segmented";
 import {
+  Segmented,
   SettingsCard,
   SettingsEmpty,
   SettingsRow,
   SettingsSubhead,
-} from "../../../components/Settings";
+} from "@siiway/ui-react";
 import { AllowedScopesImporter } from "./AllowedScopesImporter";
 import { SectionFooter } from "./shared";
 import { useDetailStyles } from "./styles";

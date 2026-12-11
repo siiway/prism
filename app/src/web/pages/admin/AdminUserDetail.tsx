@@ -18,25 +18,27 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import { CopyRegular } from "@fluentui/react-icons";
-import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { apiErrorText } from "../../lib/apiError";
 import { useApi } from "../../lib/api-context";
-import { setDocumentPageTitle } from "../../lib/documentTitle";
-import { useConfirm } from "../../lib/useConfirm";
-import { useToastMessage } from "../../lib/useToastMessage";
+import {
+  BackButton,
+  CopyIdTrigger,
+  DetailHeader,
+  SettingsPage,
+  SettingsToast,
+  SkeletonSettingsCard,
+  useConfirm,
+  useToastMessage,
+} from "@siiway/ui-react";
 import { useAuthStore } from "../../store/auth";
 import { AuditLog } from "../../components/AuditLog";
-import { CopyIdTrigger } from "../../components/CopyIdTrigger";
-import { SettingsPage, SettingsToast } from "../../components/Settings";
-import { SkeletonSettingsCard } from "../../components/Skeletons";
 import { AccessTab } from "./user/AccessTab";
 import { OverviewTab } from "./user/OverviewTab";
 import { ResourcesTab } from "./user/ResourcesTab";
 import type { UserTabProps } from "./user/types";
-import { BackButton, DetailHeader } from "../../components/DetailHeader";
 
 const TABS = ["overview", "access", "resources", "audit"] as const;
 type TabId = (typeof TABS)[number];
@@ -70,12 +72,6 @@ export function AdminUserDetail() {
     retry: false,
   });
   const user = data?.user;
-
-  useEffect(() => {
-    if (!user?.display_name) return;
-    setDocumentPageTitle(user.display_name);
-    return () => setDocumentPageTitle(null);
-  }, [user?.display_name]);
 
   const paramTab = params.get("tab") as TabId | null;
   const tab: TabId =

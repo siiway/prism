@@ -16,8 +16,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../lib/apiError";
 import { useApi } from "../../lib/api-context";
-import { CheckboxField } from "../../components/CheckboxField";
-import { FormPage } from "../../components/FormPage";
+import { CheckboxField, FormPage } from "@siiway/ui-react";
 
 const useStyles = makeStyles({
   grid: {

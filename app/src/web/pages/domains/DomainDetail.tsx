@@ -21,22 +21,22 @@ import { ApiError, type VerificationMethod } from "../../lib/api";
 import { apiErrorText } from "../../lib/apiError";
 import { useApi } from "../../lib/api-context";
 import { setDocumentPageTitle } from "../../lib/documentTitle";
-import { useConfirm } from "../../lib/useConfirm";
-import { useToastMessage } from "../../lib/useToastMessage";
-import { useAuthStore } from "../../store/auth";
-import { EmptyState } from "../../components/EmptyState";
-import { Select } from "../../components/Select";
 import {
+  BackButton,
+  EmptyState,
+  Select,
   SettingsBody,
   SettingsCard,
   SettingsFooter,
   SettingsPage,
   SettingsRow,
   SettingsToast,
-} from "../../components/Settings";
-import { SkeletonSettingsCard } from "../../components/Skeletons";
+  SkeletonSettingsCard,
+  useConfirm,
+  useToastMessage,
+} from "@siiway/ui-react";
+import { useAuthStore } from "../../store/auth";
 import { VerificationCard } from "./VerificationCard";
-import { BackButton } from "../../components/DetailHeader";
 
 const useStyles = makeStyles({
   titleLine: {

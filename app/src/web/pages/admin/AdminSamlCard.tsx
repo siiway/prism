@@ -7,9 +7,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../lib/apiError";
 import { useApi } from "../../lib/api-context";
-import { Segmented } from "../../components/Segmented";
-import { SettingsCard, SettingsRow } from "../../components/Settings";
-import { SkeletonSettingsCard } from "../../components/Skeletons";
+import {
+  Segmented,
+  SettingsCard,
+  SettingsRow,
+  SkeletonSettingsCard,
+} from "@siiway/ui-react";
 
 type Choice = "inherit" | "allow" | "deny";
 

@@ -12,21 +12,13 @@ import {
   makeStyles,
   tokens,
 } from "@fluentui/react-components";
+import { LoadingPage } from "@siiway/ui-react";
 import type { FormEvent, ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { AuthShell } from "./AuthShell";
 
 const useStyles = makeStyles({
-  page: {
-    minHeight: "100vh",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    background: tokens.colorNeutralBackground1,
-    padding: "16px",
-    boxSizing: "border-box",
-  },
   muted: { color: tokens.colorNeutralForeground3 },
   subtitle: { color: tokens.colorNeutralForeground3, marginTop: "8px" },
   header: { textAlign: "center" },
@@ -48,7 +40,7 @@ const useStyles = makeStyles({
 /** The card all three pages sit in. */
 export function SocialShell({ children }: { children: ReactNode }) {
   return (
-    <AuthShell maxWidth={420} cardGap={24}>
+    <AuthShell maxWidth={420} gap={24}>
       {children}
     </AuthShell>
   );
@@ -60,12 +52,7 @@ export function SocialPendingFallback({ expired }: { expired: boolean }) {
   const styles = useStyles();
   const { t } = useTranslation();
   const navigate = useNavigate();
-  if (!expired)
-    return (
-      <div className={styles.page}>
-        <Spinner size="large" />
-      </div>
-    );
+  if (!expired) return <LoadingPage />;
   return (
     <SocialShell>
       <Title2>{t("auth.sessionExpired")}</Title2>

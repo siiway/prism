@@ -13,6 +13,7 @@ import {
   makeStyles,
   tokens,
 } from "@fluentui/react-components";
+import { LoadingPage } from "@siiway/ui-react";
 import {
   CheckmarkRegular,
   DismissRegular,
@@ -47,15 +48,6 @@ const TEAM_PERMISSION_KEYS: Record<TeamPermission, string> = {
 };
 
 const useStyles = makeStyles({
-  page: {
-    minHeight: "100vh",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    background: tokens.colorNeutralBackground1,
-    padding: "16px",
-    boxSizing: "border-box",
-  },
   scopeList: {
     display: "flex",
     flexDirection: "column",
@@ -74,8 +66,6 @@ const useStyles = makeStyles({
   },
   divider: {
     borderTop: `1px solid ${tokens.colorNeutralStroke1}`,
-    // Full-bleed across the AuthShell card regardless of its padding
-    margin: "0 calc(-1 * var(--auth-card-pad, 40px))",
   },
   siteScopeWarning: {
     padding: "16px",
@@ -423,24 +413,16 @@ export function Authorize() {
   // The route loader handles the SSR redirect (302), so this only runs on
   // the client as a safety net when the store is momentarily out of sync.
   if (!user) {
-    return (
-      <div className={styles.page}>
-        <Spinner size="large" />
-      </div>
-    );
+    return <LoadingPage />;
   }
 
   if (isLoading) {
-    return (
-      <div className={styles.page}>
-        <Spinner size="large" />
-      </div>
-    );
+    return <LoadingPage />;
   }
 
   if (error || !data) {
     return (
-      <AuthShell maxWidth={440} cardGap={24}>
+      <AuthShell maxWidth={440} gap={24}>
         <Title2>{t("oauth.authorizationError")}</Title2>
         <Text style={{ color: tokens.colorPaletteRedForeground1 }}>
           {apiErrorText(error, t("oauth.invalidRequest"))}
@@ -456,15 +438,11 @@ export function Authorize() {
     data.prompt_none_error ||
     (data.reauth_required && data.prompt !== "none" && !reauthSatisfied)
   ) {
-    return (
-      <div className={styles.page}>
-        <Spinner size="large" />
-      </div>
-    );
+    return <LoadingPage />;
   }
 
   return (
-    <AuthShell maxWidth={440} cardGap={24}>
+    <AuthShell maxWidth={440} gap={24}>
       <>
         <Title2>{t("oauth.authorizationRequest")}</Title2>
 

@@ -5,18 +5,18 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useApi } from "../../../lib/api-context";
-import { Pagination } from "../../../components/Pagination";
 import {
+  ListSearch,
+  Pagination,
   SettingsCard,
   SettingsEmpty,
   SettingsLinkRow,
-} from "../../../components/Settings";
-import { SkeletonSettingsCard } from "../../../components/Skeletons";
+  SkeletonSettingsCard,
+  useDebouncedSearch,
+} from "@siiway/ui-react";
 import { MigrateAppDialog } from "../dialogs/MigrateAppDialog";
 import { NewTeamAppDialog } from "../dialogs/NewTeamAppDialog";
 import type { TeamTabProps } from "./types";
-import { useDebouncedSearch } from "../../../lib/useDebouncedSearch";
-import { ListSearch } from "../../../components/ListSearch";
 
 const PAGE_SIZE = 20;
 

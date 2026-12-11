@@ -23,7 +23,6 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { useApi } from "../../lib/api-context";
 import { shortTime } from "../../lib/datetime";
-import { SkeletonStatCards } from "../../components/Skeletons";
 import {
   Callout,
   Callouts,
@@ -33,9 +32,10 @@ import {
   Metric,
   MetricGrid,
   SectionTitle,
+  SkeletonStatCards,
   SummaryList,
   SummaryRow,
-} from "../../components/Overview";
+} from "@siiway/ui-react";
 import type { AdminStats } from "../../lib/api";
 import type { StoredLoginErrorCode } from "../../../shared/codes";
 

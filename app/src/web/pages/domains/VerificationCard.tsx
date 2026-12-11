@@ -14,14 +14,14 @@ import { useTranslation } from "react-i18next";
 import type { Domain, VerificationMethod } from "../../lib/api";
 import { VERIFICATION_METHODS } from "../../lib/api";
 import { formatDate } from "../../lib/datetime";
-import { CopyButton } from "../../components/CopyButton";
-import { Segmented } from "../../components/Segmented";
 import {
+  CopyButton,
+  Segmented,
   SettingsBody,
   SettingsCard,
   SettingsFooter,
   SettingsRow,
-} from "../../components/Settings";
+} from "@siiway/ui-react";
 
 const useStyles = makeStyles({
   muted: { color: tokens.colorNeutralForeground3 },

@@ -15,7 +15,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { NotificationRules } from "../../lib/api";
 import { useApi } from "../../lib/api-context";
-import { SettingsCard } from "../../components/Settings";
+import { SettingsCard } from "@siiway/ui-react";
 import { DestinationList } from "./DestinationList";
 import { EventLevels } from "./EventLevels";
 import { JsonDialog } from "./JsonDialog";

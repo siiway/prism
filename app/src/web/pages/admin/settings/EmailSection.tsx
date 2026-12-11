@@ -13,14 +13,14 @@ import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useApi } from "../../../lib/api-context";
-import { PasswordInput } from "../../../components/PasswordInput";
-import { Select } from "../../../components/Select";
 import {
+  PasswordInput,
+  Select,
   SettingsBody,
   SettingsCard,
   SettingsFooter,
   SettingsRow,
-} from "../../../components/Settings";
+} from "@siiway/ui-react";
 import { useSettingsStyles } from "./styles";
 import { NumberInput } from "./fields";
 import { useFail, type SectionProps } from "./shared";

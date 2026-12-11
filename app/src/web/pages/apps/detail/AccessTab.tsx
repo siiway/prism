@@ -31,12 +31,12 @@ import { useTranslation } from "react-i18next";
 import { type OAuthApp } from "../../../lib/api";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi } from "../../../lib/api-context";
-import { Segmented } from "../../../components/Segmented";
 import {
+  Segmented,
   SettingsCard,
   SettingsEmpty,
   SettingsRow,
-} from "../../../components/Settings";
+} from "@siiway/ui-react";
 import { useDetailStyles } from "./styles";
 import type { AppFormApi } from "./form";
 

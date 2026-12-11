@@ -10,9 +10,9 @@ import {
   makeStyles,
   tokens,
 } from "@fluentui/react-components";
+import { CopyButton } from "@siiway/ui-react";
 import {
   ArrowSyncRegular,
-  CopyRegular,
   MailRegular,
   SendRegular,
 } from "@fluentui/react-icons";
@@ -254,14 +254,7 @@ export function VerifyChoose() {
                         >
                           {verifyData.address}
                         </code>
-                        <Button
-                          size="small"
-                          appearance="subtle"
-                          icon={<CopyRegular />}
-                          onClick={() =>
-                            navigator.clipboard.writeText(verifyData.address)
-                          }
-                        />
+                        <CopyButton text={verifyData.address} />
                       </div>
                       <Text size={200} weight="semibold">
                         {t("verifyChoose.imapSubject")}
@@ -280,14 +273,7 @@ export function VerifyChoose() {
                         >
                           {verifyData.code}
                         </code>
-                        <Button
-                          size="small"
-                          appearance="subtle"
-                          icon={<CopyRegular />}
-                          onClick={() =>
-                            navigator.clipboard.writeText(verifyData.code)
-                          }
-                        />
+                        <CopyButton text={verifyData.code} />
                       </div>
                     </div>
                   </>
@@ -306,14 +292,7 @@ export function VerifyChoose() {
                     >
                       {verifyData.address}
                     </code>
-                    <Button
-                      size="small"
-                      appearance="subtle"
-                      icon={<CopyRegular />}
-                      onClick={() =>
-                        navigator.clipboard.writeText(verifyData.address)
-                      }
-                    />
+                    <CopyButton text={verifyData.address} />
                   </div>
                 )}
               </div>

@@ -15,7 +15,7 @@ import {
   type RuleTraceStep,
 } from "../../../shared/notificationRules";
 import type { NotificationRulesetRule } from "../../lib/api";
-import { SettingsBody, SettingsCard } from "../../components/Settings";
+import { SettingsBody, SettingsCard } from "@siiway/ui-react";
 import { DEST_ICONS, destKey, type Destination } from "./destinations";
 import { newSample, sampleContext } from "./sample";
 import { SampleEventFields } from "./SampleEvent";
