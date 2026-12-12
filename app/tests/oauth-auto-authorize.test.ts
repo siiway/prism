@@ -264,27 +264,134 @@ describe("OAuth auto-authorization with production routes", () => {
         executionCtx,
       );
     // The page loaded when the consent was remembered; it is turned off
-    // before the approval arrives. Nobody decided on a screen, so the
-    // choice to not remember it stands: the approval goes through as an
-    // ordinary one-time approval would, and doesn't turn it back on.
+    // before the approval arrives. Nobody decided on a screen since, so the
+    // automatic approval no longer stands: it is refused, and the client
+    // starts over and gets the screen. Nothing is written.
     sqlite.run("UPDATE oauth_consents SET auto_authorize = 0");
-    expect((await auto("openid")).status).toBe(200);
-    const consent = sqlite
-      .query("SELECT auto_authorize FROM oauth_consents WHERE id = 'c1'")
-      .get() as { auto_authorize: number };
-    expect(consent.auto_authorize).toBe(0);
+    const turnedOff = await auto("openid");
+    expect(turnedOff.status).toBe(400);
+    expect(await turnedOff.json()).toMatchObject({ error: "consent_required" });
+    expect(sqlite.query("SELECT COUNT(*) AS n FROM oauth_codes").get()).toEqual(
+      {
+        n: 0,
+      },
+    );
 
-    // Revoked in between: the claim finds no consent to stand on and
-    // counts for nothing. What it writes is a fresh, unremembered consent
-    // under its code, as an ordinary one-time approval would.
+    // Revoked in between: the same refusal.
     sqlite.run("DELETE FROM oauth_consents");
-    expect((await auto("openid")).status).toBe(200);
-    const rows = sqlite
+    expect((await auto("openid")).status).toBe(400);
+    expect(
+      sqlite.query("SELECT COUNT(*) AS n FROM oauth_consents").get(),
+    ).toEqual({ n: 0 });
+
+    // A scope beyond what the consent holds can't ride along either.
+    sqlite.run(
+      `INSERT INTO oauth_consents (id, user_id, client_id, scopes, granted_at, auto_authorize)
+       VALUES ('c1', 'u1', 'client_1', '["openid"]', ?, 1)`,
+      [now],
+    );
+    const smuggled = await auto("openid profile");
+    expect(smuggled.status).toBe(400);
+  });
+
+  test("the request's optional_scope is read the same way at the approval", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    sqlite.run(
+      `INSERT INTO users (id, username, email, created_at, updated_at) VALUES ('u1', 'alice', 'alice@example.com', ?, ?)`,
+      [now, now],
+    );
+    // profile is required as far as the app is concerned...
+    sqlite.run(
+      `INSERT INTO oauth_apps (id, client_id, client_secret, name, owner_id, redirect_uris, allowed_scopes, created_at, updated_at)
+       VALUES ('app_1', 'client_1', 'x', 'Test App', 'u1', '["https://example.com/cb"]',
+               '["openid","profile"]', ?, ?)`,
+      [now, now],
+    );
+    // ...and the person gave openid only, always.
+    sqlite.run(
+      `INSERT INTO oauth_consents (id, user_id, client_id, scopes, granted_at, auto_authorize)
+       VALUES ('c1', 'u1', 'client_1', '["openid"]', ?, 1)`,
+      [now],
+    );
+    const cookie = await makeSessionCookie("u1", "alice");
+    const auto = (optionalScope?: string) =>
+      app.fetch(
+        new Request("https://prism.example/oauth/authorize", {
+          method: "POST",
+          headers: { Cookie: cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            client_id: "client_1",
+            redirect_uri: "https://example.com/cb",
+            scope: "openid",
+            action: "approve",
+            authorization_mode: "auto",
+            ...(optionalScope ? { optional_scope: optionalScope } : {}),
+          }),
+        }),
+        testEnv(),
+        executionCtx,
+      );
+    // The scope granted is within the consent either way; the optional
+    // marker only matters for whether more was needed, which it wasn't.
+    expect((await auto()).status).toBe(200);
+    expect((await auto("profile")).status).toBe(200);
+  });
+
+  test("a silent request goes through on a consent that isn't remembered", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    sqlite.run(
+      `INSERT INTO users (id, username, email, created_at, updated_at) VALUES ('u1', 'alice', 'alice@example.com', ?, ?)`,
+      [now, now],
+    );
+    sqlite.run(
+      `INSERT INTO oauth_apps (id, client_id, client_secret, name, owner_id, redirect_uris, allowed_scopes, created_at, updated_at)
+       VALUES ('app_1', 'client_1', 'x', 'Test App', 'u1', '["https://example.com/cb"]',
+               '["openid","profile"]', ?, ?)`,
+      [now, now],
+    );
+    // Authorized once, not remembered.
+    sqlite.run(
+      `INSERT INTO oauth_consents (id, user_id, client_id, scopes, granted_at, auto_authorize)
+       VALUES ('c1', 'u1', 'client_1', '["openid","profile"]', ?, 0)`,
+      [now],
+    );
+    const cookie = await makeSessionCookie("u1", "alice");
+    const approve = (mode: "auto" | "once", prompt?: string) =>
+      app.fetch(
+        new Request("https://prism.example/oauth/authorize", {
+          method: "POST",
+          headers: { Cookie: cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            client_id: "client_1",
+            redirect_uri: "https://example.com/cb",
+            scope: "openid",
+            action: "approve",
+            authorization_mode: mode,
+            ...(prompt ? { prompt } : {}),
+          }),
+        }),
+        testEnv(),
+        executionCtx,
+      );
+
+    // An ordinary request: the screen is needed, since the person only
+    // authorized once.
+    expect((await approve("auto")).status).toBe(400);
+    // A silent one can't ask, and grants nothing new.
+    const silent = await approve("auto", "none");
+    expect(silent.status).toBe(200);
+    const consent = sqlite
       .query(
-        "SELECT c.auto_authorize, (SELECT COUNT(*) FROM oauth_codes o WHERE o.consent_id = c.id) AS codes FROM oauth_consents c",
+        "SELECT scopes, auto_authorize FROM oauth_consents WHERE id = 'c1'",
       )
-      .all() as Array<{ auto_authorize: number; codes: number }>;
-    expect(rows).toEqual([{ auto_authorize: 0, codes: 1 }]);
+      .get() as { scopes: string; auto_authorize: number };
+    // Left as it was: not remembered, and still what the person gave.
+    expect(consent).toEqual({
+      scopes: '["openid","profile"]',
+      auto_authorize: 0,
+    });
+    // A forced sign-in is never skipped.
+    expect((await approve("auto", "login")).status).toBe(400);
   });
 
   test("a code issued under a revoked consent is not redeemed", async () => {

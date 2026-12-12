@@ -209,7 +209,9 @@ describe("admin:* scopes are site-level", () => {
       expect(await res.json()).toMatchObject({
         scopes: ["openid"],
         requires_site_grant: false,
-        auto_authorize_eligible: true,
+        // The remembered approval applies: the page goes ahead on its own
+        // for the interactive request, and a silent one is answered.
+        silent_scopes: ["openid"],
         prompt_none_error: null,
       });
     }
@@ -329,18 +331,21 @@ describe("admin:* scopes are site-level", () => {
 
     // Plain scopes: remembered.
     expect(await info("openid")).toMatchObject({ can_remember: true });
-    // A site scope the admin ticks and approves with 2FA: never skipped
-    // next time, so the choice would be a false promise.
+    // A site scope, optional or not, is approved with 2FA on the screen
+    // every time it's granted, so it can't be remembered: whether the admin
+    // ticks it is only known on the screen.
     expect(await info("openid%20admin:users:write")).toMatchObject({
       can_remember: false,
     });
-    // The site scope unticked: what is approved is plain scopes.
     sqlite.run(
       "UPDATE oauth_apps SET optional_scopes = '[\"admin:users:write\"]' WHERE client_id = 'client_1'",
     );
     expect(await info("openid%20admin:users:write")).toMatchObject({
-      can_remember: true,
+      can_remember: false,
     });
+    sqlite.run(
+      "UPDATE oauth_apps SET optional_scopes = '[]' WHERE client_id = 'client_1'",
+    );
   });
 
   test("a first-party app still shows the screen for prompt=consent, and prompt=none needs a session", async () => {

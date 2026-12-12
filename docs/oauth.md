@@ -176,11 +176,11 @@ request, so the rest of it can still be approved silently or remembered.
 | `site:token:revoke` | Revoke any user's OAuth tokens |
 
 A site scope your app needs is requested on the approval screen even for a
-user who chose **Always authorize**, and it can't be part of a remembered
-authorization: it is approved with 2FA each time. If your app works without
-it, mark it **Optional** on its **Permissions** tab. People then sign in
-without the screen and get a token without it — or with it, once they have
-approved it with 2FA.
+user who chose **Always authorize**: it is approved with 2FA each time, and
+**Always authorize** isn't offered for a request that includes one. If your
+app works without it, mark it **Optional** on its **Permissions** tab.
+People then sign in without the screen and get a token without it — or with
+it, once they have approved it with 2FA.
 
 ### Step 2 — User consents
 

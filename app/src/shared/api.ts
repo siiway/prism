@@ -1400,6 +1400,9 @@ export interface OAuthApproveBody {
   /** OIDC prompt / max_age forwarded so the server can enforce max_age. */
   prompt?: string;
   max_age?: number;
+  /** The request's optional_scope, forwarded so the server checks an
+   *  automatic approval against the same optional scopes. */
+  optional_scope?: string;
 }
 
 export interface DeviceVerifyInfo {

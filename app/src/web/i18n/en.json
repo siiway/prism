@@ -3267,6 +3267,7 @@
     "invalid_action": "That action isn't valid here.",
     "invalid_challenge": "The challenge is invalid. Start again.",
     "invalid_client": "The client couldn't be authenticated.",
+    "consent_required": "The approval screen is needed for this sign-in.",
     "invalid_client_metadata": "The client registration was refused.",
     "invalid_connect_intent": "This link request isn't valid. Start again.",
     "invalid_credentials": "Incorrect username or password.",

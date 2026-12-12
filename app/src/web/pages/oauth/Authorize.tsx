@@ -120,7 +120,7 @@ export function Authorize() {
 
   const params = Object.fromEntries(searchParams.entries());
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     // Keyed on the whole query: any other authorization request, even for the
     // same client and redirect_uri, needs its own answer.
     queryKey: ["oauth-authorize", searchParams.toString()],
@@ -258,6 +258,11 @@ export function Authorize() {
         // OIDC: forward max_age so the server can enforce re-authentication.
         ...(params.max_age ? { max_age: Number(params.max_age) } : {}),
         ...(params.prompt ? { prompt: params.prompt } : {}),
+        // Which scopes the app marked optional for this request, so the
+        // server reads the approval the same way it read the request.
+        ...(params.optional_scope
+          ? { optional_scope: params.optional_scope }
+          : {}),
         action,
         // What is approved is what the person is approving now — optional
         // scopes turned down are left out — so that is what "always"
@@ -298,6 +303,13 @@ export function Authorize() {
         // A refusal the person can do something about is shown on the
         // consent screen, so bring it back.
         setHandoff(null);
+        // The automatic approval no longer stands (the consent was turned
+        // off or revoked since the page loaded): ask the server again, and
+        // the consent screen that follows is the person's to decide.
+        if (silent && err.code === "consent_required") {
+          await refetch();
+          return;
+        }
 
         const errorCode = err.code;
         const humanMsg = err.message; // already translated
@@ -411,13 +423,15 @@ export function Authorize() {
   // the screen, so it is never skipped.
   useEffect(() => {
     if (!user || !data || autoApproved.current) return;
-    if (data.requires_site_grant || data.requires_team_grant) return;
     if (data.prompt === "consent") return;
     if (data.reauth_required && !reauthSatisfied) return;
-    // The server's word on whether the screen can be skipped, on the same
-    // rule for every kind of app: a first-party app included, except when
-    // the client itself asked for the screen.
-    if (data.silent_scopes.length > 0 || data.auto_authorize_eligible) {
+    const silentPromptNone = data.prompt === "none" && !data.prompt_none_error;
+    // The server's word on whether the screen can be skipped: for an
+    // ordinary request only a remembered authorization (or a first-party
+    // app) does, so a one-time approval still asks next time; a prompt=none
+    // request, which can't ask, goes through whenever the server says it
+    // can, with whatever it may grant.
+    if (data.auto_authorize_eligible || silentPromptNone) {
       autoApproved.current = true;
       // Defer out of the effect body so the approval's setState doesn't run
       // synchronously during render.
