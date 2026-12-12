@@ -209,10 +209,211 @@ describe("admin:* scopes are site-level", () => {
       expect(await res.json()).toMatchObject({
         scopes: ["openid"],
         requires_site_grant: false,
-        auto_authorize_eligible: true,
+        // The remembered approval applies: the page goes ahead on its own
+        // for the interactive request, and a silent one is answered.
+        silent_scopes: ["openid"],
         prompt_none_error: null,
       });
     }
+  });
+
+  test("a site scope the admin keeps declining is left out of a remembered sign-in", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    // The app makes the site scope optional: it works without it.
+    sqlite.run(
+      "UPDATE oauth_apps SET optional_scopes = ? WHERE client_id = 'client_1'",
+      [JSON.stringify(["admin:users:write"])],
+    );
+    // The admin gave it openid, always.
+    sqlite.run(
+      `INSERT INTO oauth_consents (id, user_id, client_id, scopes, granted_at, auto_authorize)
+       VALUES ('c1', 'admin', 'client_1', '["openid"]', ?, 1)`,
+      [now],
+    );
+    const cookie = await sessionCookie("admin", "admin");
+    const url =
+      "https://prism.example/oauth/app-info?client_id=client_1&redirect_uri=https://tool.example/cb&response_type=code&scope=openid%20admin:users:write";
+
+    // Interactive: the sign-in goes through, without the site scope.
+    const info = await (
+      await app.fetch(
+        new Request(url, { headers: { Cookie: cookie } }),
+        testEnv(),
+        executionCtx,
+      )
+    ).json<{
+      auto_authorize_eligible: boolean;
+      silent_scopes: string[];
+      requires_site_grant: boolean;
+    }>();
+    expect(info).toMatchObject({
+      auto_authorize_eligible: true,
+      silent_scopes: ["openid"],
+      requires_site_grant: false,
+    });
+
+    // The page's silent approval: granted openid, no 2FA needed, and the
+    // remembered authorization is still there afterwards.
+    const res = await app.fetch(
+      new Request("https://prism.example/oauth/authorize", {
+        method: "POST",
+        headers: { Cookie: cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_id: "client_1",
+          redirect_uri: "https://tool.example/cb",
+          scope: info.silent_scopes.join(" "),
+          action: "approve",
+          authorization_mode: "auto",
+        }),
+      }),
+      testEnv(),
+      executionCtx,
+    );
+    expect(res.status).toBe(200);
+    const code = sqlite
+      .query("SELECT scopes FROM oauth_codes ORDER BY created_at DESC LIMIT 1")
+      .get() as { scopes: string };
+    expect(JSON.parse(code.scopes)).toEqual(["openid"]);
+    const consent = sqlite
+      .query(
+        "SELECT scopes, auto_authorize FROM oauth_consents WHERE id = 'c1'",
+      )
+      .get() as { scopes: string; auto_authorize: number };
+    expect(consent).toMatchObject({ scopes: '["openid"]', auto_authorize: 1 });
+
+    // A silent request is answered the same way.
+    const silent = await (
+      await app.fetch(
+        new Request(`${url}&prompt=none`, { headers: { Cookie: cookie } }),
+        testEnv(),
+        executionCtx,
+      )
+    ).json<{ prompt_none_error: string | null; silent_scopes: string[] }>();
+    expect(silent).toMatchObject({
+      prompt_none_error: null,
+      silent_scopes: ["openid"],
+    });
+
+    // But the admin who wants the site scope gets the screen, with the
+    // 2FA gate, and "always" can't skip it next time.
+    sqlite.run(
+      "UPDATE oauth_apps SET optional_scopes = '[]' WHERE client_id = 'client_1'",
+    );
+    const needed = await (
+      await app.fetch(
+        new Request(url, { headers: { Cookie: cookie } }),
+        testEnv(),
+        executionCtx,
+      )
+    ).json<{
+      auto_authorize_eligible: boolean;
+      requires_site_grant: boolean;
+    }>();
+    expect(needed).toMatchObject({
+      auto_authorize_eligible: false,
+      requires_site_grant: true,
+    });
+  });
+
+  test("Always authorize is offered only when the server would remember it", async () => {
+    const cookie = await sessionCookie("admin", "admin");
+    const info = async (scope: string) =>
+      (
+        await app.fetch(
+          new Request(
+            `https://prism.example/oauth/app-info?client_id=client_1&redirect_uri=https://tool.example/cb&response_type=code&scope=${scope}`,
+            { headers: { Cookie: cookie } },
+          ),
+          testEnv(),
+          executionCtx,
+        )
+      ).json<{ can_remember: boolean }>();
+
+    // Plain scopes: remembered.
+    expect(await info("openid")).toMatchObject({ can_remember: true });
+    // A site scope, optional or not, is approved with 2FA on the screen
+    // every time it's granted, so it can't be remembered: whether the admin
+    // ticks it is only known on the screen.
+    expect(await info("openid%20admin:users:write")).toMatchObject({
+      can_remember: false,
+    });
+    sqlite.run(
+      "UPDATE oauth_apps SET optional_scopes = '[\"admin:users:write\"]' WHERE client_id = 'client_1'",
+    );
+    expect(await info("openid%20admin:users:write")).toMatchObject({
+      can_remember: false,
+    });
+    sqlite.run(
+      "UPDATE oauth_apps SET optional_scopes = '[]' WHERE client_id = 'client_1'",
+    );
+  });
+
+  test("a first-party app still shows the screen for prompt=consent, and prompt=none needs a session", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    sqlite.run(
+      "UPDATE oauth_apps SET is_first_party = 1, optional_scopes = '[]' WHERE client_id = 'client_1'",
+    );
+    const cookie = await sessionCookie("admin", "admin");
+    const info = async (query: string, withCookie = true) =>
+      (
+        await app.fetch(
+          new Request(
+            `https://prism.example/oauth/app-info?client_id=client_1&redirect_uri=https://tool.example/cb&response_type=code&scope=openid&${query}`,
+            { headers: withCookie ? { Cookie: cookie } : {} },
+          ),
+          testEnv(),
+          executionCtx,
+        )
+      ).json<{
+        auto_authorize_eligible: boolean;
+        silent_scopes: string[];
+        prompt_none_error: string | null;
+      }>();
+
+    // Not signed in: nobody is silently signed in, the client is told.
+    const anonymous = await info("prompt=none", false);
+    expect(anonymous.prompt_none_error).toBe("login_required");
+    expect(anonymous.silent_scopes).toEqual([]);
+    // Signed in: the screen is skipped, the whole request is granted.
+    const signedIn = await info("prompt=none");
+    expect(signedIn.prompt_none_error).toBeNull();
+    expect(signedIn.silent_scopes).toEqual(["openid"]);
+    // The client asked for the screen: a first-party app gets it too, and
+    // nothing about the request is marked as going without it.
+    expect(await info("prompt=consent")).toMatchObject({
+      silent_scopes: [],
+      auto_authorize_eligible: false,
+    });
+    sqlite.run(
+      `INSERT INTO oauth_consents (id, user_id, client_id, scopes, granted_at)
+       VALUES ('fp', 'admin', 'client_1', '["openid"]', ?)`,
+      [now],
+    );
+    const forced = await app.fetch(
+      new Request("https://prism.example/oauth/authorize", {
+        method: "POST",
+        headers: { Cookie: cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_id: "client_1",
+          redirect_uri: "https://tool.example/cb",
+          scope: "openid",
+          action: "approve",
+          authorization_mode: "auto",
+          prompt: "consent",
+        }),
+      }),
+      testEnv(),
+      executionCtx,
+    );
+    // A claim to have skipped the screen is refused: prompt=consent means
+    // the screen is needed, and no decision has been made on it.
+    expect(forced.status).toBe(400);
+    expect(await forced.json()).toMatchObject({ error: "consent_required" });
+    expect(
+      sqlite
+        .query("SELECT auto_authorize FROM oauth_consents WHERE id = 'fp'")
+        .get() as { auto_authorize: number },
+    ).toEqual({ auto_authorize: 0 });
   });
 
   test("a pushed request is approved with the scopes the user approved", async () => {

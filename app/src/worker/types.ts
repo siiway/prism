@@ -274,6 +274,9 @@ export interface OAuthCodeRow {
   amr: string | null;
   /** The authenticating session id, for the ID token `sid` + back-channel logout. */
   session_id: string | null;
+  /** The consent row the code was issued under; null for a first-party app
+   *  or a code issued before this was recorded. */
+  consent_id: string | null;
   expires_at: number;
   created_at: number;
 }

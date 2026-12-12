@@ -253,6 +253,41 @@ async function consumePushedRequest(
   if (id) await env.KV_CACHE.delete(`par:${id}`).catch(() => {});
 }
 
+/** Whether the consent an authorization code was issued under still stands
+ *  for what the code carries: still on file, and still holding every scope
+ *  of the code — a consent revoked, or narrowed by a later approval to less
+ *  than the code carries, takes the code with it. A first-party app's code
+ *  names none, and stands on its own. */
+async function consentStands(
+  env: Env,
+  codeRow: OAuthCodeRow,
+): Promise<boolean> {
+  if (codeRow.consent_id === null) return true;
+  const consent = await env.DB.prepare(
+    "SELECT scopes FROM oauth_consents WHERE id = ?",
+  )
+    .bind(codeRow.consent_id)
+    .first<{ scopes: string }>();
+  if (!consent) return false;
+  const held = parseScopeList(consent.scopes);
+  const carried = parseScopeList(codeRow.scopes);
+  if (held === null || carried === null) return false;
+  for (const scope of carried) if (!held.has(scope)) return false;
+  return true;
+}
+
+/** A consent's or a code's scopes as stored (a JSON array of strings), or
+ *  null when unreadable. */
+function parseScopeList(stored: string): Set<string> | null {
+  try {
+    const parsed: unknown = JSON.parse(stored);
+    if (!Array.isArray(parsed)) return null;
+    return new Set(parsed.filter((s): s is string => typeof s === "string"));
+  } catch {
+    return null;
+  }
+}
+
 // ─── Device Authorization Grant (RFC 8628) ───────────────────────────────────
 
 // RFC 8628 §6.1 recommends a base-20, vowel-free alphabet: no accidental words,
@@ -282,6 +317,67 @@ export function generateUserCode(): string {
  *  characters (so hyphens, spaces, and casing the user typed don't matter). */
 function normalizeUserCode(input: string): string {
   return input.toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+// ─── Silent sign-in ──────────────────────────────────────────────────────────
+
+/** Whether a sign-in can go through without the consent screen, and what
+ *  it may grant. Shared by the consent screen's data and the approval, so
+ *  an approval the page sends as automatic is checked against the same
+ *  rule, on the record as it is then — not as it was when the page loaded.
+ *
+ *  It can when nobody has to decide anything:
+ *  - a first-party app never asks — for someone signed in, and unless the
+ *    client asked for the screen or a fresh sign-in;
+ *  - otherwise the consent on file is remembered (or the request is silent,
+ *    `prompt=none`, which can't ask and grants nothing new) and covers every
+ *    scope the app needs. A scope the app marked optional and was never
+ *    given is left out, as the person would leave it out on the screen; one
+ *    the consent does include is given, so the token carries all it may.
+ *
+ *  The screen is needed when the app needs a scope it wasn't given, a team
+ *  grant (the team picker), or asked for a scope that was filtered out (the
+ *  person should see it was refused), and whenever the client asked for the
+ *  screen or a fresh sign-in. A site scope is never granted this way: the
+ *  2FA gate is on the screen, every time.
+ *
+ *  `optionalScopes` and `rejected` describe the request; `prior` is the
+ *  consent on file (its scopes and whether it is remembered), null when
+ *  there is none. */
+function silentGrant(
+  scopes: string[],
+  optionalScopes: string[],
+  rejected: readonly unknown[],
+  needsTeamGrant: boolean,
+  request: {
+    prompt: string | null | undefined;
+    needsReauth: boolean;
+    signedIn: boolean;
+    firstParty: boolean;
+  },
+  prior: { scopes: string[]; remembered: boolean } | null,
+): { granted: string[]; needsConsent: boolean } {
+  const needs = scopes.filter((s) => !optionalScopes.includes(s));
+  const needsConsent =
+    !request.signedIn ||
+    request.prompt === "consent" ||
+    request.prompt === "login" ||
+    request.needsReauth ||
+    needs.some(isSiteLevelScope) ||
+    needsTeamGrant ||
+    rejected.length > 0 ||
+    (!request.firstParty &&
+      (prior == null ||
+        (!prior.remembered && request.prompt !== "none") ||
+        !needs.every((s) => prior.scopes.includes(s))));
+  if (needsConsent) return { granted: [], needsConsent };
+  // Site scopes were approved with 2FA on the screen, or not at all: they
+  // are never granted here.
+  const grantable = scopes.filter((s) => !isSiteLevelScope(s));
+  const granted = request.firstParty
+    ? grantable
+    : grantable.filter((s) => prior!.scopes.includes(s));
+  return { granted, needsConsent };
 }
 
 // ─── Authorization endpoint ───────────────────────────────────────────────────
@@ -762,7 +858,7 @@ app.get("/app-info", rejectRepeatedParams, optionalAuth, async (c) => {
   // or bounce an error back to the client for prompt=none.
   const maxAge =
     maxAgeRaw != null && /^\d+$/.test(maxAgeRaw) ? Number(maxAgeRaw) : null;
-  let sessionAuthTime: number | null = null;
+  let authTime: number | null = null;
   let sessionAcr: string | null = null;
   if (currentUser) {
     const s = await c.env.DB.prepare(
@@ -770,14 +866,12 @@ app.get("/app-info", rejectRepeatedParams, optionalAuth, async (c) => {
     )
       .bind(c.get("sessionId"))
       .first<{ created_at: number; amr: string | null }>();
-    sessionAuthTime = s?.created_at ?? null;
+    authTime = s?.created_at ?? null;
     if (s?.amr) sessionAcr = deriveAcr(JSON.parse(s.amr) as string[]);
   }
   const nowSec = Math.floor(Date.now() / 1000);
   const staleByMaxAge =
-    maxAge != null &&
-    sessionAuthTime != null &&
-    nowSec - sessionAuthTime > maxAge;
+    maxAge != null && authTime != null && nowSec - authTime > maxAge;
   // RFC 9470: if the client asked for an acr the current session doesn't meet,
   // re-authenticate so a stronger factor can raise it.
   const requestedAcrs = (acrValues ?? "").split(" ").filter(Boolean);
@@ -785,23 +879,42 @@ app.get("/app-info", rejectRepeatedParams, optionalAuth, async (c) => {
     requestedAcrs.length > 0 &&
     (sessionAcr === null || !requestedAcrs.includes(sessionAcr));
   const reauthRequired = prompt === "login" || staleByMaxAge || acrUnsatisfied;
-  // Exact match between requested effective scopes and existing remembered consent
-  const exactConsentMatch =
-    existingConsentScopes != null &&
-    existingConsentScopes.length === scopes.length &&
-    new Set(existingConsentScopes).size === scopes.length &&
-    existingConsentScopes.every((s) => scopes.includes(s));
-
-  // Remembered auto-authorization eligibility (requires auto_authorize flag and exact scope match)
+  // Whether the sign-in can go through without the consent screen, and
+  // what it grants then (silentGrant). A remembered authorization lets the
+  // page go ahead on its own; a first-party app needs none.
+  // The page's reauth_done marker (set on the return from /login) says the
+  // fresh sign-in the client asked for has just happened, so the reauth
+  // requirement is satisfied here as at the approval.
+  const reauthDone = c.req.query("reauth_done") === "1";
+  const silent = silentGrant(
+    scopes,
+    optionalScopes,
+    rejected,
+    needsTeamGrant,
+    {
+      prompt,
+      needsReauth: reauthRequired && !reauthDone,
+      signedIn: !!currentUser,
+      firstParty: oauthApp.is_first_party === 1,
+    },
+    existingConsentScopes == null
+      ? null
+      : {
+          scopes: existingConsentScopes,
+          remembered: existingConsentAutoAuthorize,
+        },
+  );
+  const canGoSilently = !silent.needsConsent;
+  // The page goes ahead on its own when the consent is remembered (or the
+  // app is first-party); prompt=none alone may go on an unremembered one.
   const autoAuthorizeEligible =
-    !oauthApp.is_first_party &&
-    !hasSiteScopes(scopes) &&
-    !needsTeamGrant &&
-    rejected.length === 0 &&
-    prompt !== "consent" &&
-    !reauthRequired &&
-    existingConsentAutoAuthorize &&
-    exactConsentMatch;
+    canGoSilently &&
+    prompt !== "none" &&
+    (oauthApp.is_first_party === 1 || existingConsentAutoAuthorize);
+  // Nothing new would be granted: the prior consent holds the whole request.
+  const priorCoversRequest =
+    existingConsentScopes != null &&
+    scopes.every((s) => existingConsentScopes.includes(s));
 
   // A prompt=none error is sent straight to redirect_uri. An app with no
   // registered URI hasn't had this one approved by anyone yet, and a silent
@@ -814,17 +927,14 @@ app.get("/app-info", rejectRepeatedParams, optionalAuth, async (c) => {
 
   let promptNoneError: string | null = null;
   if (prompt === "none") {
+    // Nobody signed in: the client is told so, rather than the browser
+    // being sent to a login screen a silent request must not show.
     if (!currentUser || reauthRequired) promptNoneError = "login_required";
-    // Site-level scopes and team grants are only ever approved on the
-    // interactive screen (2FA, the phrase, the team picker), even for a
-    // first-party app or a remembered approval, so they can't be silent.
-    else if (hasSiteScopes(scopes) || needsTeamGrant)
-      promptNoneError = "consent_required";
-    else if (
-      !oauthApp.is_first_party &&
-      (!existingConsentAutoAuthorize || !exactConsentMatch)
-    )
-      promptNoneError = "consent_required";
+    // A silent request goes through on any prior consent that covers what
+    // the app needs, remembered or not: nothing new is being granted. One
+    // that needs a decision — a scope not yet given, a site scope, a team,
+    // or the client's own prompt=consent — can't be silent.
+    else if (!canGoSilently) promptNoneError = "consent_required";
   }
 
   return c.json({
@@ -842,15 +952,30 @@ app.get("/app-info", rejectRepeatedParams, optionalAuth, async (c) => {
     max_age: maxAge,
     reauth_required: reauthRequired,
     prompt_none_error: promptNoneError,
-    prior_consent_covers: existingConsentAutoAuthorize && exactConsentMatch,
+    /** The prior consent covers the request: nothing new would be granted. */
+    prior_consent_covers: priorCoversRequest,
     auto_authorize_eligible: autoAuthorizeEligible,
+    /** What a sign-in without the consent screen grants: the requested
+     *  scopes the prior consent holds (the whole request for a first-party
+     *  app). Empty when the screen is needed. */
+    silent_scopes: silent.granted,
     user: c.get("user") ?? null,
-    requires_site_grant: hasSiteScopes(scopes),
+    // The consent screen's site-scope section: shown when the request ends
+    // up on the screen with a site scope in it. A sign-in that goes through
+    // without the screen (above) has none, so the page doesn't stop for it.
+    requires_site_grant: hasSiteScopes(scopes) && !canGoSilently,
     site_scope_confirm_phrase: hasSiteScopes(scopes)
       ? SITE_SCOPE_CONFIRM_PHRASE
       : null,
     site_scopes_grantable: sitesScopesGrantable,
     requires_team_grant: needsTeamGrant,
+    /** Whether "Always authorize" can be kept for this request: false for
+     *  a first-party app, and while the request needs a site scope or a
+     *  team, which are only ever approved on the screen. */
+    can_remember:
+      oauthApp.is_first_party !== 1 &&
+      !hasSiteScopes(scopes) &&
+      !needsTeamGrant,
     team_grant_permissions: needsTeamGrant
       ? unboundTeamPermissions(scopes)
       : [],
@@ -872,7 +997,13 @@ app.post("/authorize", requireAuth, async (c) => {
     code_challenge_method?: string;
     nonce?: string;
     action: "approve" | "deny";
-    authorization_mode?: "once" | "always";
+    /** "auto": the page skipped the consent screen (see isAutoAuthorized). */
+    authorization_mode?: "once" | "always" | "auto";
+    /** RFC 9126 optional_scope, when the request was pushed: which of the
+     *  requested scopes the app marked optional for this request. */
+    optional_scope?: string;
+    /** RFC 9470 acr_values, for a plain request. */
+    acr_values?: string;
     totp_code?: string;
     passkey_verify_token?: string;
     confirm_text?: string;
@@ -887,6 +1018,8 @@ app.post("/authorize", requireAuth, async (c) => {
   // Populated from the pushed request when one is used (RFC 9126); otherwise the
   // corresponding body fields apply.
   let pushedMaxAge: number | undefined;
+  let pushedOptionalScope: string | undefined;
+  let pushedAcrValues: string | undefined;
 
   // RFC 9126: a pushed authorization request supplies the security-critical
   // parameters (redirect_uri, PKCE, nonce, resource) server-side. When the
@@ -923,6 +1056,14 @@ app.post("/authorize", requireAuth, async (c) => {
     body.state = pushed.state ?? body.state;
     requestResources = pushed.resource ?? [];
     pushedMaxAge = pushed.max_age;
+    pushedOptionalScope = pushed.optional_scope;
+    // The client's prompt and acr_values were pushed too: they decide here
+    // whether the screen or a fresh sign-in is needed, so the browser's
+    // copy must not replace them.
+    // The pushed request's prompt is authoritative: whatever the browser
+    // echoes can't weaken it.
+    body.prompt = pushed.prompt;
+    pushedAcrValues = pushed.acr_values;
   } else {
     const rv = validateResources(collectResourceParams(null, body.resource));
     if (rv === null)
@@ -1008,7 +1149,7 @@ app.post("/authorize", requireAuth, async (c) => {
   }
 
   const allowedScopes = JSON.parse(oauthApp.allowed_scopes) as string[];
-  const { scopes } = await resolveRequestedScopes(
+  const { scopes, rejected: resolvedRejected } = await resolveRequestedScopes(
     c.env.DB,
     c.env.APP_URL,
     parseScopeParam(body.scope),
@@ -1068,6 +1209,17 @@ app.post("/authorize", requireAuth, async (c) => {
   // Team-scope gate: bind unbound team:* → team:<teamId>:* and validate membership
   let boundScopes = scopes;
   if (hasUnboundTeamScopes(scopes)) {
+    // A team grant is chosen on the screen, so an approval that claims the
+    // screen was skipped can't carry one; refuse it before anything is
+    // written for it.
+    if (body.authorization_mode === "auto")
+      return c.json(
+        {
+          error: "consent_required",
+          error_description: "the consent screen is needed for this request",
+        },
+        400,
+      );
     if (!body.team_id) {
       return c.json(
         {
@@ -1126,6 +1278,15 @@ app.post("/authorize", requireAuth, async (c) => {
 
   const siteScopes = boundScopes.filter(isSiteLevelScope);
 
+  // Which of the requested scopes the app marked optional: its own setting,
+  // and the request's optional_scope (RFC 9126 keeps it with a pushed one).
+  const requestOptionalScopes = new Set([
+    ...(JSON.parse(oauthApp.optional_scopes ?? "[]") as string[]),
+    // A pushed request names the optional scopes for itself; otherwise the
+    // approval repeats the request's.
+    ...parseScopeParam(pushedOptionalScope ?? body.optional_scope),
+  ]);
+
   // Look up prior consent before inserting/updating
   const priorConsentRow = await c.env.DB.prepare(
     "SELECT scopes, auto_authorize FROM oauth_consents WHERE user_id = ? AND client_id = ?",
@@ -1151,17 +1312,83 @@ app.post("/authorize", requireAuth, async (c) => {
     new Set(priorScopes).size === priorScopes.length &&
     priorScopes.every((s) => boundScopes.includes(s));
 
-  // Determine whether this approval is server-side auto-authorized:
-  // - First-party apps skip consent UI automatically
-  // - Remembered auto-authorization: prior consent had auto_authorize = 1,
-  //   exact scope match, no site scopes, no unbound team grant, and prompt != consent
-  const isAutoAuthorized =
-    oauthApp.is_first_party ||
-    (priorConsentRow?.auto_authorize === 1 &&
-      isExactConsentMatch &&
-      siteScopes.length === 0 &&
-      !body.team_id &&
-      body.prompt !== "consent");
+  // Capture the authenticating session's context so the ID token minted at
+  // the token endpoint can emit auth_time / amr / acr (OIDC Core §2). max_age,
+  // when the request asked for it, forces a re-authentication that is fresh
+  // enough.
+  const sessionRow = await c.env.DB.prepare(
+    "SELECT created_at, amr FROM sessions WHERE id = ?",
+  )
+    .bind(c.get("sessionId"))
+    .first<{ created_at: number; amr: string | null }>();
+  const authTime = sessionRow?.created_at ?? null;
+  const sessionAmr = sessionRow?.amr ?? null;
+  const sessionAcr = sessionAmr
+    ? deriveAcr(JSON.parse(sessionAmr) as string[])
+    : null;
+  // A pushed request is authoritative: its acr_values is the one that
+  // counts, not whatever the browser echoes.
+  const requestedAcrs = (pushedAcrValues ?? body.acr_values ?? "")
+    .split(" ")
+    .filter(Boolean);
+  const maxAge = body.request_uri ? pushedMaxAge : body.max_age;
+
+  // An automatic approval: the page skipped the consent screen (a
+  // remembered authorization, a first-party app, or a silent request) and
+  // says so with "auto". It stands only if the record, as it is now, lets
+  // the sign-in go without the screen (silentGrant, the consent screen's
+  // own rule) — a consent turned off, revoked or changed since the page
+  // loaded, or a fresh sign-in the client asked for, doesn't — and then it
+  // grants exactly what that rule allows, never more: the page sends those
+  // scopes, and the body can't add to them. Otherwise the request is
+  // refused with consent_required and the client starts over; it is never
+  // turned into an approval nobody decided on. The mode is the page's own,
+  // never a request parameter, so an authorization URL can't claim it.
+  const autoClaimed = body.authorization_mode === "auto";
+  if (autoClaimed) {
+    const checkTime = Math.floor(Date.now() / 1000);
+    const silent = silentGrant(
+      scopes,
+      scopes.filter((s) => requestOptionalScopes.has(s)),
+      resolvedRejected,
+      false,
+      {
+        prompt: body.prompt,
+        // A fresh-enough sign-in for max_age, and one that meets the acr the
+        // request asked for (RFC 9470), as the consent screen's data works
+        // it out.
+        needsReauth:
+          (typeof maxAge === "number" &&
+            maxAge >= 0 &&
+            authTime != null &&
+            checkTime - authTime > maxAge) ||
+          (requestedAcrs.length > 0 &&
+            (sessionAcr === null || !requestedAcrs.includes(sessionAcr))),
+        signedIn: true,
+        firstParty: oauthApp.is_first_party === 1,
+      },
+      priorConsentRow == null
+        ? null
+        : {
+            scopes: priorScopes,
+            remembered: priorConsentRow.auto_authorize === 1,
+          },
+    );
+    const allowed = new Set(silent.granted);
+    if (
+      silent.needsConsent ||
+      scopes.length !== silent.granted.length ||
+      !scopes.every((s) => allowed.has(s))
+    )
+      return c.json(
+        {
+          error: "consent_required",
+          error_description: "the consent screen is needed for this request",
+        },
+        400,
+      );
+  }
+  const isAutoAuthorized = autoClaimed;
 
   // "Log back in" — when the user explicitly opts in and the scopes being
   // granted match an existing consent exactly, drop the old tokens so a single
@@ -1170,24 +1397,18 @@ app.post("/authorize", requireAuth, async (c) => {
   // Mismatched scopes are a security signal (the grant is changing), so we
   // silently fall through to the normal flow without touching old tokens.
   let shouldRevokeOldTokens = false;
-  if (body.revoke_existing_tokens && body.action === "approve") {
+  // Replacing the app's current tokens is the person's choice on the
+  // screen; an automatic approval doesn't get to make it.
+  if (
+    body.revoke_existing_tokens &&
+    body.action === "approve" &&
+    !autoClaimed
+  ) {
     shouldRevokeOldTokens = isExactConsentMatch;
   }
 
   // Store consent
   const now = Math.floor(Date.now() / 1000);
-
-  // Capture the authenticating session's context so the ID token minted at the
-  // token endpoint can emit auth_time / amr / acr (OIDC Core §2). max_age, when
-  // the request asked for it, forces a re-authentication that is fresh enough.
-  const sessionRow = await c.env.DB.prepare(
-    "SELECT created_at, amr FROM sessions WHERE id = ?",
-  )
-    .bind(c.get("sessionId"))
-    .first<{ created_at: number; amr: string | null }>();
-  const authTime = sessionRow?.created_at ?? null;
-  const sessionAmr = sessionRow?.amr ?? null;
-  const maxAge = body.request_uri ? pushedMaxAge : body.max_age;
   if (
     typeof maxAge === "number" &&
     maxAge >= 0 &&
@@ -1203,17 +1424,26 @@ app.post("/authorize", requireAuth, async (c) => {
     );
   }
 
+  // What the approval does to the consent on file:
+  //  - A silent sign-in decides nothing, so the row is left as it is. (A
+  //    first-party app has none to keep: its row is refreshed below.)
+  //  - "always" starts or keeps a remembered authorization — unless the
+  //    request can't be remembered: a site grant is never granted without
+  //    asking, so there is nothing to skip next time, and a team grant has
+  //    a team picked each time. Then whatever was remembered stays as it
+  //    was.
+  //  - "once" on the screen ends the remembered one.
+  // The page only offers "always" when the server will remember it.
+  const unrememberable = siteScopes.length > 0 || !!body.team_id;
+  const keepConsentRow = oauthApp.is_first_party !== 1 && isAutoAuthorized;
   const autoAuthorizeFlag =
-    body.authorization_mode === "always" &&
-    !oauthApp.is_first_party &&
-    siteScopes.length === 0 &&
-    !body.team_id
+    body.authorization_mode === "always" && !unrememberable
       ? 1
       : body.authorization_mode === "once"
         ? 0
         : undefined;
 
-  if (autoAuthorizeFlag !== undefined) {
+  if (!keepConsentRow && autoAuthorizeFlag !== undefined) {
     await c.env.DB.prepare(
       `INSERT INTO oauth_consents (id, user_id, client_id, scopes, granted_at, auto_authorize)
        VALUES (?, ?, ?, ?, ?, ?)
@@ -1228,7 +1458,7 @@ app.post("/authorize", requireAuth, async (c) => {
         autoAuthorizeFlag,
       )
       .run();
-  } else {
+  } else if (!keepConsentRow) {
     await c.env.DB.prepare(
       `INSERT INTO oauth_consents (id, user_id, client_id, scopes, granted_at)
        VALUES (?, ?, ?, ?, ?)
@@ -1243,6 +1473,10 @@ app.post("/authorize", requireAuth, async (c) => {
       )
       .run();
   }
+  // A silent sign-in on a remembered authorization writes nothing: see
+  // keepConsentRow. The code below then carries a reference to that row, so
+  // a consent revoked between reading it and issuing the code takes the
+  // code with it.
 
   if (siteScopes.length > 0) {
     await c.env.DB.prepare(
@@ -1285,6 +1519,26 @@ app.post("/authorize", requireAuth, async (c) => {
       now,
     )
     .run();
+  // The code depends on the consent row as it is after the write above (an
+  // upsert keeps the existing row, and its id): name it, so the token
+  // endpoint can refuse the code once that consent is revoked. A first-party
+  // app needs no consent row. The link must have been made, or the code
+  // doesn't go out: redemption refuses a code with no consent to stand on.
+  // (While a deploy runs ahead of migration 0095, the column doesn't exist
+  // and the link can't be written; authorization then fails rather than
+  // handing out codes nothing can vouch for.)
+  if (oauthApp.is_first_party !== 1) {
+    const linked = await c.env.DB.prepare(
+      "UPDATE oauth_codes SET consent_id = (SELECT id FROM oauth_consents WHERE user_id = ? AND client_id = ?) WHERE code = ? AND consent_id IS NULL",
+    )
+      .bind(user.id, body.client_id, storedCode)
+      .run();
+    if (linked.meta.changes !== 1)
+      return c.json(
+        { error: "server_error", error_description: "consent link failed" },
+        500,
+      );
+  }
 
   // Learn-first-used: an app registered with an empty redirect URI list gets
   // the first safe redirect URI pinned as an `equals` entry, locking it to
@@ -1464,6 +1718,14 @@ app.post("/token", rejectRepeatedParams, async (c) => {
         );
     }
 
+    // The consent the code was issued under must still stand, before the
+    // code is consumed: a transient failure answering this leaves the
+    // one-time code redeemable on a retry. Revoking the app deletes the
+    // codes it finds, and this catches one written a moment after the
+    // approval read the consent the revocation then removed.
+    if (!(await consentStands(c.env, codeRow)))
+      return c.json({ error: "invalid_grant" }, 400);
+
     // Consume code — match the row we just selected (codeRow.code is
     // already in stored form, so a single direct compare is enough).
     //
@@ -1505,6 +1767,8 @@ app.post("/token", rejectRepeatedParams, async (c) => {
       amr: codeRow.amr,
       ttl: atTtl,
     });
+    if (!(await consentStands(c.env, codeRow)))
+      return c.json({ error: "invalid_grant" }, 400);
     await insertOAuthToken(c.env, {
       id: jti,
       accessToken,

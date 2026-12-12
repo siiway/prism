@@ -1274,13 +1274,25 @@ export interface OAuthAuthorizeInfo {
   max_age: number | null;
   reauth_required: boolean;
   prompt_none_error: string | null;
+  /** The user's prior consent covers every requested scope, so approving
+   *  again grants nothing new. */
   prior_consent_covers: boolean;
+  /** The prior consent is remembered and covers every scope the app needs:
+   *  the page signs the user in without the consent screen. */
   auto_authorize_eligible: boolean;
+  /** The requested scopes a silent approval grants: the ones the prior
+   *  consent already holds. A scope the app asked for but wasn't given —
+   *  an optional one — is left out, as it would be on the screen. */
+  silent_scopes: string[];
   user: UserProfile | null;
   requires_site_grant: boolean;
   site_scope_confirm_phrase: string | null;
   site_scopes_grantable: boolean;
   requires_team_grant: boolean;
+  /** "Always authorize" can be kept for this request (false for a
+   *  first-party app, and for a site or team grant, which the screen has to
+   *  approve every time). */
+  can_remember: boolean;
   team_grant_permissions: TeamPermission[];
   user_admin_teams: Array<{
     id: string;
@@ -1367,7 +1379,11 @@ export interface OAuthApproveBody {
   code_challenge_method?: string;
   nonce?: string;
   action: "approve" | "deny";
-  authorization_mode?: "once" | "always";
+  /** "always" remembers the authorization, "once" approves for this
+   *  sign-in only. "auto" is sent by the page when it skipped the consent
+   *  screen (a remembered authorization, a first-party app, a silent
+   *  request); the server checks the consent on record allows that. */
+  authorization_mode?: "once" | "always" | "auto";
   totp_code?: string;
   passkey_verify_token?: string;
   confirm_text?: string;
@@ -1384,6 +1400,11 @@ export interface OAuthApproveBody {
   /** OIDC prompt / max_age forwarded so the server can enforce max_age. */
   prompt?: string;
   max_age?: number;
+  /** The request's optional_scope, forwarded so the server checks an
+   *  automatic approval against the same optional scopes. */
+  optional_scope?: string;
+  /** RFC 9470 acr_values, forwarded the same way. */
+  acr_values?: string;
 }
 
 export interface DeviceVerifyInfo {

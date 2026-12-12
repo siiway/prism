@@ -175,12 +175,32 @@ request, so the rest of it can still be approved silently or remembered.
 | `site:config:write` | Modify site config             |
 | `site:token:revoke` | Revoke any user's OAuth tokens |
 
+A site scope your app needs is requested on the approval screen even for a
+user who chose **Always authorize**: it is approved with 2FA each time, and
+**Always authorize** isn't offered for a request that includes one. If your
+app works without it, mark it **Optional** on its **Permissions** tab.
+People then sign in without the screen and get a token without it — or with
+it, once they have approved it with 2FA.
+
 ### Step 2 — User consents
 
 Prism shows a consent screen listing your app and the requested scopes. The user
-can **Authorize** once, or **Always authorize** to skip the screen next time the
-exact same scopes are requested. If the scopes change, the screen is shown
-again. Users manage remembered authorizations under **Connected Apps**.
+can **Authorize** once, or **Always authorize** to skip the screen for your app.
+Users manage remembered authorizations under **Connected Apps**.
+
+The screen is skipped as long as the remembered authorization covers every
+scope your app needs. An **Optional** scope the user turned down doesn't bring
+it back: the token simply doesn't include that scope. The screen returns when
+your app asks for a scope the user hasn't given, for a site or team scope
+(those are only ever approved on the screen), with `prompt=consent`, or when
+the user turns the remembered authorization off.
+
+The same applies to a team scope: it is chosen on the screen every time, so
+**Always authorize** isn't offered for it.
+
+When the screen is skipped, and after the user decides on it, Prism shows
+which app it is signing the user in to and as which account, then redirects.
+`prompt=none` shows nothing.
 
 ### Step 3 — Receive the code
 
@@ -448,11 +468,14 @@ stays bound to it. Exchanged tokens can't be refreshed.
 
 The authorization request honors these OpenID Connect parameters:
 
-- `prompt=none` — no UI. Returns `login_required` if the user must sign in, or
-  `consent_required` if consent is missing. Site-level and team scopes always
-  need the consent screen, so a silent request for them gets `consent_required`.
+- `prompt=none` — no UI. Returns `login_required` if the user isn't signed in, or
+  `consent_required` if the user hasn't given every scope your app needs. A
+  prior consent is enough, remembered or not: an optional scope the user turned
+  down is left out of the token. Site-level and team scopes always need the
+  consent screen, so a silent request that needs one gets `consent_required`.
 - `prompt=login` — force a fresh sign-in.
-- `prompt=consent` — always show the consent screen.
+- `prompt=consent` — always show the consent screen, for a first-party app
+  and a remembered authorization too.
 - `max_age=<seconds>` — require a sign-in no older than this.
 
 The ID token then carries `auth_time`, `amr` (e.g. `["pwd","otp","mfa"]`,
