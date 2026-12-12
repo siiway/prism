@@ -149,9 +149,15 @@ code_challenge = BASE64URL(SHA-256(ASCII(code_verifier)))
 | `site:config:write` | 修改站点配置              |
 | `site:token:revoke` | 撤销任意用户的 OAuth 令牌 |
 
+即使用户已对你的应用选择**始终授权**，站点 scope 仍会在授权页面上请求。如果你的应用没有它也能工作，请在其**权限**标签页中将其标记为**可选**：这样用户登录时不会看到授权页面，拿到的令牌中也不含该 scope，直到他们通过 2FA 批准一次为止。
+
 ### 第二步 — 用户授权
 
-Prism 会显示授权页面，列出你的应用和请求的权限范围。用户可以选择**授权**一次，或选择**始终授权**，在下次请求完全相同的权限范围时跳过该页面。如果权限范围发生变化，页面会再次显示。用户可在**已授权应用**中管理已记住的授权。
+Prism 会显示授权页面，列出你的应用和请求的权限范围。用户可以选择**授权**一次，或选择**始终授权**来为你的应用跳过该页面。用户可在**已授权应用**中管理已记住的授权。
+
+只要记住的授权涵盖你的应用所需的每一个权限范围，授权页面就会被跳过。用户拒绝过的**可选** scope 不会让页面重新出现：令牌中只是不包含该 scope。当你的应用请求用户尚未授予的 scope、请求站点或团队 scope（它们只能在授权页面上批准）、带有 `prompt=consent`，或用户关闭了记住的授权时，授权页面会再次出现。
+
+跳过授权页面时，Prism 会显示正在登录的应用和所用的账号，然后重定向。`prompt=none` 则不显示任何内容。
 
 ### 第三步 — 接收授权码
 
@@ -381,7 +387,7 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 
 授权请求遵循以下 OpenID Connect 参数：
 
-- `prompt=none` — 不显示界面。如果用户需要登录则返回 `login_required`，如果缺少授权则返回 `consent_required`。站点级 scope 和团队 scope 始终需要经过授权页面，因此对它们发起静默请求会得到 `consent_required`。
+- `prompt=none` — 不显示界面。如果用户需要登录则返回 `login_required`，如果用户尚未授予你的应用所需的每一个 scope 则返回 `consent_required`。已有的授权（无论是否记住）即已足够：用户拒绝过的可选 scope 不会包含在令牌中。站点级 scope 和团队 scope 始终需要经过授权页面，因此需要它们的静默请求会得到 `consent_required`。
 - `prompt=login` — 强制重新登录。
 - `prompt=consent` — 始终显示授权页面。
 - `max_age=<秒>` — 要求登录时间不早于该时长。
