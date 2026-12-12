@@ -313,6 +313,102 @@ describe("admin:* scopes are site-level", () => {
     });
   });
 
+  test("Always authorize is offered only when the server would remember it", async () => {
+    const cookie = await sessionCookie("admin", "admin");
+    const info = async (scope: string) =>
+      (
+        await app.fetch(
+          new Request(
+            `https://prism.example/oauth/app-info?client_id=client_1&redirect_uri=https://tool.example/cb&response_type=code&scope=${scope}`,
+            { headers: { Cookie: cookie } },
+          ),
+          testEnv(),
+          executionCtx,
+        )
+      ).json<{ can_remember: boolean }>();
+
+    // Plain scopes: remembered.
+    expect(await info("openid")).toMatchObject({ can_remember: true });
+    // A site scope the admin ticks and approves with 2FA: never skipped
+    // next time, so the choice would be a false promise.
+    expect(await info("openid%20admin:users:write")).toMatchObject({
+      can_remember: false,
+    });
+    // The site scope unticked: what is approved is plain scopes.
+    sqlite.run(
+      "UPDATE oauth_apps SET optional_scopes = '[\"admin:users:write\"]' WHERE client_id = 'client_1'",
+    );
+    expect(await info("openid%20admin:users:write")).toMatchObject({
+      can_remember: true,
+    });
+  });
+
+  test("a first-party app still shows the screen for prompt=consent, and prompt=none needs a session", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    sqlite.run(
+      "UPDATE oauth_apps SET is_first_party = 1, optional_scopes = '[]' WHERE client_id = 'client_1'",
+    );
+    const cookie = await sessionCookie("admin", "admin");
+    const info = async (query: string, withCookie = true) =>
+      (
+        await app.fetch(
+          new Request(
+            `https://prism.example/oauth/app-info?client_id=client_1&redirect_uri=https://tool.example/cb&response_type=code&scope=openid&${query}`,
+            { headers: withCookie ? { Cookie: cookie } : {} },
+          ),
+          testEnv(),
+          executionCtx,
+        )
+      ).json<{
+        auto_authorize_eligible: boolean;
+        silent_scopes: string[];
+        prompt_none_error: string | null;
+      }>();
+
+    // Not signed in: nobody is silently signed in, the client is told.
+    const anonymous = await info("prompt=none", false);
+    expect(anonymous.prompt_none_error).toBe("login_required");
+    expect(anonymous.silent_scopes).toEqual([]);
+    // Signed in: the screen is skipped, the whole request is granted.
+    const signedIn = await info("prompt=none");
+    expect(signedIn.prompt_none_error).toBeNull();
+    expect(signedIn.silent_scopes).toEqual(["openid"]);
+    // The client asked for the screen: a first-party app gets it too.
+    expect(await info("prompt=consent")).toMatchObject({
+      silent_scopes: [],
+    });
+    sqlite.run(
+      `INSERT INTO oauth_consents (id, user_id, client_id, scopes, granted_at)
+       VALUES ('fp', 'admin', 'client_1', '["openid"]', ?)`,
+      [now],
+    );
+    const forced = await app.fetch(
+      new Request("https://prism.example/oauth/authorize", {
+        method: "POST",
+        headers: { Cookie: cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_id: "client_1",
+          redirect_uri: "https://tool.example/cb",
+          scope: "openid",
+          action: "approve",
+          authorization_mode: "auto",
+          prompt: "consent",
+        }),
+      }),
+      testEnv(),
+      executionCtx,
+    );
+    // Approved on the screen: a decision, so the mode was not the page's
+    // "auto" for long — the server sees prompt=consent and treats it as
+    // an ordinary approval.
+    expect(forced.status).toBe(200);
+    expect(
+      sqlite
+        .query("SELECT auto_authorize FROM oauth_consents WHERE id = 'fp'")
+        .get() as { auto_authorize: number },
+    ).toEqual({ auto_authorize: 0 });
+  });
+
   test("a pushed request is approved with the scopes the user approved", async () => {
     const kv = new MemoryKv({
       "par:pushed": JSON.stringify({

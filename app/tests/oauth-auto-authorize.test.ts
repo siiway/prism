@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import oauthRoutes from "../src/worker/routes/oauth";
 import { signJWT } from "../src/worker/lib/jwt";
 import { SESSION_COOKIE } from "../src/worker/lib/cookies";
-import { d1, executionCtx, MemoryKv } from "./setup/d1";
+import { d1, executionCtx, MemoryKv, migratedDatabase } from "./setup/d1";
 
 const jwtSecret = "test-jwt-secret-oauth";
 let sqlite: Database;
@@ -23,128 +23,7 @@ function testEnv(): Env {
 }
 
 beforeEach(() => {
-  sqlite = new Database(":memory:");
-  sqlite.exec(`
-    CREATE TABLE site_config (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL,
-      updated_at INTEGER NOT NULL
-    );
-
-    CREATE TABLE users (
-      id TEXT PRIMARY KEY,
-      kind TEXT NOT NULL DEFAULT 'user',
-      username TEXT NOT NULL,
-      display_name TEXT,
-      email TEXT,
-      role TEXT NOT NULL DEFAULT 'user',
-      avatar_url TEXT,
-      origin_team_id TEXT,
-      origin_join_completed INTEGER,
-      converted_at INTEGER,
-      email_verified INTEGER NOT NULL DEFAULT 1,
-      is_active INTEGER NOT NULL DEFAULT 1,
-      notify_on_auto_authorization INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
-    );
-
-    CREATE TABLE domains (
-      domain TEXT PRIMARY KEY,
-      user_id TEXT,
-      team_id TEXT,
-      verified INTEGER NOT NULL DEFAULT 1,
-      verified_at INTEGER
-    );
-
-    CREATE TABLE sessions (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      token_hash TEXT NOT NULL,
-      created_at INTEGER NOT NULL,
-      expires_at INTEGER NOT NULL,
-      amr TEXT
-    );
-
-    CREATE TABLE oauth_apps (
-      id TEXT PRIMARY KEY,
-      client_id TEXT NOT NULL UNIQUE,
-      client_secret_hash TEXT,
-      name TEXT NOT NULL,
-      description TEXT,
-      icon_url TEXT,
-      website_url TEXT,
-      owner_id TEXT NOT NULL,
-      team_id TEXT,
-      redirect_uris TEXT NOT NULL,
-      allowed_scopes TEXT NOT NULL,
-      optional_scopes TEXT,
-      is_first_party INTEGER NOT NULL DEFAULT 0,
-      is_official INTEGER NOT NULL DEFAULT 0,
-      is_verified INTEGER NOT NULL DEFAULT 0,
-      is_public INTEGER NOT NULL DEFAULT 0,
-      is_active INTEGER NOT NULL DEFAULT 1,
-      access_whitelist_enabled INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
-    );
-
-    CREATE TABLE oauth_consents (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      client_id TEXT NOT NULL,
-      scopes TEXT NOT NULL,
-      granted_at INTEGER NOT NULL,
-      auto_authorize INTEGER NOT NULL DEFAULT 0,
-      UNIQUE(user_id, client_id)
-    );
-
-    CREATE TABLE oauth_tokens (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      client_id TEXT NOT NULL,
-      scopes TEXT NOT NULL,
-      created_at INTEGER NOT NULL,
-      expires_at INTEGER NOT NULL,
-      refresh_token_hash TEXT,
-      refresh_expires_at INTEGER
-    );
-
-    CREATE TABLE oauth_codes (
-      code TEXT PRIMARY KEY,
-      client_id TEXT NOT NULL,
-      user_id TEXT NOT NULL,
-      redirect_uri TEXT NOT NULL,
-      scopes TEXT NOT NULL,
-      code_challenge TEXT,
-      code_challenge_method TEXT,
-      nonce TEXT,
-      resource TEXT,
-      auth_time INTEGER,
-      amr TEXT,
-      session_id TEXT,
-      expires_at INTEGER NOT NULL,
-      created_at INTEGER NOT NULL
-    );
-
-    CREATE TABLE audit_logs (
-      id TEXT PRIMARY KEY,
-      scope TEXT NOT NULL,
-      scope_id TEXT,
-      action TEXT NOT NULL,
-      actor_id TEXT,
-      actor_name TEXT,
-      resource_type TEXT,
-      resource_id TEXT,
-      resource_name TEXT,
-      ip TEXT,
-      user_agent TEXT,
-      geo TEXT,
-      metadata TEXT,
-      created_at INTEGER NOT NULL
-    );
-  `);
-
+  sqlite = migratedDatabase();
   db = d1(sqlite);
 
   app = new Hono();
@@ -187,8 +66,8 @@ describe("OAuth auto-authorization with production routes", () => {
       [now, now],
     );
     sqlite.run(
-      `INSERT INTO oauth_apps (id, client_id, name, owner_id, redirect_uris, allowed_scopes, created_at, updated_at)
-       VALUES ('app_1', 'client_1', 'Test App', 'u1', '["https://example.com/cb"]', '["openid","profile","email"]', ?, ?)`,
+      `INSERT INTO oauth_apps (id, client_id, client_secret, name, owner_id, redirect_uris, allowed_scopes, created_at, updated_at)
+       VALUES ('app_1', 'client_1', 'x', 'Test App', 'u1', '["https://example.com/cb"]', '["openid","profile","email"]', ?, ?)`,
       [now, now],
     );
 
@@ -278,8 +157,8 @@ describe("OAuth auto-authorization with production routes", () => {
     );
     // The app can ask for profile as an optional extra.
     sqlite.run(
-      `INSERT INTO oauth_apps (id, client_id, name, owner_id, redirect_uris, allowed_scopes, optional_scopes, created_at, updated_at)
-       VALUES ('app_1', 'client_1', 'Test App', 'u1', '["https://example.com/cb"]',
+      `INSERT INTO oauth_apps (id, client_id, client_secret, name, owner_id, redirect_uris, allowed_scopes, optional_scopes, created_at, updated_at)
+       VALUES ('app_1', 'client_1', 'x', 'Test App', 'u1', '["https://example.com/cb"]',
                '["openid","profile","email"]', '["profile"]', ?, ?)`,
       [now, now],
     );
@@ -343,10 +222,125 @@ describe("OAuth auto-authorization with production routes", () => {
       scopes: '["openid"]',
     });
 
-    // A scope the app needs and was never given still asks.
+    // A scope the app needs and was never given still asks: nothing may be
+    // granted without the screen.
     const asked = await appInfo("scope=openid%20email");
     expect(asked.auto_authorize_eligible).toBe(false);
-    expect(asked.silent_scopes).toEqual(["openid"]);
+    expect(asked.silent_scopes).toEqual([]);
+  });
+
+  test("an automatic approval is checked against the consent as it is then", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    sqlite.run(
+      `INSERT INTO users (id, username, email, created_at, updated_at) VALUES ('u1', 'alice', 'alice@example.com', ?, ?)`,
+      [now, now],
+    );
+    sqlite.run(
+      `INSERT INTO oauth_apps (id, client_id, client_secret, name, owner_id, redirect_uris, allowed_scopes, created_at, updated_at)
+       VALUES ('app_1', 'client_1', 'x', 'Test App', 'u1', '["https://example.com/cb"]',
+               '["openid","profile"]', ?, ?)`,
+      [now, now],
+    );
+    sqlite.run(
+      `INSERT INTO oauth_consents (id, user_id, client_id, scopes, granted_at, auto_authorize)
+       VALUES ('c1', 'u1', 'client_1', '["openid","profile"]', ?, 1)`,
+      [now],
+    );
+    const cookie = await makeSessionCookie("u1", "alice");
+    const auto = (scope: string) =>
+      app.fetch(
+        new Request("https://prism.example/oauth/authorize", {
+          method: "POST",
+          headers: { Cookie: cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            client_id: "client_1",
+            redirect_uri: "https://example.com/cb",
+            scope,
+            action: "approve",
+            authorization_mode: "auto",
+          }),
+        }),
+        testEnv(),
+        executionCtx,
+      );
+    // The page loaded when the consent was remembered; it is turned off
+    // before the approval arrives. Nobody decided on a screen, so the
+    // choice to not remember it stands: the approval goes through as an
+    // ordinary one-time approval would, and doesn't turn it back on.
+    sqlite.run("UPDATE oauth_consents SET auto_authorize = 0");
+    expect((await auto("openid")).status).toBe(200);
+    const consent = sqlite
+      .query("SELECT auto_authorize FROM oauth_consents WHERE id = 'c1'")
+      .get() as { auto_authorize: number };
+    expect(consent.auto_authorize).toBe(0);
+
+    // Revoked in between: the claim finds no consent to stand on and
+    // counts for nothing. What it writes is a fresh, unremembered consent
+    // under its code, as an ordinary one-time approval would.
+    sqlite.run("DELETE FROM oauth_consents");
+    expect((await auto("openid")).status).toBe(200);
+    const rows = sqlite
+      .query(
+        "SELECT c.auto_authorize, (SELECT COUNT(*) FROM oauth_codes o WHERE o.consent_id = c.id) AS codes FROM oauth_consents c",
+      )
+      .all() as Array<{ auto_authorize: number; codes: number }>;
+    expect(rows).toEqual([{ auto_authorize: 0, codes: 1 }]);
+  });
+
+  test("a code issued under a revoked consent is not redeemed", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    sqlite.run(
+      `INSERT INTO users (id, username, email, created_at, updated_at) VALUES ('u1', 'alice', 'alice@example.com', ?, ?)`,
+      [now, now],
+    );
+    sqlite.run(
+      `INSERT INTO oauth_apps (id, client_id, client_secret, name, owner_id, redirect_uris, allowed_scopes, created_at, updated_at)
+       VALUES ('app_1', 'client_1', 'x', 'Test App', 'u1', '["https://example.com/cb"]',
+               '["openid"]', ?, ?)`,
+      [now, now],
+    );
+    const cookie = await makeSessionCookie("u1", "alice");
+    const res = await app.fetch(
+      new Request("https://prism.example/oauth/authorize", {
+        method: "POST",
+        headers: { Cookie: cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_id: "client_1",
+          redirect_uri: "https://example.com/cb",
+          scope: "openid",
+          action: "approve",
+          authorization_mode: "always",
+        }),
+      }),
+      testEnv(),
+      executionCtx,
+    );
+    expect(res.status).toBe(200);
+    const row = sqlite
+      .query("SELECT code, consent_id FROM oauth_codes")
+      .get() as { code: string; consent_id: string };
+    expect(row.consent_id).toMatch(/^.{8,}$/);
+
+    // The consent goes (as revoking the app does), the code row stays: the
+    // window the revocation's own delete missed.
+    sqlite.run("DELETE FROM oauth_consents");
+    const redeem = await app.fetch(
+      new Request("https://prism.example/oauth/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code: row.code,
+          redirect_uri: "https://example.com/cb",
+          client_id: "client_1",
+          client_secret: "x",
+        }).toString(),
+      }),
+      testEnv(),
+      executionCtx,
+    );
+    expect(redeem.status).toBe(400);
+    expect(await redeem.json()).toMatchObject({ error: "invalid_grant" });
   });
 
   test("POST /oauth/authorize derives authorization_mode and auto_authorize in DB correctly", async () => {
@@ -356,8 +350,8 @@ describe("OAuth auto-authorization with production routes", () => {
       [now, now],
     );
     sqlite.run(
-      `INSERT INTO oauth_apps (id, client_id, name, owner_id, redirect_uris, allowed_scopes, created_at, updated_at)
-       VALUES ('app_1', 'client_1', 'Test App', 'u1', '["https://example.com/cb"]', '["openid","profile","email"]', ?, ?)`,
+      `INSERT INTO oauth_apps (id, client_id, client_secret, name, owner_id, redirect_uris, allowed_scopes, created_at, updated_at)
+       VALUES ('app_1', 'client_1', 'x', 'Test App', 'u1', '["https://example.com/cb"]', '["openid","profile","email"]', ?, ?)`,
       [now, now],
     );
 

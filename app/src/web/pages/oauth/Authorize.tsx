@@ -220,7 +220,7 @@ export function Authorize() {
     !hasPendingSiteScopes ||
     (twoFaDone && confirmText.trim().toLowerCase() === confirmPhrase);
   const teamGrantReady = !requiresTeamGrant || selectedTeamId.length > 0;
-  const canAlwaysAuthorize = !!data && !data.app.is_first_party;
+  const canAlwaysAuthorize = !!data && data.can_remember;
 
   const handleDecision = async (
     action: "approve" | "deny",
@@ -279,7 +279,9 @@ export function Authorize() {
         ...(requiresTeamGrant && action === "approve"
           ? { team_id: selectedTeamId }
           : {}),
-        ...(action === "approve" && canLogBackIn
+        // Replacing the app's current tokens is the person's choice on the
+        // screen ("Log back in"); a silent sign-in leaves them alone.
+        ...(action === "approve" && !silent && canLogBackIn
           ? { revoke_existing_tokens: true }
           : {}),
       });
@@ -410,13 +412,12 @@ export function Authorize() {
   useEffect(() => {
     if (!user || !data || autoApproved.current) return;
     if (data.requires_site_grant || data.requires_team_grant) return;
+    if (data.prompt === "consent") return;
     if (data.reauth_required && !reauthSatisfied) return;
-    const silentPromptNone = data.prompt === "none" && !data.prompt_none_error;
-    if (
-      data.auto_authorize_eligible ||
-      data.app.is_first_party ||
-      silentPromptNone
-    ) {
+    // The server's word on whether the screen can be skipped, on the same
+    // rule for every kind of app: a first-party app included, except when
+    // the client itself asked for the screen.
+    if (data.silent_scopes.length > 0 || data.auto_authorize_eligible) {
       autoApproved.current = true;
       // Defer out of the effect body so the approval's setState doesn't run
       // synchronously during render.
@@ -476,9 +477,13 @@ export function Authorize() {
     return <LoadingPage />;
   }
 
+  // prompt=none must not show any UI: not the handoff page, and not the
+  // consent screen while its silent approval is on its way.
+  if (data.prompt === "none") return <LoadingPage />;
+
   // The sign-in is going ahead: name the app and the account until the
-  // redirect leaves. prompt=none must not show any UI.
-  if (handoff && data.prompt !== "none") {
+  // redirect leaves.
+  if (handoff) {
     return (
       <AuthShell maxWidth={440} gap={24}>
         <OAuthConsentHeader app={data.app} user={user} />

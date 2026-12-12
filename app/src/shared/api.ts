@@ -1289,6 +1289,10 @@ export interface OAuthAuthorizeInfo {
   site_scope_confirm_phrase: string | null;
   site_scopes_grantable: boolean;
   requires_team_grant: boolean;
+  /** "Always authorize" can be kept for this request (false for a
+   *  first-party app, and for a site or team grant, which the screen has to
+   *  approve every time). */
+  can_remember: boolean;
   team_grant_permissions: TeamPermission[];
   user_admin_teams: Array<{
     id: string;
