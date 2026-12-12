@@ -9,6 +9,7 @@ import { getConfigValue } from "../lib/config";
 import { validateImageUrl } from "../lib/imageValidation";
 import {
   proxyImageUrl,
+  registerImageProxyMappingForWrite,
   sweepOrphanedImageProxyMappings,
 } from "../lib/proxyImage";
 import { isAllowedScope } from "../lib/scopes";
@@ -571,6 +572,7 @@ app.post("/", async (c) => {
       now,
     }),
   );
+  await registerImageProxyMappingForWrite(c.env.DB, body.avatar_url, user.id);
 
   const team = await c.env.DB.prepare("SELECT * FROM teams WHERE id = ?")
     .bind(id)
@@ -694,6 +696,7 @@ app.post("/:id/sub-teams", async (c) => {
       now,
     }),
   );
+  await registerImageProxyMappingForWrite(c.env.DB, body.avatar_url, user.id);
 
   const team = await c.env.DB.prepare("SELECT * FROM teams WHERE id = ?")
     .bind(subId)
@@ -969,6 +972,11 @@ app.patch("/:id", async (c) => {
   await c.env.DB.prepare(`UPDATE teams SET ${updates.join(", ")} WHERE id = ?`)
     .bind(...values)
     .run();
+  await registerImageProxyMappingForWrite(
+    c.env.DB,
+    body.avatar_url,
+    actorFor(c).id,
+  );
 
   // Mirror display fields to the team-user row so admin/profile views
   // stay in sync. No-op for deployments that haven't run the migration.

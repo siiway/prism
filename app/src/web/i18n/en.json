@@ -1980,6 +1980,7 @@
     "imageProxyUsedBy_team": "Team {{name}}",
     "imageProxyUsedBy_app": "App {{name}}",
     "imageProxyUsedBy_oauth_source": "Sign-in source {{name}}",
+    "imageProxyUsedBy_notice": "Notice {{name}}",
     "imageProxyDeleteTitle": "Remove this image?",
     "imageProxyDeleteFor": "Remove {{url}}",
     "publicProfilesTitle": "Public profiles",
