@@ -1980,6 +1980,7 @@
     "imageProxyUsedBy_team": "团队 {{name}}",
     "imageProxyUsedBy_app": "应用 {{name}}",
     "imageProxyUsedBy_oauth_source": "登录源 {{name}}",
+    "imageProxyUsedBy_notice": "公告 {{name}}",
     "imageProxyDeleteTitle": "移除此图片？",
     "imageProxyDeleteFor": "移除 {{url}}",
     "publicProfilesTitle": "公开资料",

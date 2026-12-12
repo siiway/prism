@@ -31,7 +31,10 @@ import { getMLDSAKey } from "../lib/mldsa";
 import { verifyAccessToken } from "../lib/jwt";
 import { randomBase64url, randomId } from "../lib/crypto";
 import { addDomain, verifyDomain } from "../lib/domains";
-import { proxyImageUrl, registerImageProxyMapping } from "../lib/proxyImage";
+import {
+  proxyImageUrl,
+  registerImageProxyMappingForWrite,
+} from "../lib/proxyImage";
 import { readPage, likePattern } from "../lib/pagination";
 import { validateRedirectUriForRegistration } from "../lib/redirectUri";
 import {
@@ -465,8 +468,11 @@ app.post("/me/teams", async (c) => {
       now,
     }),
   );
-  if (body.avatar_url)
-    await registerImageProxyMapping(c.env.DB, body.avatar_url, resolved.userId);
+  await registerImageProxyMappingForWrite(
+    c.env.DB,
+    body.avatar_url,
+    resolved.userId,
+  );
 
   const team = await c.env.DB.prepare("SELECT * FROM teams WHERE id = ?")
     .bind(id)
@@ -525,8 +531,11 @@ app.patch("/me/teams/:id", async (c) => {
     ).bind(...values),
     syncTeamUserStatement(c.env.DB, teamId, now),
   ]);
-  if (body.avatar_url)
-    await registerImageProxyMapping(c.env.DB, body.avatar_url, resolved.userId);
+  await registerImageProxyMappingForWrite(
+    c.env.DB,
+    body.avatar_url,
+    resolved.userId,
+  );
 
   const team = await c.env.DB.prepare("SELECT * FROM teams WHERE id = ?")
     .bind(teamId)
@@ -798,8 +807,11 @@ app.patch("/me/profile", async (c) => {
   await c.env.DB.prepare(`UPDATE users SET ${updates.join(", ")} WHERE id = ?`)
     .bind(...values)
     .run();
-  if (body.avatar_url?.startsWith("https://"))
-    await registerImageProxyMapping(c.env.DB, body.avatar_url, resolved.userId);
+  await registerImageProxyMappingForWrite(
+    c.env.DB,
+    body.avatar_url,
+    resolved.userId,
+  );
 
   const user = await c.env.DB.prepare(
     "SELECT id, username, display_name, avatar_url, role FROM users WHERE id = ?",
@@ -1431,8 +1443,11 @@ app.patch("/me/admin/users/:id", async (c) => {
   await c.env.DB.prepare(`UPDATE users SET ${updates.join(", ")} WHERE id = ?`)
     .bind(...values)
     .run();
-  if (body.avatar_url?.startsWith("https://"))
-    await registerImageProxyMapping(c.env.DB, body.avatar_url, resolved.userId);
+  await registerImageProxyMappingForWrite(
+    c.env.DB,
+    body.avatar_url,
+    resolved.userId,
+  );
 
   const user = await c.env.DB.prepare(
     "SELECT id, username, display_name, avatar_url, email, email_verified, role, is_active, created_at FROM users WHERE id = ?",
@@ -1625,8 +1640,11 @@ app.patch("/me/team/:teamId/info", async (c) => {
     ).bind(...values),
     syncTeamUserStatement(c.env.DB, teamId, now),
   ]);
-  if (body.avatar_url)
-    await registerImageProxyMapping(c.env.DB, body.avatar_url, resolved.userId);
+  await registerImageProxyMappingForWrite(
+    c.env.DB,
+    body.avatar_url,
+    resolved.userId,
+  );
 
   const team = await c.env.DB.prepare(
     "SELECT id, name, description, avatar_url, created_at FROM teams WHERE id = ?",
@@ -1896,12 +1914,11 @@ app.patch("/me/admin/config", async (c) => {
     return c.json({ error: "nothing_to_update" }, 400);
 
   await saveConfigUpdates(c.env, updates);
-  if (typeof updates.site_icon_url === "string" && updates.site_icon_url)
-    await registerImageProxyMapping(
-      c.env.DB,
-      updates.site_icon_url,
-      resolved.userId,
-    );
+  await registerImageProxyMappingForWrite(
+    c.env.DB,
+    typeof updates.site_icon_url === "string" ? updates.site_icon_url : null,
+    resolved.userId,
+  );
   // Values aren't logged: secrets never reach this route, but keep the
   // record to what changed.
   await auditAdminToken(

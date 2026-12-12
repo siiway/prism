@@ -329,6 +329,8 @@ const RESOURCE_PATH: Record<ImageProxyResourceType, (id: string) => string> = {
   team: (id) => `/teams/${id}`,
   app: (id) => `/apps/${id}`,
   oauth_source: (id) => `/admin/connections/${id}`,
+  notice: (id) => `/admin/notices/${id}`,
+  legal: () => `/admin/settings/legal`,
 };
 
 function Mappings() {
@@ -544,10 +546,16 @@ function Mappings() {
                             to={RESOURCE_PATH[r.type](r.id)}
                             className={styles.resource}
                           >
-                            {t(`admin.imageProxyUsedBy_${r.type}`, {
-                              name: r.name,
-                              defaultValue: `${r.type}: ${r.name}`,
-                            })}
+                            {r.type === "legal"
+                              ? t(
+                                  r.id === "terms"
+                                    ? "admin.termsOfService"
+                                    : "admin.privacyPolicy",
+                                )
+                              : t(`admin.imageProxyUsedBy_${r.type}`, {
+                                  name: r.name,
+                                  defaultValue: `${r.type}: ${r.name}`,
+                                })}
                           </Link>
                         ))}
                       </span>

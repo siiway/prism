@@ -16,14 +16,17 @@ import {
 import { hashLookupCandidate } from "../lib/secretCrypto";
 import { sendEmail } from "../lib/email";
 import { hashBackupCodes } from "../lib/totp";
+import { readWithFallback } from "../lib/schema";
 import { requireAdmin } from "../middleware/auth";
 import { imageUrlFieldError } from "../lib/imageValidation";
 import { readPage, likePattern } from "../lib/pagination";
 import {
   collectReferencedImageUrls,
+  extractMarkdownImageUrls,
   forgetImageProxyMapping,
   proxyImageUrl,
   registerImageProxyMapping,
+  registerImageProxyMappingForWrite,
   sweepOrphanedImageProxyMappings,
 } from "../lib/proxyImage";
 import {
@@ -132,12 +135,11 @@ app.patch("/config", async (c) => {
   if ("refused" in prepared) return c.json(prepared.refused, 400);
   const { updates } = prepared;
   await saveConfigUpdates(c.env, updates);
-  if (typeof updates.site_icon_url === "string" && updates.site_icon_url)
-    await registerImageProxyMapping(
-      c.env.DB,
-      updates.site_icon_url,
-      c.get("user").id,
-    );
+  await registerImageProxyMappingForWrite(
+    c.env.DB,
+    typeof updates.site_icon_url === "string" ? updates.site_icon_url : null,
+    c.get("user").id,
+  );
 
   auditAdmin(
     c,
@@ -440,8 +442,7 @@ app.patch("/users/:id", async (c) => {
       );
     throw err;
   }
-  if (body.avatar_url?.startsWith("https://"))
-    await registerImageProxyMapping(c.env.DB, body.avatar_url, admin.id);
+  await registerImageProxyMappingForWrite(c.env.DB, body.avatar_url, admin.id);
 
   auditAdmin(c, "admin.user.update", "user", id, applied, user.username);
   return c.json({ ok: true });
@@ -1030,6 +1031,46 @@ app.get("/image-proxy", async (c) => {
     const list = byUrl.get(resource.url) ?? [];
     list.push({ type: resource.type, id: resource.id, name: resource.name });
     byUrl.set(resource.url, list);
+  }
+
+  // Images embedded in notices and legal pages are Markdown, so pull them out
+  // of each body and name the document that holds them. Both tables came from
+  // a later migration; without them those images would just read as unused.
+  const [noticeRows, legalRows] = await Promise.all([
+    readWithFallback(
+      async () =>
+        (
+          await c.env.DB.prepare("SELECT id, title, body FROM notices").all<{
+            id: string;
+            title: string;
+            body: string;
+          }>()
+        ).results,
+      [] as Array<{ id: string; title: string; body: string }>,
+    ),
+    readWithFallback(
+      async () =>
+        (
+          await c.env.DB.prepare(
+            "SELECT slug, content FROM legal_documents",
+          ).all<{ slug: string; content: string }>()
+        ).results,
+      [] as Array<{ slug: string; content: string }>,
+    ),
+  ]);
+  for (const notice of noticeRows) {
+    for (const url of extractMarkdownImageUrls(notice.body)) {
+      const list = byUrl.get(url) ?? [];
+      list.push({ type: "notice", id: notice.id, name: notice.title });
+      byUrl.set(url, list);
+    }
+  }
+  for (const doc of legalRows) {
+    for (const url of extractMarkdownImageUrls(doc.content)) {
+      const list = byUrl.get(url) ?? [];
+      list.push({ type: "legal", id: doc.slug, name: doc.slug });
+      byUrl.set(url, list);
+    }
   }
 
   return c.json({

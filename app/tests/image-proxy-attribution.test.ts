@@ -8,7 +8,10 @@ import { signJWT } from "../src/worker/lib/jwt";
 import { SESSION_COOKIE } from "../src/worker/lib/cookies";
 import {
   collectReferencedImageUrls,
+  extractMarkdownImageUrls,
+  forgetImageProxyMapping,
   registerImageProxyMapping,
+  registerImageProxyMappingForWrite,
   registerMarkdownImageMappings,
   sweepOrphanedImageProxyMappings,
 } from "../src/worker/lib/proxyImage";
@@ -20,15 +23,27 @@ const ICON = "https://images.example.test/icon.svg";
 
 let sqlite: Database;
 
+function mapping(
+  url: string,
+): { created_by: string | null; created_at: number } | null {
+  return sqlite
+    .query(
+      "SELECT created_by, created_at FROM image_proxy_mappings WHERE url = ?",
+    )
+    .get(url) as { created_by: string | null; created_at: number } | null;
+}
+
 function creator(url: string): string | null {
-  const row = sqlite
-    .query("SELECT created_by FROM image_proxy_mappings WHERE url = ?")
-    .get(url) as { created_by: string | null } | null;
-  return row?.created_by ?? null;
+  return mapping(url)?.created_by ?? null;
 }
 
 beforeEach(() => {
   sqlite = migratedDatabase();
+  // The registration memo is module-level and outlives a test's throwaway
+  // database: a URL cached by an earlier test would return its id without
+  // inserting a row into this one.
+  forgetImageProxyMapping(AVATAR);
+  forgetImageProxyMapping(ICON);
   const now = Math.floor(Date.now() / 1000);
   sqlite.run(
     `INSERT INTO users (id, username, email, role, avatar_url, created_at, updated_at) VALUES
@@ -86,15 +101,47 @@ async function adminApp() {
   return { send };
 }
 
+describe("reading image URLs out of markdown", () => {
+  test("inline images, including a URL with parentheses", () => {
+    expect(extractMarkdownImageUrls("![a](https://x.test/y(1).png)")).toEqual([
+      "https://x.test/y(1).png",
+    ]);
+  });
+
+  test("reference-style images", () => {
+    expect(
+      extractMarkdownImageUrls("![a][brand]\n\n[brand]: https://x.test/b.png"),
+    ).toEqual(["https://x.test/b.png"]);
+  });
+
+  test("raw HTML images and their escaped ampersands", () => {
+    expect(
+      extractMarkdownImageUrls('<img src="https://x.test/a.png?b=1&amp;c=2">'),
+    ).toEqual(["https://x.test/a.png?b=1&c=2"]);
+  });
+
+  test("local assets and non-https URLs are dropped", () => {
+    expect(
+      extractMarkdownImageUrls(
+        "![l](/api/assets/x.png) ![h](http://x.test/y.png)",
+      ),
+    ).toEqual([]);
+  });
+});
+
 describe("registering an image proxy mapping", () => {
   test("a write path names the user who set the image", async () => {
     await registerImageProxyMapping(d1(sqlite), AVATAR, "alice");
+    expect(mapping(AVATAR)).not.toBeNull();
     expect(creator(AVATAR)).toBe("alice");
   });
 
   test("a render first leaves no user, and the write fills it in", async () => {
     const db = d1(sqlite);
     await registerImageProxyMapping(db, AVATAR);
+    // The render really did create the row; the assertion below is about
+    // attribution, not a missing row.
+    expect(mapping(AVATAR)).not.toBeNull();
     expect(creator(AVATAR)).toBeNull();
     await registerImageProxyMapping(db, AVATAR, "alice");
     expect(creator(AVATAR)).toBe("alice");
@@ -114,6 +161,14 @@ describe("registering an image proxy mapping", () => {
     expect(creator(AVATAR)).toBe("alice");
   });
 
+  test("reusing a mapping refreshes its age, so the sweep spares it", async () => {
+    const db = d1(sqlite);
+    await registerImageProxyMapping(db, AVATAR, "alice");
+    sqlite.run("UPDATE image_proxy_mappings SET created_at = 0");
+    await registerImageProxyMapping(db, AVATAR, "alice");
+    expect(mapping(AVATAR)!.created_at).toBeGreaterThan(0);
+  });
+
   test("the same URL is stored once under one id", async () => {
     const db = d1(sqlite);
     const first = await registerImageProxyMapping(db, AVATAR, "alice");
@@ -123,9 +178,7 @@ describe("registering an image proxy mapping", () => {
       (
         sqlite
           .query("SELECT COUNT(*) AS n FROM image_proxy_mappings")
-          .get() as {
-          n: number;
-        }
+          .get() as { n: number }
       ).n,
     ).toBe(1);
   });
@@ -138,6 +191,33 @@ describe("registering an image proxy mapping", () => {
     );
     expect(creator(AVATAR)).toBe("bob");
     expect(creator(ICON)).toBe("bob");
+  });
+});
+
+describe("the write-path helper", () => {
+  test("skips local assets and non-https values", async () => {
+    const db = d1(sqlite);
+    await registerImageProxyMappingForWrite(db, "/api/assets/x.png", "alice");
+    await registerImageProxyMappingForWrite(db, "http://x.test/y.png", "alice");
+    await registerImageProxyMappingForWrite(db, "", "alice");
+    expect(
+      (
+        sqlite
+          .query("SELECT COUNT(*) AS n FROM image_proxy_mappings")
+          .get() as { n: number }
+      ).n,
+    ).toBe(0);
+  });
+
+  test("a mapping failure is swallowed, not thrown at the caller", async () => {
+    const brokenDb = {
+      prepare() {
+        throw new Error("boom");
+      },
+    } as unknown as D1Database;
+    await expect(
+      registerImageProxyMappingForWrite(brokenDb, AVATAR, "alice"),
+    ).resolves.toBeUndefined();
   });
 });
 
@@ -204,7 +284,7 @@ describe("the admin image list", () => {
       mappings: {
         url: string;
         created_by: string | null;
-        resources: { type: string; id: string; name: string }[];
+        resources: Resource[];
       }[];
     };
     expect(res.status).toBe(200);
@@ -221,10 +301,33 @@ describe("the admin image list", () => {
     const { send } = await adminApp();
     const res = await send("/api/admin/image-proxy", "GET");
     const data = (await res.json()) as {
-      mappings: { resources: { type: string; id: string; name: string }[] }[];
+      mappings: { resources: Resource[] }[];
     };
     expect(data.mappings[0]?.resources).toEqual([
       { type: "user", id: "alice", name: "" },
+    ]);
+  });
+
+  test("names the notice and legal page that embed an image", async () => {
+    sqlite.run(
+      "INSERT INTO notices (id, title, body, audience, is_published, created_by, created_at, updated_at) VALUES ('n1', 'Welcome', ?, 'public', 1, 'admin', 3, 3)",
+      [`![a](${AVATAR})`],
+    );
+    sqlite.run(
+      "INSERT INTO legal_documents (slug, content, updated_at, updated_by) VALUES ('terms', ?, 3, 'admin')",
+      [`![b](${AVATAR})`],
+    );
+    await registerImageProxyMapping(d1(sqlite), AVATAR, "admin");
+
+    const { send } = await adminApp();
+    const res = await send("/api/admin/image-proxy", "GET");
+    const data = (await res.json()) as {
+      mappings: { url: string; resources: Resource[] }[];
+    };
+    const row = data.mappings.find((m) => m.url === AVATAR);
+    expect(row?.resources).toEqual([
+      { type: "notice", id: "n1", name: "Welcome" },
+      { type: "legal", id: "terms", name: "terms" },
     ]);
   });
 });
@@ -261,3 +364,9 @@ describe("saving a notice or legal page", () => {
     expect(creator(AVATAR)).toBe("admin");
   });
 });
+
+interface Resource {
+  type: string;
+  id: string;
+  name: string;
+}

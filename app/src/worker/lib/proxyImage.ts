@@ -15,6 +15,7 @@
 
 import { sha256Hex } from "./crypto";
 import { readWithFallback } from "./schema";
+import { marked } from "marked";
 
 const memoCache = new Map<string, string>();
 
@@ -25,6 +26,12 @@ export function forgetImageProxyMapping(url: string): void {
 /** Deterministic id for a given URL (sha256 prefix). Pure function, no DB. */
 async function imageProxyId(url: string): Promise<string> {
   return (await sha256Hex(url)).slice(0, 32);
+}
+
+/** Is this a URL the proxy would fetch, rather than a local asset it serves
+ *  directly? Local upload paths ("/api/assets/…") never need a mapping. */
+function isProxyableUrl(url: string): boolean {
+  return /^https:\/\//i.test(url);
 }
 
 /**
@@ -41,6 +48,10 @@ async function imageProxyId(url: string): Promise<string> {
  * attribution on a row that already exists and has none; whoever was
  * recorded first keeps it. Call it before the response reads the URL back,
  * because that read registers it without a user.
+ *
+ * created_at is refreshed on every call: a write that reuses a mapping also
+ * makes it in use again, and the orphan sweep only spares rows newer than its
+ * grace window — a stale created_at would let it delete a URL just written.
  */
 export async function registerImageProxyMapping(
   db: D1Database,
@@ -56,13 +67,35 @@ export async function registerImageProxyMapping(
     .prepare(
       `INSERT INTO image_proxy_mappings (id, url, created_by, created_at)
        VALUES (?, ?, ?, ?)
-       ON CONFLICT DO UPDATE SET created_by = excluded.created_by
-       WHERE image_proxy_mappings.created_by IS NULL`,
+       ON CONFLICT DO UPDATE SET
+         created_by = COALESCE(image_proxy_mappings.created_by, excluded.created_by),
+         created_at = excluded.created_at`,
     )
     .bind(id, url, createdBy, Math.floor(Date.now() / 1000))
     .run();
   memoCache.set(url, id);
   return id;
+}
+
+/**
+ * Register a URL a write path just saved, attributed to whoever saved it.
+ *
+ * Local assets and non-https values are skipped: the proxy only serves https
+ * URLs, so a mapping for anything else would be dead weight the sweep later
+ * removes. Failures are logged and swallowed — the row is already committed,
+ * so a mapping error must not turn a successful save into an error response.
+ */
+export async function registerImageProxyMappingForWrite(
+  db: D1Database,
+  url: string | null | undefined,
+  createdBy: string | null,
+): Promise<void> {
+  if (!url || !isProxyableUrl(url)) return;
+  try {
+    await registerImageProxyMapping(db, url, createdBy);
+  } catch (err) {
+    console.error("[image-proxy] failed to register mapping:", err);
+  }
 }
 
 /**
@@ -86,24 +119,63 @@ export async function proxyImageUrl(
   return `${baseUrl}/api/proxy/image/${id}`;
 }
 
-const HTML_IMG_RE = /<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi;
-const MD_IMG_RE = /!\[[^\]]*\]\(\s*([^)\s]+)/g;
+const HTML_IMG_SRC_RE = /<img\b[^>]*\bsrc\s*=\s*"([^"]+)"/gi;
 
-/**
- * Pull every https:// image URL out of a markdown blob — both <img src=…>
- * and ![alt](url) forms. Used by the README save paths so anonymous
- * profile viewers (who can't hit the authenticated /register endpoint)
- * still find each embedded image already mapped.
- */
-function extractMarkdownImageUrls(source: string): string[] {
-  const urls = new Set<string>();
-  let m: RegExpExecArray | null;
-  while ((m = HTML_IMG_RE.exec(source)) !== null) urls.add(m[1]);
-  while ((m = MD_IMG_RE.exec(source)) !== null) urls.add(m[1]);
-  return [...urls].filter((u) => /^https:\/\//i.test(u));
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+};
+
+/** Undo the HTML entities marked emits in attribute values, so the stored URL
+ *  is the one the browser requests (matching what the client's DOMPurify pass
+ *  hands to the proxy). */
+function decodeHtmlEntities(value: string): string {
+  return value.replace(
+    /&(#x[0-9a-f]+|#\d+|[a-z]+);/gi,
+    (match, body: string) => {
+      if (body[0] === "#") {
+        const code =
+          body[1] === "x" || body[1] === "X"
+            ? Number.parseInt(body.slice(2), 16)
+            : Number.parseInt(body.slice(1), 10);
+        return Number.isFinite(code) ? String.fromCodePoint(code) : match;
+      }
+      return NAMED_ENTITIES[body.toLowerCase()] ?? match;
+    },
+  );
 }
 
-/** Register every image URL embedded in a markdown blob. Idempotent. */
+/**
+ * Pull every https:// image URL out of a markdown blob.
+ *
+ * Parses with marked — the same parser the client renders with — and reads
+ * the <img src> the HTML ends up with. That covers inline, reference-style
+ * and angle-bracket destinations and correctly unwraps parentheses inside a
+ * URL (`![a](https://x/y(1).png)`), none of which a regex over the source
+ * gets right. Used by the README, notice and legal-document save paths so a
+ * signed-out viewer, who can't hit the authenticated /register endpoint,
+ * still finds every embedded image already mapped.
+ */
+export function extractMarkdownImageUrls(source: string): string[] {
+  const html = marked.parse(source, { async: false, gfm: true }) as string;
+  const urls = new Set<string>();
+  let m: RegExpExecArray | null;
+  HTML_IMG_SRC_RE.lastIndex = 0;
+  while ((m = HTML_IMG_SRC_RE.exec(html)) !== null)
+    urls.add(decodeHtmlEntities(m[1]));
+  return [...urls].filter(isProxyableUrl);
+}
+
+/**
+ * Register every image URL embedded in a markdown blob. Idempotent.
+ *
+ * Each URL is registered independently and a failure is swallowed: the
+ * document that holds the markdown is already committed by the time this
+ * runs, so a mapping error must not turn the save into an error response.
+ */
 export async function registerMarkdownImageMappings(
   db: D1Database,
   source: string | null | undefined,
@@ -113,7 +185,7 @@ export async function registerMarkdownImageMappings(
   const urls = extractMarkdownImageUrls(source);
   if (urls.length === 0) return;
   await Promise.all(
-    urls.map((u) => registerImageProxyMapping(db, u, createdBy)),
+    urls.map((u) => registerImageProxyMappingForWrite(db, u, createdBy)),
   );
 }
 
