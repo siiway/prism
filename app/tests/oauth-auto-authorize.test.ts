@@ -270,6 +270,85 @@ describe("OAuth auto-authorization with production routes", () => {
     expect(body4.auto_authorize_eligible).toBe(false);
   });
 
+  test("an optional scope the person keeps declining doesn't end a remembered authorization", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    sqlite.run(
+      `INSERT INTO users (id, username, email, created_at, updated_at) VALUES ('u1', 'alice', 'alice@example.com', ?, ?)`,
+      [now, now],
+    );
+    // The app can ask for profile as an optional extra.
+    sqlite.run(
+      `INSERT INTO oauth_apps (id, client_id, name, owner_id, redirect_uris, allowed_scopes, optional_scopes, created_at, updated_at)
+       VALUES ('app_1', 'client_1', 'Test App', 'u1', '["https://example.com/cb"]',
+               '["openid","profile","email"]', '["profile"]', ?, ?)`,
+      [now, now],
+    );
+    const cookie = await makeSessionCookie("u1", "alice");
+    const appInfo = async (query: string) =>
+      (
+        await app.fetch(
+          new Request(
+            `https://prism.example/oauth/app-info?client_id=client_1&redirect_uri=https://example.com/cb&response_type=code&${query}`,
+            { headers: { Cookie: cookie } },
+          ),
+          testEnv(),
+          executionCtx,
+        )
+      ).json<{
+        auto_authorize_eligible: boolean;
+        silent_scopes: string[];
+      }>();
+    const approve = (body: Record<string, unknown>) =>
+      app.fetch(
+        new Request("https://prism.example/oauth/authorize", {
+          method: "POST",
+          headers: { Cookie: cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            client_id: "client_1",
+            redirect_uri: "https://example.com/cb",
+            action: "approve",
+            ...body,
+          }),
+        }),
+        testEnv(),
+        executionCtx,
+      );
+
+    // First sign-in: asked for openid profile, the person gives openid
+    // only, and says always.
+    expect(
+      (await approve({ scope: "openid", authorization_mode: "always" })).status,
+    ).toBe(200);
+
+    // The app asks for the same thing again, profile included. Nothing it
+    // needs is new, so the sign-in goes through and grants what was given.
+    const info = await appInfo("scope=openid%20profile");
+    expect(info.auto_authorize_eligible).toBe(true);
+    expect(info.silent_scopes).toEqual(["openid"]);
+
+    // The silent approval, as the page sends it: "auto" and the server's
+    // scopes. The remembered authorization is left as it was.
+    const silent = await approve({
+      scope: info.silent_scopes.join(" "),
+      authorization_mode: "auto",
+    });
+    expect(silent.status).toBe(200);
+    const consent = sqlite
+      .query(
+        "SELECT auto_authorize, scopes FROM oauth_consents WHERE user_id = 'u1' AND client_id = 'client_1'",
+      )
+      .get() as { auto_authorize: number; scopes: string };
+    expect(consent).toMatchObject({
+      auto_authorize: 1,
+      scopes: '["openid"]',
+    });
+
+    // A scope the app needs and was never given still asks.
+    const asked = await appInfo("scope=openid%20email");
+    expect(asked.auto_authorize_eligible).toBe(false);
+    expect(asked.silent_scopes).toEqual(["openid"]);
+  });
+
   test("POST /oauth/authorize derives authorization_mode and auto_authorize in DB correctly", async () => {
     const now = Math.floor(Date.now() / 1000);
     sqlite.run(

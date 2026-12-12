@@ -215,6 +215,104 @@ describe("admin:* scopes are site-level", () => {
     }
   });
 
+  test("a site scope the admin keeps declining is left out of a remembered sign-in", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    // The app makes the site scope optional: it works without it.
+    sqlite.run(
+      "UPDATE oauth_apps SET optional_scopes = ? WHERE client_id = 'client_1'",
+      [JSON.stringify(["admin:users:write"])],
+    );
+    // The admin gave it openid, always.
+    sqlite.run(
+      `INSERT INTO oauth_consents (id, user_id, client_id, scopes, granted_at, auto_authorize)
+       VALUES ('c1', 'admin', 'client_1', '["openid"]', ?, 1)`,
+      [now],
+    );
+    const cookie = await sessionCookie("admin", "admin");
+    const url =
+      "https://prism.example/oauth/app-info?client_id=client_1&redirect_uri=https://tool.example/cb&response_type=code&scope=openid%20admin:users:write";
+
+    // Interactive: the sign-in goes through, without the site scope.
+    const info = await (
+      await app.fetch(
+        new Request(url, { headers: { Cookie: cookie } }),
+        testEnv(),
+        executionCtx,
+      )
+    ).json<{
+      auto_authorize_eligible: boolean;
+      silent_scopes: string[];
+      requires_site_grant: boolean;
+    }>();
+    expect(info).toMatchObject({
+      auto_authorize_eligible: true,
+      silent_scopes: ["openid"],
+      requires_site_grant: false,
+    });
+
+    // The page's silent approval: granted openid, no 2FA needed, and the
+    // remembered authorization is still there afterwards.
+    const res = await app.fetch(
+      new Request("https://prism.example/oauth/authorize", {
+        method: "POST",
+        headers: { Cookie: cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_id: "client_1",
+          redirect_uri: "https://tool.example/cb",
+          scope: info.silent_scopes.join(" "),
+          action: "approve",
+          authorization_mode: "auto",
+        }),
+      }),
+      testEnv(),
+      executionCtx,
+    );
+    expect(res.status).toBe(200);
+    const code = sqlite
+      .query("SELECT scopes FROM oauth_codes ORDER BY created_at DESC LIMIT 1")
+      .get() as { scopes: string };
+    expect(JSON.parse(code.scopes)).toEqual(["openid"]);
+    const consent = sqlite
+      .query(
+        "SELECT scopes, auto_authorize FROM oauth_consents WHERE id = 'c1'",
+      )
+      .get() as { scopes: string; auto_authorize: number };
+    expect(consent).toMatchObject({ scopes: '["openid"]', auto_authorize: 1 });
+
+    // A silent request is answered the same way.
+    const silent = await (
+      await app.fetch(
+        new Request(`${url}&prompt=none`, { headers: { Cookie: cookie } }),
+        testEnv(),
+        executionCtx,
+      )
+    ).json<{ prompt_none_error: string | null; silent_scopes: string[] }>();
+    expect(silent).toMatchObject({
+      prompt_none_error: null,
+      silent_scopes: ["openid"],
+    });
+
+    // But the admin who wants the site scope gets the screen, with the
+    // 2FA gate, and "always" can't skip it next time.
+    sqlite.run(
+      "UPDATE oauth_apps SET optional_scopes = '[]' WHERE client_id = 'client_1'",
+    );
+    const needed = await (
+      await app.fetch(
+        new Request(url, { headers: { Cookie: cookie } }),
+        testEnv(),
+        executionCtx,
+      )
+    ).json<{
+      auto_authorize_eligible: boolean;
+      requires_site_grant: boolean;
+    }>();
+    expect(needed).toMatchObject({
+      auto_authorize_eligible: false,
+      requires_site_grant: true,
+    });
+  });
+
   test("a pushed request is approved with the scopes the user approved", async () => {
     const kv = new MemoryKv({
       "par:pushed": JSON.stringify({

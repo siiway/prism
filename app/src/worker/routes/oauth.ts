@@ -702,6 +702,20 @@ app.get("/app-info", rejectRepeatedParams, optionalAuth, async (c) => {
   ]);
   const optionalScopes = scopes.filter((s) => optionalScopeSet.has(s));
 
+  // A site scope the app needs stops a silent approval: the screen is the
+  // only way to grant it. A site scope it asked for as optional is granted
+  // only when the admin ticks it and passes the 2FA gate; left unticked, as
+  // it is unless they go out of their way, the rest of the request can go
+  // through without asking — a remembered authorization covers it, and a
+  // silent request needs no answer for what it doesn't get — as when the
+  // app asked for nothing of the sort.
+  const siteScopeNeeded = scopes.some(
+    (s) => isSiteLevelScope(s) && !optionalScopes.includes(s),
+  );
+  // What a silent approval may grant: the request without its site scopes.
+  // With every site scope optional that is still all the app needs.
+  const silentCandidate = scopes.filter((s) => !isSiteLevelScope(s));
+
   // Site-level scopes require admin role + 2FA enrolled.
   let sitesScopesGrantable = false;
   if (hasSiteScopes(scopes) && currentUser?.role === "admin") {
@@ -785,23 +799,41 @@ app.get("/app-info", rejectRepeatedParams, optionalAuth, async (c) => {
     requestedAcrs.length > 0 &&
     (sessionAcr === null || !requestedAcrs.includes(sessionAcr));
   const reauthRequired = prompt === "login" || staleByMaxAge || acrUnsatisfied;
-  // Exact match between requested effective scopes and existing remembered consent
-  const exactConsentMatch =
+  // What the user already gave this app, if anything, next to the request.
+  // A request is covered when every scope in it is in the prior grant. A
+  // request is covered for a silent sign-in when every scope the app needs
+  // is: an optional scope it asked for and was never given is withheld, as
+  // the person would withhold it on the screen, rather than interrupting a
+  // sign-in the app can complete without it. Optional scopes the prior
+  // grant does include are given too, so the token carries all it may.
+  // A first-party app asks for nothing and gets the whole request.
+  const priorGrant = existingConsentScopes ?? [];
+  const priorCoversRequest =
     existingConsentScopes != null &&
-    existingConsentScopes.length === scopes.length &&
-    new Set(existingConsentScopes).size === scopes.length &&
-    existingConsentScopes.every((s) => scopes.includes(s));
+    scopes.every((s) => priorGrant.includes(s));
+  const needs = silentCandidate.filter((s) => !optionalScopes.includes(s));
+  const priorCoversNeeds =
+    existingConsentScopes != null && needs.every((s) => priorGrant.includes(s));
+  const silentScopes = oauthApp.is_first_party
+    ? silentCandidate
+    : silentCandidate.filter((s) => priorGrant.includes(s));
 
-  // Remembered auto-authorization eligibility (requires auto_authorize flag and exact scope match)
-  const autoAuthorizeEligible =
-    !oauthApp.is_first_party &&
-    !hasSiteScopes(scopes) &&
+  // A sign-in that needs no decision from the person: a first-party app, or
+  // a remembered authorization covering everything the app needs. Site
+  // scopes are never granted this way (the 2FA gate is on the screen), so
+  // when the app needs one the screen is shown; when it only asked, an
+  // optional one is left out of the token. So is a team grant (the team
+  // picker), and so is a scope the app asked for that was filtered out:
+  // the person should see it was refused.
+  const canGoSilently =
+    !siteScopeNeeded &&
     !needsTeamGrant &&
     rejected.length === 0 &&
     prompt !== "consent" &&
     !reauthRequired &&
-    existingConsentAutoAuthorize &&
-    exactConsentMatch;
+    (oauthApp.is_first_party || priorCoversNeeds);
+  const autoAuthorizeEligible =
+    canGoSilently && !oauthApp.is_first_party && existingConsentAutoAuthorize;
 
   // A prompt=none error is sent straight to redirect_uri. An app with no
   // registered URI hasn't had this one approved by anyone yet, and a silent
@@ -813,18 +845,13 @@ app.get("/app-info", rejectRepeatedParams, optionalAuth, async (c) => {
     return c.json({ error: "invalid_redirect_uri" }, 400);
 
   let promptNoneError: string | null = null;
-  if (prompt === "none") {
+  if (prompt === "none" && !canGoSilently) {
     if (!currentUser || reauthRequired) promptNoneError = "login_required";
-    // Site-level scopes and team grants are only ever approved on the
-    // interactive screen (2FA, the phrase, the team picker), even for a
-    // first-party app or a remembered approval, so they can't be silent.
-    else if (hasSiteScopes(scopes) || needsTeamGrant)
-      promptNoneError = "consent_required";
-    else if (
-      !oauthApp.is_first_party &&
-      (!existingConsentAutoAuthorize || !exactConsentMatch)
-    )
-      promptNoneError = "consent_required";
+    // A silent request goes through on any prior consent that covers what
+    // the app needs, remembered or not: nothing new is being granted. One
+    // that needs a decision — a scope not yet given, a site scope, a team —
+    // can't be silent.
+    else promptNoneError = "consent_required";
   }
 
   return c.json({
@@ -842,10 +869,17 @@ app.get("/app-info", rejectRepeatedParams, optionalAuth, async (c) => {
     max_age: maxAge,
     reauth_required: reauthRequired,
     prompt_none_error: promptNoneError,
-    prior_consent_covers: existingConsentAutoAuthorize && exactConsentMatch,
+    /** The prior consent covers the request: nothing new would be granted. */
+    prior_consent_covers: priorCoversRequest,
     auto_authorize_eligible: autoAuthorizeEligible,
+    /** What a silent approval grants: the requested scopes the prior consent
+     *  already holds. Empty when nothing does. */
+    silent_scopes: silentScopes,
     user: c.get("user") ?? null,
-    requires_site_grant: hasSiteScopes(scopes),
+    // The consent screen's site-scope section: shown when the request ends
+    // up on the screen with a site scope in it. A sign-in that goes through
+    // without the screen (above) has none, so the page doesn't stop for it.
+    requires_site_grant: hasSiteScopes(scopes) && !autoAuthorizeEligible,
     site_scope_confirm_phrase: hasSiteScopes(scopes)
       ? SITE_SCOPE_CONFIRM_PHRASE
       : null,
@@ -872,7 +906,8 @@ app.post("/authorize", requireAuth, async (c) => {
     code_challenge_method?: string;
     nonce?: string;
     action: "approve" | "deny";
-    authorization_mode?: "once" | "always";
+    /** "auto": the page skipped the consent screen (see isAutoAuthorized). */
+    authorization_mode?: "once" | "always" | "auto";
     totp_code?: string;
     passkey_verify_token?: string;
     confirm_text?: string;
@@ -1151,14 +1186,23 @@ app.post("/authorize", requireAuth, async (c) => {
     new Set(priorScopes).size === priorScopes.length &&
     priorScopes.every((s) => boundScopes.includes(s));
 
-  // Determine whether this approval is server-side auto-authorized:
-  // - First-party apps skip consent UI automatically
-  // - Remembered auto-authorization: prior consent had auto_authorize = 1,
-  //   exact scope match, no site scopes, no unbound team grant, and prompt != consent
+  // Whether the consent screen was skipped, which decides the notice and
+  // the audit entry, and keeps a remembered authorization as it is:
+  //  - a first-party app never has one;
+  //  - the page says "auto" when it skipped it — a remembered
+  //    authorization, or a silent request answered by a prior consent —
+  //    and the record must agree: a consent on file holding every scope
+  //    granted, no site scope or team grant (only ever approved on the
+  //    screen), no prompt=consent.
+  // "once" and "always" are decisions on the screen. The mode is the page's
+  // own, never a request parameter, so an authorization URL can't claim it.
+  const coveredByConsent =
+    priorConsentRow != null &&
+    boundScopes.every((s) => priorScopes.includes(s));
   const isAutoAuthorized =
     oauthApp.is_first_party ||
-    (priorConsentRow?.auto_authorize === 1 &&
-      isExactConsentMatch &&
+    (body.authorization_mode === "auto" &&
+      coveredByConsent &&
       siteScopes.length === 0 &&
       !body.team_id &&
       body.prompt !== "consent");
@@ -1203,17 +1247,25 @@ app.post("/authorize", requireAuth, async (c) => {
     );
   }
 
+  // A remembered authorization is kept as it is through a silent sign-in:
+  // nobody decided anything, so nothing they chose to remember changes. The
+  // token is for what was approved now. Any decision on the screen
+  // replaces the consent: "always" starts or keeps a remembered one, "once"
+  // ends it. A request that can't be remembered — a site grant is never
+  // granted without asking, a team grant has a team picked each time —
+  // leaves whatever was remembered as it was.
+  const keepRemembered =
+    isAutoAuthorized && priorConsentRow?.auto_authorize === 1;
+  const unrememberable =
+    oauthApp.is_first_party || siteScopes.length > 0 || !!body.team_id;
   const autoAuthorizeFlag =
-    body.authorization_mode === "always" &&
-    !oauthApp.is_first_party &&
-    siteScopes.length === 0 &&
-    !body.team_id
+    body.authorization_mode === "always" && !unrememberable
       ? 1
-      : body.authorization_mode === "once"
+      : body.authorization_mode === "once" || body.authorization_mode === "auto"
         ? 0
         : undefined;
 
-  if (autoAuthorizeFlag !== undefined) {
+  if (!keepRemembered && autoAuthorizeFlag !== undefined) {
     await c.env.DB.prepare(
       `INSERT INTO oauth_consents (id, user_id, client_id, scopes, granted_at, auto_authorize)
        VALUES (?, ?, ?, ?, ?, ?)
@@ -1228,7 +1280,7 @@ app.post("/authorize", requireAuth, async (c) => {
         autoAuthorizeFlag,
       )
       .run();
-  } else {
+  } else if (!keepRemembered) {
     await c.env.DB.prepare(
       `INSERT INTO oauth_consents (id, user_id, client_id, scopes, granted_at)
        VALUES (?, ?, ?, ?, ?)
@@ -1243,6 +1295,7 @@ app.post("/authorize", requireAuth, async (c) => {
       )
       .run();
   }
+  // Otherwise keepRemembered: the row stays as it is, scopes and flag both.
 
   if (siteScopes.length > 0) {
     await c.env.DB.prepare(
