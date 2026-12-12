@@ -8,6 +8,7 @@ import { encryptSecret } from "../lib/secretCrypto";
 import { readPage, likePattern } from "../lib/pagination";
 import { randomId } from "../lib/crypto";
 import { auditAdmin } from "../lib/audit";
+import { registerImageProxyMapping } from "../lib/proxyImage";
 import type { OAuthSourceRow, Variables } from "../types";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
@@ -295,6 +296,8 @@ app.post("/oauth-sources", async (c) => {
       return c.json({ error: "source_slug_taken" }, 409);
     throw err;
   }
+  if (body.icon_url)
+    await registerImageProxyMapping(c.env.DB, body.icon_url, c.get("user").id);
 
   auditAdmin(
     c,
@@ -409,6 +412,8 @@ app.patch("/oauth-sources/:id", async (c) => {
   )
     .bind(...vals)
     .run();
+  if (body.icon_url)
+    await registerImageProxyMapping(c.env.DB, body.icon_url, c.get("user").id);
 
   auditAdmin(c, "oauth_source.update", "oauth_source", id, {}, existing.slug);
   return c.json({ ok: true });

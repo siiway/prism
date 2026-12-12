@@ -6,14 +6,15 @@
 // first use, and returns the public proxy URL the client can fetch.
 //
 // id = first 32 hex chars of sha256(url). Deterministic so repeat calls
-// for the same URL return the same id; INSERT OR IGNORE keeps the table
-// duplicate-free across racing handlers.
+// for the same URL return the same id; the insert is an upsert, so a write
+// path can also fill in the attribution of a row a render created first.
 //
 // An isolate-level Map memoizes already-registered URLs so a single page
 // render with several proxied images doesn't write the same row over and
 // over.
 
 import { sha256Hex } from "./crypto";
+import { readWithFallback } from "./schema";
 
 const memoCache = new Map<string, string>();
 
@@ -34,18 +35,29 @@ async function imageProxyId(url: string): Promise<string> {
  * createdBy is the user this mapping should be attributed to in the admin
  * panel. Pass null for system-driven server-side renders where no single
  * user owns the URL (the user/team/app row already attributes the data).
+ *
+ * A mapping usually first appears through a render or a form preview, which
+ * have no user to name. A write path naming one therefore fills in the
+ * attribution on a row that already exists and has none; whoever was
+ * recorded first keeps it. Call it before the response reads the URL back,
+ * because that read registers it without a user.
  */
 export async function registerImageProxyMapping(
   db: D1Database,
   url: string,
   createdBy: string | null = null,
 ): Promise<string> {
-  const cached = memoCache.get(url);
-  if (cached) return cached;
   const id = await imageProxyId(url);
+  if (!createdBy) {
+    const cached = memoCache.get(url);
+    if (cached) return cached;
+  }
   await db
     .prepare(
-      "INSERT OR IGNORE INTO image_proxy_mappings (id, url, created_by, created_at) VALUES (?, ?, ?, ?)",
+      `INSERT INTO image_proxy_mappings (id, url, created_by, created_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT DO UPDATE SET created_by = excluded.created_by
+       WHERE image_proxy_mappings.created_by IS NULL`,
     )
     .bind(id, url, createdBy, Math.floor(Date.now() / 1000))
     .run();
@@ -123,42 +135,68 @@ export async function collectReferencedImageUrls(
     urls.add(trimmed);
   };
 
-  const [users, teams, apps, sources, siteIcon, readmes, ghReadmes] =
-    await Promise.all([
-      db
-        .prepare(
-          "SELECT avatar_url FROM users WHERE avatar_url IS NOT NULL AND avatar_url != ''",
-        )
-        .all<{ avatar_url: string }>(),
-      db
-        .prepare(
-          "SELECT avatar_url FROM teams WHERE avatar_url IS NOT NULL AND avatar_url != ''",
-        )
-        .all<{ avatar_url: string }>(),
-      db
-        .prepare(
-          "SELECT icon_url FROM oauth_apps WHERE icon_url IS NOT NULL AND icon_url != ''",
-        )
-        .all<{ icon_url: string }>(),
-      db
-        .prepare(
-          "SELECT icon_url FROM oauth_sources WHERE icon_url IS NOT NULL AND icon_url != ''",
-        )
-        .all<{ icon_url: string }>(),
-      db
-        .prepare("SELECT value FROM site_config WHERE key = 'site_icon_url'")
-        .first<{ value: string }>(),
-      db
-        .prepare(
-          "SELECT profile_readme FROM users WHERE profile_readme IS NOT NULL AND profile_readme != ''",
-        )
-        .all<{ profile_readme: string }>(),
-      db
-        .prepare(
-          "SELECT content FROM github_readme_cache WHERE content IS NOT NULL AND status = 200",
-        )
-        .all<{ content: string }>(),
-    ]);
+  const [
+    users,
+    teams,
+    apps,
+    sources,
+    siteIcon,
+    readmes,
+    ghReadmes,
+    notices,
+    legal,
+  ] = await Promise.all([
+    db
+      .prepare(
+        "SELECT avatar_url FROM users WHERE avatar_url IS NOT NULL AND avatar_url != ''",
+      )
+      .all<{ avatar_url: string }>(),
+    db
+      .prepare(
+        "SELECT avatar_url FROM teams WHERE avatar_url IS NOT NULL AND avatar_url != ''",
+      )
+      .all<{ avatar_url: string }>(),
+    db
+      .prepare(
+        "SELECT icon_url FROM oauth_apps WHERE icon_url IS NOT NULL AND icon_url != ''",
+      )
+      .all<{ icon_url: string }>(),
+    db
+      .prepare(
+        "SELECT icon_url FROM oauth_sources WHERE icon_url IS NOT NULL AND icon_url != ''",
+      )
+      .all<{ icon_url: string }>(),
+    db
+      .prepare("SELECT value FROM site_config WHERE key = 'site_icon_url'")
+      .first<{ value: string }>(),
+    db
+      .prepare(
+        "SELECT profile_readme FROM users WHERE profile_readme IS NOT NULL AND profile_readme != ''",
+      )
+      .all<{ profile_readme: string }>(),
+    db
+      .prepare(
+        "SELECT content FROM github_readme_cache WHERE content IS NOT NULL AND status = 200",
+      )
+      .all<{ content: string }>(),
+    // Both tables came from a later migration; on an instance that hasn't
+    // applied it, the sweep must still run for everything else.
+    readWithFallback(
+      async () =>
+        (await db.prepare("SELECT body FROM notices").all<{ body: string }>())
+          .results,
+      [] as Array<{ body: string }>,
+    ),
+    readWithFallback(
+      async () =>
+        (
+          await db
+            .prepare("SELECT content FROM legal_documents")
+            .all<{ content: string }>()
+        ).results,
+      [] as Array<{ content: string }>,
+    ),
+  ]);
 
   for (const r of users.results) add(r.avatar_url);
   for (const r of teams.results) add(r.avatar_url);
@@ -177,6 +215,12 @@ export async function collectReferencedImageUrls(
     for (const u of extractMarkdownImageUrls(r.profile_readme)) add(u);
   }
   for (const r of ghReadmes.results) {
+    for (const u of extractMarkdownImageUrls(r.content)) add(u);
+  }
+  for (const r of notices) {
+    for (const u of extractMarkdownImageUrls(r.body)) add(u);
+  }
+  for (const r of legal) {
     for (const u of extractMarkdownImageUrls(r.content)) add(u);
   }
 

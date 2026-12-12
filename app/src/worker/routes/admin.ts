@@ -132,6 +132,12 @@ app.patch("/config", async (c) => {
   if ("refused" in prepared) return c.json(prepared.refused, 400);
   const { updates } = prepared;
   await saveConfigUpdates(c.env, updates);
+  if (typeof updates.site_icon_url === "string" && updates.site_icon_url)
+    await registerImageProxyMapping(
+      c.env.DB,
+      updates.site_icon_url,
+      c.get("user").id,
+    );
 
   auditAdmin(
     c,
@@ -434,6 +440,8 @@ app.patch("/users/:id", async (c) => {
       );
     throw err;
   }
+  if (body.avatar_url?.startsWith("https://"))
+    await registerImageProxyMapping(c.env.DB, body.avatar_url, admin.id);
 
   auditAdmin(c, "admin.user.update", "user", id, applied, user.username);
   return c.json({ ok: true });
@@ -1001,8 +1009,10 @@ app.get("/image-proxy", async (c) => {
       .first<{ n: number }>(),
   ]);
 
+  // kind='team' rows mirror a team's avatar onto a user-shaped row, which is
+  // for app ownership; listing them would name the same avatar twice.
   const resources = await c.env.DB.prepare(
-    `SELECT avatar_url AS url, 'user' AS type, id, display_name AS name FROM users WHERE avatar_url IS NOT NULL
+    `SELECT avatar_url AS url, 'user' AS type, id, display_name AS name FROM users WHERE avatar_url IS NOT NULL AND kind = 'user'
      UNION ALL SELECT avatar_url, 'team', id, name FROM teams WHERE avatar_url IS NOT NULL
      UNION ALL SELECT icon_url, 'app', id, name FROM oauth_apps WHERE icon_url IS NOT NULL
      UNION ALL SELECT icon_url, 'oauth_source', id, name FROM oauth_sources WHERE icon_url IS NOT NULL`,

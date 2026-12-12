@@ -17,6 +17,7 @@ import { validateImageUrl } from "../lib/imageValidation";
 import { validateOutboundUrl } from "../lib/safeFetch";
 import {
   proxyImageUrl,
+  registerImageProxyMapping,
   sweepOrphanedImageProxyMappings,
 } from "../lib/proxyImage";
 import {
@@ -622,6 +623,8 @@ app.patch("/:id", async (c) => {
     updatedRow!.redirect_uris,
     row.team_id,
   );
+  if (body.icon_url)
+    await registerImageProxyMapping(c.env.DB, body.icon_url, user.id);
   auditAppLifecycle(c, "app.update", {
     id,
     name: updated.name,
