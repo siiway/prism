@@ -378,9 +378,11 @@ describe("admin:* scopes are site-level", () => {
     const signedIn = await info("prompt=none");
     expect(signedIn.prompt_none_error).toBeNull();
     expect(signedIn.silent_scopes).toEqual(["openid"]);
-    // The client asked for the screen: a first-party app gets it too.
+    // The client asked for the screen: a first-party app gets it too, and
+    // nothing about the request is marked as going without it.
     expect(await info("prompt=consent")).toMatchObject({
       silent_scopes: [],
+      auto_authorize_eligible: false,
     });
     sqlite.run(
       `INSERT INTO oauth_consents (id, user_id, client_id, scopes, granted_at)

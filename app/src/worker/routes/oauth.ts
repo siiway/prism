@@ -882,6 +882,10 @@ app.get("/app-info", rejectRepeatedParams, optionalAuth, async (c) => {
   // Whether the sign-in can go through without the consent screen, and
   // what it grants then (silentGrant). A remembered authorization lets the
   // page go ahead on its own; a first-party app needs none.
+  // The page's reauth_done marker (set on the return from /login) says the
+  // fresh sign-in the client asked for has just happened, so the reauth
+  // requirement is satisfied here as at the approval.
+  const reauthDone = c.req.query("reauth_done") === "1";
   const silent = silentGrant(
     scopes,
     optionalScopes,
@@ -889,7 +893,7 @@ app.get("/app-info", rejectRepeatedParams, optionalAuth, async (c) => {
     needsTeamGrant,
     {
       prompt,
-      needsReauth: reauthRequired,
+      needsReauth: reauthRequired && !reauthDone,
       signedIn: !!currentUser,
       firstParty: oauthApp.is_first_party === 1,
     },
@@ -1056,7 +1060,9 @@ app.post("/authorize", requireAuth, async (c) => {
     // The client's prompt and acr_values were pushed too: they decide here
     // whether the screen or a fresh sign-in is needed, so the browser's
     // copy must not replace them.
-    if (pushed.prompt !== undefined) body.prompt = pushed.prompt;
+    // The pushed request's prompt is authoritative: whatever the browser
+    // echoes can't weaken it.
+    body.prompt = pushed.prompt;
     pushedAcrValues = pushed.acr_values;
   } else {
     const rv = validateResources(collectResourceParams(null, body.resource));
@@ -1143,7 +1149,7 @@ app.post("/authorize", requireAuth, async (c) => {
   }
 
   const allowedScopes = JSON.parse(oauthApp.allowed_scopes) as string[];
-  const { scopes } = await resolveRequestedScopes(
+  const { scopes, rejected: resolvedRejected } = await resolveRequestedScopes(
     c.env.DB,
     c.env.APP_URL,
     parseScopeParam(body.scope),
@@ -1276,7 +1282,9 @@ app.post("/authorize", requireAuth, async (c) => {
   // and the request's optional_scope (RFC 9126 keeps it with a pushed one).
   const requestOptionalScopes = new Set([
     ...(JSON.parse(oauthApp.optional_scopes ?? "[]") as string[]),
-    ...parseScopeParam(body.optional_scope ?? pushedOptionalScope),
+    // A pushed request names the optional scopes for itself; otherwise the
+    // approval repeats the request's.
+    ...parseScopeParam(pushedOptionalScope ?? body.optional_scope),
   ]);
 
   // Look up prior consent before inserting/updating
@@ -1318,7 +1326,9 @@ app.post("/authorize", requireAuth, async (c) => {
   const sessionAcr = sessionAmr
     ? deriveAcr(JSON.parse(sessionAmr) as string[])
     : null;
-  const requestedAcrs = (body.acr_values ?? pushedAcrValues ?? "")
+  // A pushed request is authoritative: its acr_values is the one that
+  // counts, not whatever the browser echoes.
+  const requestedAcrs = (pushedAcrValues ?? body.acr_values ?? "")
     .split(" ")
     .filter(Boolean);
   const maxAge = body.request_uri ? pushedMaxAge : body.max_age;
@@ -1340,7 +1350,7 @@ app.post("/authorize", requireAuth, async (c) => {
     const silent = silentGrant(
       scopes,
       scopes.filter((s) => requestOptionalScopes.has(s)),
-      [],
+      resolvedRejected,
       false,
       {
         prompt: body.prompt,
@@ -1387,7 +1397,13 @@ app.post("/authorize", requireAuth, async (c) => {
   // Mismatched scopes are a security signal (the grant is changing), so we
   // silently fall through to the normal flow without touching old tokens.
   let shouldRevokeOldTokens = false;
-  if (body.revoke_existing_tokens && body.action === "approve") {
+  // Replacing the app's current tokens is the person's choice on the
+  // screen; an automatic approval doesn't get to make it.
+  if (
+    body.revoke_existing_tokens &&
+    body.action === "approve" &&
+    !autoClaimed
+  ) {
     shouldRevokeOldTokens = isExactConsentMatch;
   }
 
@@ -1506,13 +1522,22 @@ app.post("/authorize", requireAuth, async (c) => {
   // The code depends on the consent row as it is after the write above (an
   // upsert keeps the existing row, and its id): name it, so the token
   // endpoint can refuse the code once that consent is revoked. A first-party
-  // app needs no consent row.
+  // app needs no consent row. The link must have been made, or the code
+  // doesn't go out: redemption refuses a code with no consent to stand on.
+  // (While a deploy runs ahead of migration 0095, the column doesn't exist
+  // and the link can't be written; authorization then fails rather than
+  // handing out codes nothing can vouch for.)
   if (oauthApp.is_first_party !== 1) {
-    await c.env.DB.prepare(
-      "UPDATE oauth_codes SET consent_id = (SELECT id FROM oauth_consents WHERE user_id = ? AND client_id = ?) WHERE code = ?",
+    const linked = await c.env.DB.prepare(
+      "UPDATE oauth_codes SET consent_id = (SELECT id FROM oauth_consents WHERE user_id = ? AND client_id = ?) WHERE code = ? AND consent_id IS NULL",
     )
       .bind(user.id, body.client_id, storedCode)
       .run();
+    if (linked.meta.changes !== 1)
+      return c.json(
+        { error: "server_error", error_description: "consent link failed" },
+        500,
+      );
   }
 
   // Learn-first-used: an app registered with an empty redirect URI list gets
@@ -1693,6 +1718,14 @@ app.post("/token", rejectRepeatedParams, async (c) => {
         );
     }
 
+    // The consent the code was issued under must still stand, before the
+    // code is consumed: a transient failure answering this leaves the
+    // one-time code redeemable on a retry. Revoking the app deletes the
+    // codes it finds, and this catches one written a moment after the
+    // approval read the consent the revocation then removed.
+    if (!(await consentStands(c.env, codeRow)))
+      return c.json({ error: "invalid_grant" }, 400);
+
     // Consume code — match the row we just selected (codeRow.code is
     // already in stored form, so a single direct compare is enough).
     //
@@ -1714,14 +1747,6 @@ app.post("/token", rejectRepeatedParams, async (c) => {
       .bind(codeRow.user_id)
       .first<UserRow>();
     if (!user || !user.is_active)
-      return c.json({ error: "invalid_grant" }, 400);
-
-    // The consent the code was issued under must still stand: revoking the
-    // app deletes the codes it finds, and this catches one written a moment
-    // after the approval read the consent the revocation then removed.
-    // Checked once more right before the token is stored, so a revocation
-    // during the redemption leaves no token behind either.
-    if (!(await consentStands(c.env, codeRow)))
       return c.json({ error: "invalid_grant" }, 400);
 
     const scopes = JSON.parse(codeRow.scopes) as string[];

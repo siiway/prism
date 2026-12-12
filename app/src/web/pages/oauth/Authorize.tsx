@@ -220,7 +220,15 @@ export function Authorize() {
     !hasPendingSiteScopes ||
     (twoFaDone && confirmText.trim().toLowerCase() === confirmPhrase);
   const teamGrantReady = !requiresTeamGrant || selectedTeamId.length > 0;
-  const canAlwaysAuthorize = !!data && data.can_remember;
+  // What the person is approving decides whether it can be remembered:
+  // site scopes (ticked or not) are approved with 2FA on the screen every
+  // time, and a team grant has a team picked each time.
+  const approvedHasSiteOrTeam = (data?.scopes ?? []).some(
+    (s) =>
+      !declinedScopes.has(s) && (isSiteLevelScope(s) || s.startsWith("team:")),
+  );
+  const canAlwaysAuthorize =
+    !!data && data.can_remember && !approvedHasSiteOrTeam;
 
   const handleDecision = async (
     action: "approve" | "deny",

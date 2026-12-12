@@ -292,6 +292,10 @@ describe("OAuth auto-authorization with production routes", () => {
     );
     const smuggled = await auto("openid profile");
     expect(smuggled.status).toBe(400);
+    expect(await smuggled.json()).toMatchObject({ error: "consent_required" });
+    expect(sqlite.query("SELECT COUNT(*) AS n FROM oauth_codes").get()).toEqual(
+      { n: 0 },
+    );
   });
 
   test("the request's optional_scope is read the same way at the approval", async () => {
