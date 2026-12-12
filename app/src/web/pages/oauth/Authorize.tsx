@@ -99,6 +99,14 @@ const useStyles = makeStyles({
     flexDirection: "column",
     gap: "12px",
   },
+  handoff: {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    textAlign: "center",
+    gap: "12px",
+    padding: "16px 0",
+  },
 });
 
 export function Authorize() {
@@ -204,22 +212,24 @@ export function Authorize() {
     !hasPendingSiteScopes ||
     (twoFaDone && confirmText.trim().toLowerCase() === confirmPhrase);
   const teamGrantReady = !requiresTeamGrant || selectedTeamId.length > 0;
-  const canAlwaysAuthorize =
-    data &&
-    !data.app.is_first_party &&
-    !requiresSiteGrant &&
-    !requiresTeamGrant;
+  const canAlwaysAuthorize = !!data && !data.app.is_first_party;
 
   const handleDecision = async (
     action: "approve" | "deny",
-    mode: "once" | "always" = "once",
+    mode: "once" | "always" | "auto" = "once",
   ) => {
     if (!data) return;
+    const silent = mode === "auto";
     setSiteError(null);
     setTeamScopeError(null);
-    setLoading(true);
+    // A silent sign-in shows the app and account, not a busy button.
+    if (!silent) setLoading(true);
     try {
-      const approvedScopes = data.scopes.filter((s) => !declinedScopes.has(s));
+      // On a silent sign-in the server says what the prior consent lets it
+      // grant: an optional scope the person never gave is left out.
+      const approvedScopes = silent
+        ? data.silent_scopes
+        : data.scopes.filter((s) => !declinedScopes.has(s));
       const res = await api.oauthApprove({
         client_id: params.client_id,
         redirect_uri: params.redirect_uri,
@@ -235,6 +245,10 @@ export function Authorize() {
         ...(params.max_age ? { max_age: Number(params.max_age) } : {}),
         ...(params.prompt ? { prompt: params.prompt } : {}),
         action,
+        // What is approved is what the person is approving now — optional
+        // scopes turned down are left out — so that is what "always"
+        // remembers. Site scopes pass the 2FA gate here and are never
+        // granted silently afterwards.
         ...(action === "approve"
           ? {
               authorization_mode: mode,
@@ -335,8 +349,8 @@ export function Authorize() {
   // max_age requirement is now satisfied even though the server still reports it.
   const reauthSatisfied = params.reauth_done === "1";
 
-  // OIDC prompt=none: no UI is allowed. If the server says the request can't be
-  // satisfied silently, bounce the error straight back to the client.
+  // OIDC prompt=none: no UI is allowed. If the server says the request
+  // can't be satisfied silently, bounce the error straight back to the client.
   useEffect(() => {
     if (data?.prompt_none_error) {
       const target = data.redirect_uri;
@@ -368,24 +382,35 @@ export function Authorize() {
     }
   }, [data, navigate, reauthSatisfied]);
 
-  // Auto-approve first-party apps, remembered auto-authorization apps,
-  // or any app under prompt=none whose prior consent covers the request —
-  // but never skip consent for site/team-level scopes, nor when the client explicitly asked for consent.
+  // A sign-in a remembered (or first-party) approval settles without asking:
+  // the page shows which app and account it is going ahead with, then goes
+  // on, as a sign-in to an already-approved app does elsewhere.
+  const [handoff, setHandoff] = useState(false);
+
+  // Auto-approve first-party apps, remembered auto-authorization apps, or
+  // any app under prompt=none whose prior consent covers the request. What
+  // the server decides can be granted without asking (site scopes left out
+  // for a non-admin, declined optional scopes) is what gets approved; site
+  // and team scopes still on the request stop it here, since they need the
+  // 2FA gate and the team picker. prompt=consent is the client asking for
+  // the screen, so it is never skipped.
   useEffect(() => {
     if (!user || !data || autoApproved.current) return;
     if (data.requires_site_grant || data.requires_team_grant) return;
-    if (data.prompt === "consent") return;
     if (data.reauth_required && !reauthSatisfied) return;
     const silentPromptNone = data.prompt === "none" && !data.prompt_none_error;
     if (
-      data.app.is_first_party ||
       data.auto_authorize_eligible ||
+      data.app.is_first_party ||
       silentPromptNone
     ) {
       autoApproved.current = true;
       // Defer out of the effect body so the approval's setState doesn't run
       // synchronously during render.
-      queueMicrotask(() => handleDecision("approve", "once"));
+      queueMicrotask(() => {
+        setHandoff(true);
+        handleDecision("approve", "auto");
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- handleDecision is intentionally not a dep; the autoApproved ref guards against double-fire
   }, [data, user]);
@@ -439,6 +464,30 @@ export function Authorize() {
     (data.reauth_required && data.prompt !== "none" && !reauthSatisfied)
   ) {
     return <LoadingPage />;
+  }
+
+  // A sign-in that needs no decision: say which app is signing in as whom
+  // while it goes through. prompt=none must not show any UI.
+  if (handoff && data.prompt !== "none") {
+    return (
+      <AuthShell maxWidth={440} gap={24}>
+        <OAuthConsentHeader app={data.app} user={user} />
+        <div className={styles.handoff}>
+          <Spinner size="medium" />
+          <Title2>
+            {t("oauth.autoAuthorizing", {
+              appName: data.app.name,
+              username: user.username,
+            })}
+          </Title2>
+          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+            {data.app.is_first_party
+              ? t("oauth.autoAuthorizingFirstParty", { siteName })
+              : t("oauth.autoAuthorizingHint")}
+          </Text>
+        </div>
+      </AuthShell>
+    );
   }
 
   return (
