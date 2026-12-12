@@ -263,6 +263,7 @@ export function Authorize() {
         ...(params.optional_scope
           ? { optional_scope: params.optional_scope }
           : {}),
+        ...(params.acr_values ? { acr_values: params.acr_values } : {}),
         action,
         // What is approved is what the person is approving now — optional
         // scopes turned down are left out — so that is what "always"

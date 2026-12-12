@@ -287,7 +287,11 @@ export async function recordAppAuthorization(
     userAgent: meta.userAgent,
     geo: meta.geo,
   };
-  const via = protocol ? { protocol } : {};
+  const via = {
+    ...(protocol ? { protocol } : {}),
+    // Whether the consent screen was skipped, so the two can be told apart.
+    automatic: opts.auto,
+  };
   const events: AuditInput[] = [
     {
       ...base,

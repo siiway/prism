@@ -253,16 +253,39 @@ async function consumePushedRequest(
   if (id) await env.KV_CACHE.delete(`par:${id}`).catch(() => {});
 }
 
-/** Whether the consent an authorization code was issued under is still on
- *  file. A first-party app's code names none, and stands on its own. */
+/** Whether the consent an authorization code was issued under still stands
+ *  for what the code carries: still on file, and still holding every scope
+ *  of the code — a consent revoked, or narrowed by a later approval to less
+ *  than the code carries, takes the code with it. A first-party app's code
+ *  names none, and stands on its own. */
 async function consentStands(
   env: Env,
   codeRow: OAuthCodeRow,
 ): Promise<boolean> {
-  if (!codeRow.consent_id) return true;
-  return !!(await env.DB.prepare("SELECT 1 FROM oauth_consents WHERE id = ?")
+  if (codeRow.consent_id === null) return true;
+  const consent = await env.DB.prepare(
+    "SELECT scopes FROM oauth_consents WHERE id = ?",
+  )
     .bind(codeRow.consent_id)
-    .first());
+    .first<{ scopes: string }>();
+  if (!consent) return false;
+  const held = parseScopeList(consent.scopes);
+  const carried = parseScopeList(codeRow.scopes);
+  if (held === null || carried === null) return false;
+  for (const scope of carried) if (!held.has(scope)) return false;
+  return true;
+}
+
+/** A consent's or a code's scopes as stored (a JSON array of strings), or
+ *  null when unreadable. */
+function parseScopeList(stored: string): Set<string> | null {
+  try {
+    const parsed: unknown = JSON.parse(stored);
+    if (!Array.isArray(parsed)) return null;
+    return new Set(parsed.filter((s): s is string => typeof s === "string"));
+  } catch {
+    return null;
+  }
 }
 
 // ─── Device Authorization Grant (RFC 8628) ───────────────────────────────────
@@ -975,6 +998,8 @@ app.post("/authorize", requireAuth, async (c) => {
     /** RFC 9126 optional_scope, when the request was pushed: which of the
      *  requested scopes the app marked optional for this request. */
     optional_scope?: string;
+    /** RFC 9470 acr_values, for a plain request. */
+    acr_values?: string;
     totp_code?: string;
     passkey_verify_token?: string;
     confirm_text?: string;
@@ -990,6 +1015,7 @@ app.post("/authorize", requireAuth, async (c) => {
   // corresponding body fields apply.
   let pushedMaxAge: number | undefined;
   let pushedOptionalScope: string | undefined;
+  let pushedAcrValues: string | undefined;
 
   // RFC 9126: a pushed authorization request supplies the security-critical
   // parameters (redirect_uri, PKCE, nonce, resource) server-side. When the
@@ -1027,6 +1053,11 @@ app.post("/authorize", requireAuth, async (c) => {
     requestResources = pushed.resource ?? [];
     pushedMaxAge = pushed.max_age;
     pushedOptionalScope = pushed.optional_scope;
+    // The client's prompt and acr_values were pushed too: they decide here
+    // whether the screen or a fresh sign-in is needed, so the browser's
+    // copy must not replace them.
+    if (pushed.prompt !== undefined) body.prompt = pushed.prompt;
+    pushedAcrValues = pushed.acr_values;
   } else {
     const rv = validateResources(collectResourceParams(null, body.resource));
     if (rv === null)
@@ -1172,6 +1203,17 @@ app.post("/authorize", requireAuth, async (c) => {
   // Team-scope gate: bind unbound team:* → team:<teamId>:* and validate membership
   let boundScopes = scopes;
   if (hasUnboundTeamScopes(scopes)) {
+    // A team grant is chosen on the screen, so an approval that claims the
+    // screen was skipped can't carry one; refuse it before anything is
+    // written for it.
+    if (body.authorization_mode === "auto")
+      return c.json(
+        {
+          error: "consent_required",
+          error_description: "the consent screen is needed for this request",
+        },
+        400,
+      );
     if (!body.team_id) {
       return c.json(
         {
@@ -1273,6 +1315,12 @@ app.post("/authorize", requireAuth, async (c) => {
     .first<{ created_at: number; amr: string | null }>();
   const authTime = sessionRow?.created_at ?? null;
   const sessionAmr = sessionRow?.amr ?? null;
+  const sessionAcr = sessionAmr
+    ? deriveAcr(JSON.parse(sessionAmr) as string[])
+    : null;
+  const requestedAcrs = (body.acr_values ?? pushedAcrValues ?? "")
+    .split(" ")
+    .filter(Boolean);
   const maxAge = body.request_uri ? pushedMaxAge : body.max_age;
 
   // An automatic approval: the page skipped the consent screen (a
@@ -1283,26 +1331,29 @@ app.post("/authorize", requireAuth, async (c) => {
   // loaded, or a fresh sign-in the client asked for, doesn't — and then it
   // grants exactly what that rule allows, never more: the page sends those
   // scopes, and the body can't add to them. Otherwise the request is
-  // refused with the error a silent request gets, and the client starts
-  // over; it is never turned into an approval nobody decided on. The mode
-  // is the page's own, never a request parameter, so an authorization URL
-  // can't claim it.
-  const autoClaimed =
-    body.authorization_mode === "auto" && body.prompt !== "consent";
+  // refused with consent_required and the client starts over; it is never
+  // turned into an approval nobody decided on. The mode is the page's own,
+  // never a request parameter, so an authorization URL can't claim it.
+  const autoClaimed = body.authorization_mode === "auto";
   if (autoClaimed) {
-    const now = Math.floor(Date.now() / 1000);
+    const checkTime = Math.floor(Date.now() / 1000);
     const silent = silentGrant(
       scopes,
       scopes.filter((s) => requestOptionalScopes.has(s)),
       [],
-      hasUnboundTeamScopes(scopes),
+      false,
       {
         prompt: body.prompt,
+        // A fresh-enough sign-in for max_age, and one that meets the acr the
+        // request asked for (RFC 9470), as the consent screen's data works
+        // it out.
         needsReauth:
-          typeof maxAge === "number" &&
-          maxAge >= 0 &&
-          authTime != null &&
-          now - authTime > maxAge,
+          (typeof maxAge === "number" &&
+            maxAge >= 0 &&
+            authTime != null &&
+            checkTime - authTime > maxAge) ||
+          (requestedAcrs.length > 0 &&
+            (sessionAcr === null || !requestedAcrs.includes(sessionAcr))),
         signedIn: true,
         firstParty: oauthApp.is_first_party === 1,
       },
@@ -1313,11 +1364,11 @@ app.post("/authorize", requireAuth, async (c) => {
             remembered: priorConsentRow.auto_authorize === 1,
           },
     );
-    const granted = new Set(silent.granted);
+    const allowed = new Set(silent.granted);
     if (
       silent.needsConsent ||
       scopes.length !== silent.granted.length ||
-      !scopes.every((s) => granted.has(s))
+      !scopes.every((s) => allowed.has(s))
     )
       return c.json(
         {

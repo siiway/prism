@@ -403,10 +403,10 @@ describe("admin:* scopes are site-level", () => {
       testEnv(),
       executionCtx,
     );
-    // Approved on the screen: a decision, so the mode was not the page's
-    // "auto" for long — the server sees prompt=consent and treats it as
-    // an ordinary approval.
-    expect(forced.status).toBe(200);
+    // A claim to have skipped the screen is refused: prompt=consent means
+    // the screen is needed, and no decision has been made on it.
+    expect(forced.status).toBe(400);
+    expect(await forced.json()).toMatchObject({ error: "consent_required" });
     expect(
       sqlite
         .query("SELECT auto_authorize FROM oauth_consents WHERE id = 'fp'")

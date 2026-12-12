@@ -322,7 +322,8 @@ describe("OAuth auto-authorization with production routes", () => {
           body: JSON.stringify({
             client_id: "client_1",
             redirect_uri: "https://example.com/cb",
-            scope: "openid",
+            // The request asks for profile too.
+            scope: "openid profile",
             action: "approve",
             authorization_mode: "auto",
             ...(optionalScope ? { optional_scope: optionalScope } : {}),
@@ -331,10 +332,169 @@ describe("OAuth auto-authorization with production routes", () => {
         testEnv(),
         executionCtx,
       );
-    // The scope granted is within the consent either way; the optional
-    // marker only matters for whether more was needed, which it wasn't.
-    expect((await auto()).status).toBe(200);
-    expect((await auto("profile")).status).toBe(200);
+    // Required and never given: the screen is needed, whatever the page
+    // claims — an automatic approval grants exactly what the record allows,
+    // never a request for more.
+    expect((await auto()).status).toBe(400);
+    expect(sqlite.query("SELECT COUNT(*) AS n FROM oauth_codes").get()).toEqual(
+      { n: 0 },
+    );
+
+    // The page sends the narrowed scope, as the server's own data says:
+    // that goes through, without the optional one.
+    const narrowed = await app.fetch(
+      new Request("https://prism.example/oauth/authorize", {
+        method: "POST",
+        headers: { Cookie: cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_id: "client_1",
+          redirect_uri: "https://example.com/cb",
+          scope: "openid",
+          action: "approve",
+          authorization_mode: "auto",
+          optional_scope: "profile",
+        }),
+      }),
+      testEnv(),
+      executionCtx,
+    );
+    expect(narrowed.status).toBe(200);
+    const code = sqlite
+      .query("SELECT scopes FROM oauth_codes ORDER BY created_at DESC LIMIT 1")
+      .get() as { scopes: string };
+    expect(JSON.parse(code.scopes)).toEqual(["openid"]);
+  });
+
+  test("a pushed request's prompt is honoured at the approval", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    sqlite.run(
+      `INSERT INTO users (id, username, email, created_at, updated_at) VALUES ('u1', 'alice', 'alice@example.com', ?, ?)`,
+      [now, now],
+    );
+    sqlite.run(
+      `INSERT INTO oauth_apps (id, client_id, client_secret, name, owner_id, redirect_uris, allowed_scopes, created_at, updated_at)
+       VALUES ('app_1', 'client_1', 'x', 'Test App', 'u1', '["https://example.com/cb"]',
+               '["openid"]', ?, ?)`,
+      [now, now],
+    );
+    sqlite.run(
+      `INSERT INTO oauth_consents (id, user_id, client_id, scopes, granted_at, auto_authorize)
+       VALUES ('c1', 'u1', 'client_1', '["openid"]', ?, 0)`,
+      [now],
+    );
+    const cookie = await makeSessionCookie("u1", "alice");
+    const pushed = (prompt: string) => ({
+      "par:pushed": JSON.stringify({
+        client_id: "client_1",
+        redirect_uri: "https://example.com/cb",
+        scope: "openid",
+        response_type: "code",
+        prompt,
+      }),
+    });
+
+    // prompt=consent was pushed: the screen is needed whatever the body says.
+    const consent = await app.fetch(
+      new Request("https://prism.example/oauth/authorize", {
+        method: "POST",
+        headers: { Cookie: cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_id: "client_1",
+          redirect_uri: "https://example.com/cb",
+          scope: "openid",
+          action: "approve",
+          authorization_mode: "auto",
+          request_uri: "urn:ietf:params:oauth:request_uri:pushed",
+          prompt: "none",
+        }),
+      }),
+      {
+        ...testEnv(),
+        KV_CACHE: new MemoryKv(pushed("consent")) as unknown as KVNamespace,
+      },
+      executionCtx,
+    );
+    expect(consent.status).toBe(400);
+    expect(await consent.json()).toMatchObject({ error: "consent_required" });
+
+    // prompt=none was pushed, on a consent that isn't remembered: it can't
+    // ask and grants nothing new, so it goes through.
+    const silent = await app.fetch(
+      new Request("https://prism.example/oauth/authorize", {
+        method: "POST",
+        headers: { Cookie: cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_id: "client_1",
+          redirect_uri: "https://example.com/cb",
+          scope: "openid",
+          action: "approve",
+          authorization_mode: "auto",
+          request_uri: "urn:ietf:params:oauth:request_uri:pushed",
+        }),
+      }),
+      {
+        ...testEnv(),
+        KV_CACHE: new MemoryKv(pushed("none")) as unknown as KVNamespace,
+      },
+      executionCtx,
+    );
+    expect(silent.status).toBe(200);
+  });
+
+  test("a code is refused once the consent under it was narrowed", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    sqlite.run(
+      `INSERT INTO users (id, username, email, created_at, updated_at) VALUES ('u1', 'alice', 'alice@example.com', ?, ?)`,
+      [now, now],
+    );
+    sqlite.run(
+      `INSERT INTO oauth_apps (id, client_id, client_secret, name, owner_id, redirect_uris, allowed_scopes, created_at, updated_at)
+       VALUES ('app_1', 'client_1', 'x', 'Test App', 'u1', '["https://example.com/cb"]',
+               '["openid","profile"]', ?, ?)`,
+      [now, now],
+    );
+    const cookie = await makeSessionCookie("u1", "alice");
+    const approve = (scope: string) =>
+      app.fetch(
+        new Request("https://prism.example/oauth/authorize", {
+          method: "POST",
+          headers: { Cookie: cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            client_id: "client_1",
+            redirect_uri: "https://example.com/cb",
+            scope,
+            action: "approve",
+            authorization_mode: "once",
+          }),
+        }),
+        testEnv(),
+        executionCtx,
+      );
+    expect((await approve("openid profile")).status).toBe(200);
+    const code = (
+      sqlite
+        .query("SELECT code FROM oauth_codes ORDER BY created_at DESC LIMIT 1")
+        .get() as { code: string }
+    ).code;
+    // A later approval narrows the consent; the row keeps its id.
+    expect((await approve("openid")).status).toBe(200);
+    const redeem = await app.fetch(
+      new Request("https://prism.example/oauth/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: "https://example.com/cb",
+          client_id: "client_1",
+          client_secret: "x",
+        }).toString(),
+      }),
+      testEnv(),
+      executionCtx,
+    );
+    expect(redeem.status).toBe(400);
+    expect(await redeem.json()).toMatchObject({ error: "invalid_grant" });
   });
 
   test("a silent request goes through on a consent that isn't remembered", async () => {

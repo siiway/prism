@@ -1403,6 +1403,8 @@ export interface OAuthApproveBody {
   /** The request's optional_scope, forwarded so the server checks an
    *  automatic approval against the same optional scopes. */
   optional_scope?: string;
+  /** RFC 9470 acr_values, forwarded the same way. */
+  acr_values?: string;
 }
 
 export interface DeviceVerifyInfo {
