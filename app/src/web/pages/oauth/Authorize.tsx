@@ -152,6 +152,14 @@ export function Authorize() {
   const [passkeyLoading, setPasskeyLoading] = useState(false);
   const autoApproved = useRef(false);
 
+  // The sign-in is on its way to the app: the consent screen gives way to
+  // a page naming the app and the account until the redirect leaves. It
+  // covers a decision just made here and a sign-in that needed none (a
+  // remembered authorization, a first-party app).
+  const [handoff, setHandoff] = useState<{
+    kind: "auto" | "approve" | "deny";
+  } | null>(null);
+
   const [selectedTeamId, setSelectedTeamId] = useState<string>("");
   const [teamScopeError, setTeamScopeError] = useState<string | null>(null);
   const [declinedScopes, setDeclinedScopes] = useState<Set<string>>(new Set());
@@ -222,8 +230,14 @@ export function Authorize() {
     const silent = mode === "auto";
     setSiteError(null);
     setTeamScopeError(null);
-    // A silent sign-in shows the app and account, not a busy button.
-    if (!silent) setLoading(true);
+    // The screen gives way to the page naming the app and the account, so
+    // the buttons don't sit disabled under a spinner while the approval is
+    // on its way. A silent sign-in says why no approval was needed.
+    if (silent) setHandoff({ kind: "auto" });
+    else {
+      setLoading(true);
+      setHandoff({ kind: action });
+    }
     try {
       // On a silent sign-in the server says what the prior consent lets it
       // grant: an optional scope the person never gave is left out.
@@ -279,6 +293,9 @@ export function Authorize() {
           navigate(loginUrl, { replace: true });
           return;
         }
+        // A refusal the person can do something about is shown on the
+        // consent screen, so bring it back.
+        setHandoff(null);
 
         const errorCode = err.code;
         const humanMsg = err.message; // already translated
@@ -310,6 +327,7 @@ export function Authorize() {
         if (params.state) url.searchParams.set("state", params.state);
         window.location.href = url.toString();
       } else {
+        setHandoff(null);
         const redirectTarget = data?.redirect_uri ?? params.redirect_uri;
         const url = new URL(redirectTarget);
         url.searchParams.set("error", "server_error");
@@ -382,11 +400,6 @@ export function Authorize() {
     }
   }, [data, navigate, reauthSatisfied]);
 
-  // A sign-in a remembered (or first-party) approval settles without asking:
-  // the page shows which app and account it is going ahead with, then goes
-  // on, as a sign-in to an already-approved app does elsewhere.
-  const [handoff, setHandoff] = useState(false);
-
   // Auto-approve first-party apps, remembered auto-authorization apps, or
   // any app under prompt=none whose prior consent covers the request. What
   // the server decides can be granted without asking (site scopes left out
@@ -407,10 +420,7 @@ export function Authorize() {
       autoApproved.current = true;
       // Defer out of the effect body so the approval's setState doesn't run
       // synchronously during render.
-      queueMicrotask(() => {
-        setHandoff(true);
-        handleDecision("approve", "auto");
-      });
+      queueMicrotask(() => handleDecision("approve", "auto"));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- handleDecision is intentionally not a dep; the autoApproved ref guards against double-fire
   }, [data, user]);
@@ -466,8 +476,8 @@ export function Authorize() {
     return <LoadingPage />;
   }
 
-  // A sign-in that needs no decision: say which app is signing in as whom
-  // while it goes through. prompt=none must not show any UI.
+  // The sign-in is going ahead: name the app and the account until the
+  // redirect leaves. prompt=none must not show any UI.
   if (handoff && data.prompt !== "none") {
     return (
       <AuthShell maxWidth={440} gap={24}>
@@ -475,16 +485,20 @@ export function Authorize() {
         <div className={styles.handoff}>
           <Spinner size="medium" />
           <Title2>
-            {t("oauth.autoAuthorizing", {
-              appName: data.app.name,
-              username: user.username,
-            })}
+            {handoff.kind === "deny"
+              ? t("oauth.returningTo", { appName: data.app.name })
+              : t("oauth.signingInTo", {
+                  appName: data.app.name,
+                  username: user.username,
+                })}
           </Title2>
-          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            {data.app.is_first_party
-              ? t("oauth.autoAuthorizingFirstParty", { siteName })
-              : t("oauth.autoAuthorizingHint")}
-          </Text>
+          {handoff.kind === "auto" && (
+            <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+              {data.app.is_first_party
+                ? t("oauth.autoAuthorizingFirstParty", { siteName })
+                : t("oauth.autoAuthorizingHint")}
+            </Text>
+          )}
         </div>
       </AuthShell>
     );
