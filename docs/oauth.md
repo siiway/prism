@@ -100,46 +100,37 @@ with `invalid_request`.
 
 #### Scopes
 
-| Scope                  | Claims / access granted                                                                                                       |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `openid`               | `sub`, `iss`, `aud`, `iat`, `exp` (required for OIDC)                                                                         |
-| `profile`              | `name`, `preferred_username`, `picture`                                                                                       |
-| `profile:write`        | Update the user's profile (name, picture)                                                                                     |
-| `email`                | `email`, `email_verified`                                                                                                     |
-| `apps:read`            | List the apps the user owns                                                                                                   |
-| `apps:write`           | Create, update, and delete the user's apps                                                                                    |
-| `teams:read`           | List the user's teams                                                                                                         |
-| `teams:write`          | Update team settings and manage members                                                                                       |
-| `teams:create`         | Create teams                                                                                                                  |
-| `teams:delete`         | Delete teams                                                                                                                  |
-| `domains:read`         | List the user's domains                                                                                                       |
-| `domains:write`        | Add and remove domains                                                                                                        |
-| `gpg:read`             | List the user's GPG public keys                                                                                               |
-| `gpg:write`            | Add and remove GPG public keys                                                                                                |
-| `social:read`          | List the user's linked social accounts                                                                                        |
-| `social:write`         | Disconnect social accounts                                                                                                    |
-| `admin:users:read`     | Read all user accounts (admin only)                                                                                           |
-| `admin:users:write`    | Modify user accounts (admin only)                                                                                             |
-| `admin:users:delete`   | Delete user accounts (admin only)                                                                                             |
-| `admin:config:read`    | Read instance configuration, without credentials (admin only)                                                                 |
-| `admin:config:write`   | Update instance configuration, except credentials, the mail and captcha servers they are sent to, and custom CSS (admin only) |
-| `admin:invites:read`   | List invitations (admin only)                                                                                                 |
-| `admin:invites:create` | Create invitations (admin only)                                                                                               |
-| `admin:invites:delete` | Delete invitations (admin only)                                                                                               |
-| `offline_access`       | Issue a refresh token                                                                                                         |
+| Scope            | Claims / access granted                               |
+| ---------------- | ----------------------------------------------------- |
+| `openid`         | `sub`, `iss`, `aud`, `iat`, `exp` (required for OIDC) |
+| `profile`        | `name`, `preferred_username`, `picture`               |
+| `profile:write`  | Update the user's profile (name, picture)             |
+| `email`          | `email`, `email_verified`                             |
+| `apps:read`      | List the apps the user owns                           |
+| `apps:write`     | Create, update, and delete the user's apps            |
+| `teams:read`     | List the user's teams                                 |
+| `teams:write`    | Update team settings and manage members               |
+| `teams:create`   | Create teams                                          |
+| `teams:delete`   | Delete teams                                          |
+| `domains:read`   | List the user's domains                               |
+| `domains:write`  | Add and remove domains                                |
+| `gpg:read`       | List the user's GPG public keys                       |
+| `gpg:write`      | Add and remove GPG public keys                        |
+| `social:read`    | List the user's linked social accounts                |
+| `social:write`   | Disconnect social accounts                            |
+| `offline_access` | Issue a refresh token                                 |
 
 Apps can also expose their own scopes to other apps; see
 [Cross-App Permissions](app-permissions.md).
 
 #### Team scopes
 
-Three scope families touch teams. Pick the narrowest one that fits.
+Two scope families touch teams. Pick the narrowest one that fits.
 
-| Tier           | Example          | Reach                                  | Granted by                               |
-| -------------- | ---------------- | -------------------------------------- | ---------------------------------------- |
-| Aggregate      | `teams:read`     | Every team the user belongs to         | The user                                 |
-| Single-team    | `team:read`      | One team, chosen on the consent screen | An owner, co-owner or admin of that team |
-| Cross-instance | `site:team:read` | Every team on the instance             | A site admin, after a 2FA confirmation   |
+| Tier        | Example      | Reach                                  | Granted by                               |
+| ----------- | ------------ | -------------------------------------- | ---------------------------------------- |
+| Aggregate   | `teams:read` | Every team the user belongs to         | The user                                 |
+| Single-team | `team:read`  | One team, chosen on the consent screen | An owner, co-owner or admin of that team |
 
 - **`teams:*`** (`read`, `write`, `create`, `delete`) suits workspace pickers and
   membership sync, and unlocks the [`teams` claim](#id-token).
@@ -149,31 +140,9 @@ Three scope families touch teams. Pick the narrowest one that fits.
   on that team. The user must be an owner, co-owner or admin of it (inherited
   roles count), and `team:delete` needs an owner or co-owner. Endpoints are under
   `/api/oauth/me/team/:teamId/...`.
-- **`site:team:*`** is for site-administration tools only; anything granted
-  there bypasses team owners' consent.
 
 Don't request `teams:*` and `team:*` together; the consent screen would show both
 an all-teams notice and a team picker.
-
-#### Site scopes (admin-only)
-
-Cross-instance scopes can only be granted by a site admin, who must confirm with
-2FA and type the phrase `grant site access`. The `admin:*` scopes above count as
-site scopes too: they need the same confirmation and are never approved
-automatically. When anyone else signs in, site scopes are dropped from the
-request, so the rest of it can still be approved silently or remembered.
-
-| Scope               | Grants                         |
-| ------------------- | ------------------------------ |
-| `site:user:read`    | Read every user account        |
-| `site:user:write`   | Modify any user                |
-| `site:user:delete`  | Delete any user                |
-| `site:team:read`    | Read every team                |
-| `site:team:write`   | Modify any team                |
-| `site:team:delete`  | Disband any team               |
-| `site:config:read`  | Read site config               |
-| `site:config:write` | Modify site config             |
-| `site:token:revoke` | Revoke any user's OAuth tokens |
 
 ### Step 2 — User consents
 
@@ -449,8 +418,8 @@ stays bound to it. Exchanged tokens can't be refreshed.
 The authorization request honors these OpenID Connect parameters:
 
 - `prompt=none` — no UI. Returns `login_required` if the user must sign in, or
-  `consent_required` if consent is missing. Site-level and team scopes always
-  need the consent screen, so a silent request for them gets `consent_required`.
+  `consent_required` if consent is missing. Team scopes always need the consent
+  screen, so a silent request for them gets `consent_required`.
 - `prompt=login` — force a fresh sign-in.
 - `prompt=consent` — always show the consent screen.
 - `max_age=<seconds>` — require a sign-in no older than this.

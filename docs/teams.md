@@ -207,13 +207,12 @@ Teams are private by default. The owner or an admin opts the team in at
 
 ## OAuth scopes
 
-Three scope families cover teams. Pick the narrowest one that fits.
+Two scope families cover teams. Pick the narrowest one that fits.
 
-| Family        | Example          | Reach                                  | Who can grant it                         |
-| ------------- | ---------------- | -------------------------------------- | ---------------------------------------- |
-| `teams:*`     | `teams:read`     | Every team the user belongs to         | The user                                 |
-| `team:*`      | `team:read`      | One team, chosen on the consent screen | An owner, co-owner or admin of that team |
-| `site:team:*` | `site:team:read` | Every team on the instance             | A site admin, after a 2FA confirmation   |
+| Family    | Example      | Reach                                  | Who can grant it                         |
+| --------- | ------------ | -------------------------------------- | ---------------------------------------- |
+| `teams:*` | `teams:read` | Every team the user belongs to         | The user                                 |
+| `team:*`  | `team:read`  | One team, chosen on the consent screen | An owner, co-owner or admin of that team |
 
 - **`teams:*`** (`read`, `write`, `create`, `delete`) suits workspace pickers,
   membership sync, and ID-token claims for tools like Cloudflare Access.
@@ -221,8 +220,6 @@ Three scope families cover teams. Pick the narrowest one that fits.
   `member:profile:read`) is bound to the team the user picks, so the token can
   only touch that team. `team:delete` needs an owner or co-owner, and
   `team:member:write` can't promote anyone beyond what the granting user could.
-- **`site:team:*`** is for site-administration tools only. See
-  [OAuth → Site scopes](oauth.md#site-scopes-admin-only).
 
 Don't request `teams:*` and `team:*` together; the consent screen then shows both
 an all-teams notice and a team picker, which confuses users.

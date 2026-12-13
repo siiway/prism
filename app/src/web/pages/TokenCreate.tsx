@@ -24,7 +24,6 @@ import {
   scopesFor,
   type ScopeLevels,
 } from "../lib/tokenScopes";
-import { useAuthStore } from "../store/auth";
 
 const useStyles = makeStyles({
   tokenRow: {
@@ -51,7 +50,6 @@ export function TokenCreate() {
   const { t } = useTranslation();
 
   const [name, setName] = useState("");
-  const isAdmin = useAuthStore((st) => st.user?.role === "admin");
   const [levels, setLevels] = useState<ScopeLevels>(DEFAULT_SCOPE_LEVELS);
   const scopes = scopesFor(levels);
   const [expiry, setExpiry] = useState("");
@@ -140,11 +138,7 @@ export function TokenCreate() {
         </Select>
       </Field>
       <Field label={t("tokens.permissions")} hint={t("tokens.permissionsHint")}>
-        <TokenScopePicker
-          value={levels}
-          onChange={setLevels}
-          isAdmin={isAdmin}
-        />
+        <TokenScopePicker value={levels} onChange={setLevels} />
       </Field>
     </FormPage>
   );

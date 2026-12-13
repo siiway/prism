@@ -1,8 +1,5 @@
 // Site config updates: which keys an admin may set, and the checks every
-// update goes through before it is stored. Shared by the admin dashboard
-// (PATCH /api/admin/config) and the admin:config:write API
-// (PATCH /api/oauth/me/admin/config), so neither can store what the other
-// would refuse.
+// update goes through before it is stored (PATCH /api/admin/config).
 
 import type { CodedError } from "./apiError";
 import { encryptConfigUpdates, setConfigValues } from "./config";
@@ -140,27 +137,6 @@ export const ADMIN_CONFIG_KEYS: ReadonlySet<string> = new Set([
   "restricted_pending_ttl_hours",
   "restricted_dissolve_grace_hours",
 ]);
-
-/** Settings that put the admin's own code on every page, the sign-in and
- *  consent screens included. An app that could set them could restyle or
- *  hide what those screens warn about, so only the dashboard sets them. */
-export const DASHBOARD_ONLY_CONFIG_KEYS: ReadonlySet<string> = new Set([
-  "custom_css",
-]);
-
-/** Settings that decide where a stored secret is sent: the mail servers
- *  Prism signs in to with the SMTP and IMAP passwords, the email provider
- *  that gets the API key, and the endpoint that gets the Cap secret. Whoever
- *  can change them can have the secret sent to themselves. */
-export function decidesWhereSecretsGo(key: string): boolean {
-  return (
-    key.startsWith("smtp_") ||
-    key.startsWith("imap_") ||
-    key === "email_provider" ||
-    key === "email_receive_provider" ||
-    key === "cap_api_endpoint"
-  );
-}
 
 /** Keep the allowed keys of a request body, validate them, and normalise
  *  what needs it. `refused` is the API error to answer with (status 400)

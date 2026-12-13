@@ -12,8 +12,6 @@ import {
   extractAud,
 } from "../lib/jwt";
 import { randomBase64url, randomId } from "../lib/crypto";
-import { verifyAnyTotp } from "../lib/totp";
-import { checkSiteGrantTotpLimit } from "../lib/loginRateLimit";
 import { requireAuth, optionalAuth } from "../middleware/auth";
 import { rejectRepeatedParams } from "../middleware/repeatedParams";
 import {
@@ -36,7 +34,7 @@ import {
   bindTeamScopes,
   UNBOUND_TEAM_SCOPES,
 } from "../lib/scopes";
-import { isSiteLevelScope, type TeamPermission } from "../../shared/scopes";
+import type { TeamPermission } from "../../shared/scopes";
 import { deliverAppEvent } from "../lib/app-events";
 import {
   checkAppAuthorizationAllowed,
@@ -95,12 +93,6 @@ import registrationRoutes from "./oauth-registration";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
 const app = new Hono<AppEnv>();
-
-const SITE_SCOPE_CONFIRM_PHRASE = "grant site access";
-
-function hasSiteScopes(scopes: string[]): boolean {
-  return scopes.some(isSiteLevelScope);
-}
 
 /** Whether an authorization request may use this redirect URI. An app with
  *  no registered URIs learns the first one it is approved with, and only
@@ -622,31 +614,22 @@ app.get("/app-info", rejectRepeatedParams, optionalAuth, async (c) => {
 
   const requestedScopes = parseScopeParam(scope);
   const allowedScopes = JSON.parse(oauthApp.allowed_scopes) as string[];
-  const [{ scopes: resolvedScopes, appScopes, rejected }, isVerified] =
-    await Promise.all([
-      resolveRequestedScopes(
-        c.env.DB,
-        c.env.APP_URL,
-        requestedScopes,
-        allowedScopes,
-        oauthApp.client_id,
-      ),
-      computeIsVerified(
-        c.env.DB,
-        oauthApp.owner_id,
-        oauthApp.website_url,
-        oauthApp.redirect_uris,
-        oauthApp.team_id,
-      ),
-    ]);
-
-  // Only an admin can be granted site-level scopes. For anyone else they
-  // are left out, as the consent screen would decline them anyway, so the
-  // rest of the request can still be remembered or approved silently.
-  const scopes =
-    currentUser && currentUser.role !== "admin"
-      ? resolvedScopes.filter((s) => !isSiteLevelScope(s))
-      : resolvedScopes;
+  const [{ scopes, appScopes, rejected }, isVerified] = await Promise.all([
+    resolveRequestedScopes(
+      c.env.DB,
+      c.env.APP_URL,
+      requestedScopes,
+      allowedScopes,
+      oauthApp.client_id,
+    ),
+    computeIsVerified(
+      c.env.DB,
+      oauthApp.owner_id,
+      oauthApp.website_url,
+      oauthApp.redirect_uris,
+      oauthApp.team_id,
+    ),
+  ]);
 
   // If the app requests team-scoped permissions, load the teams where the
   // authenticated user is owner or admin so the consent UI can show a picker.
@@ -701,24 +684,6 @@ app.get("/app-info", rejectRepeatedParams, optionalAuth, async (c) => {
     ...requestOptionalScopes,
   ]);
   const optionalScopes = scopes.filter((s) => optionalScopeSet.has(s));
-
-  // Site-level scopes require admin role + 2FA enrolled.
-  let sitesScopesGrantable = false;
-  if (hasSiteScopes(scopes) && currentUser?.role === "admin") {
-    const [totpRow, passkeyRow] = await Promise.all([
-      c.env.DB.prepare(
-        "SELECT id FROM totp_authenticators WHERE user_id = ? AND enabled = 1 LIMIT 1",
-      )
-        .bind(currentUser.id)
-        .first<{ id: string }>(),
-      c.env.DB.prepare(
-        "SELECT credential_id FROM passkeys WHERE user_id = ? LIMIT 1",
-      )
-        .bind(currentUser.id)
-        .first<{ credential_id: string }>(),
-    ]);
-    sitesScopesGrantable = !!(totpRow ?? passkeyRow);
-  }
 
   // If the user already authorized this app, surface the prior consent's
   // scopes and the count of still-valid tokens. The SPA uses this to offer
@@ -795,7 +760,6 @@ app.get("/app-info", rejectRepeatedParams, optionalAuth, async (c) => {
   // Remembered auto-authorization eligibility (requires auto_authorize flag and exact scope match)
   const autoAuthorizeEligible =
     !oauthApp.is_first_party &&
-    !hasSiteScopes(scopes) &&
     !needsTeamGrant &&
     rejected.length === 0 &&
     prompt !== "consent" &&
@@ -815,11 +779,10 @@ app.get("/app-info", rejectRepeatedParams, optionalAuth, async (c) => {
   let promptNoneError: string | null = null;
   if (prompt === "none") {
     if (!currentUser || reauthRequired) promptNoneError = "login_required";
-    // Site-level scopes and team grants are only ever approved on the
-    // interactive screen (2FA, the phrase, the team picker), even for a
-    // first-party app or a remembered approval, so they can't be silent.
-    else if (hasSiteScopes(scopes) || needsTeamGrant)
-      promptNoneError = "consent_required";
+    // Team grants are only ever approved on the interactive screen (the team
+    // picker), even for a first-party app or a remembered approval, so they
+    // can't be silent.
+    else if (needsTeamGrant) promptNoneError = "consent_required";
     else if (
       !oauthApp.is_first_party &&
       (!existingConsentAutoAuthorize || !exactConsentMatch)
@@ -845,11 +808,6 @@ app.get("/app-info", rejectRepeatedParams, optionalAuth, async (c) => {
     prior_consent_covers: existingConsentAutoAuthorize && exactConsentMatch,
     auto_authorize_eligible: autoAuthorizeEligible,
     user: c.get("user") ?? null,
-    requires_site_grant: hasSiteScopes(scopes),
-    site_scope_confirm_phrase: hasSiteScopes(scopes)
-      ? SITE_SCOPE_CONFIRM_PHRASE
-      : null,
-    site_scopes_grantable: sitesScopesGrantable,
     requires_team_grant: needsTeamGrant,
     team_grant_permissions: needsTeamGrant
       ? unboundTeamPermissions(scopes)
@@ -873,9 +831,6 @@ app.post("/authorize", requireAuth, async (c) => {
     nonce?: string;
     action: "approve" | "deny";
     authorization_mode?: "once" | "always";
-    totp_code?: string;
-    passkey_verify_token?: string;
-    confirm_text?: string;
     team_id?: string;
     revoke_existing_tokens?: boolean;
     request_uri?: string;
@@ -1016,55 +971,6 @@ app.post("/authorize", requireAuth, async (c) => {
     oauthApp.client_id,
   );
 
-  // Site-scope gate: admin only, requires 2FA (TOTP or passkey) and confirmation phrase
-  if (hasSiteScopes(scopes)) {
-    if (user.role !== "admin") {
-      return c.json(
-        {
-          error: "site_scope_admin_required",
-        },
-        403,
-      );
-    }
-
-    let twoFaOk = false;
-    if (body.passkey_verify_token) {
-      const kvKey = `passkey_site_verify:${user.id}:${body.passkey_verify_token}`;
-      const stored = await c.env.KV_CACHE.get(kvKey);
-      if (stored) {
-        await c.env.KV_CACHE.delete(kvKey);
-        twoFaOk = true;
-      }
-    } else if (body.totp_code) {
-      // Limited like sign-in's TOTP step, or a stolen session could guess
-      // its way past this gate; counted apart from it.
-      const limit = await checkSiteGrantTotpLimit(
-        c.env.DB,
-        user.id,
-        await getConfig(c.env.DB),
-      );
-      if (!limit.allowed) return c.json({ error: "too_many_requests" }, 429);
-      twoFaOk = await verifyAnyTotp(c.env, user.id, body.totp_code);
-    }
-
-    if (!twoFaOk) {
-      return c.json(
-        {
-          error: "site_scope_totp_invalid",
-        },
-        400,
-      );
-    }
-    if (body.confirm_text?.trim().toLowerCase() !== SITE_SCOPE_CONFIRM_PHRASE) {
-      return c.json(
-        {
-          error: "site_scope_confirm_required",
-        },
-        400,
-      );
-    }
-  }
-
   // Team-scope gate: bind unbound team:* → team:<teamId>:* and validate membership
   let boundScopes = scopes;
   if (hasUnboundTeamScopes(scopes)) {
@@ -1124,8 +1030,6 @@ app.post("/authorize", requireAuth, async (c) => {
       .run();
   }
 
-  const siteScopes = boundScopes.filter(isSiteLevelScope);
-
   // Look up prior consent before inserting/updating
   const priorConsentRow = await c.env.DB.prepare(
     "SELECT scopes, auto_authorize FROM oauth_consents WHERE user_id = ? AND client_id = ?",
@@ -1154,12 +1058,11 @@ app.post("/authorize", requireAuth, async (c) => {
   // Determine whether this approval is server-side auto-authorized:
   // - First-party apps skip consent UI automatically
   // - Remembered auto-authorization: prior consent had auto_authorize = 1,
-  //   exact scope match, no site scopes, no unbound team grant, and prompt != consent
+  //   exact scope match, no unbound team grant, and prompt != consent
   const isAutoAuthorized =
     oauthApp.is_first_party ||
     (priorConsentRow?.auto_authorize === 1 &&
       isExactConsentMatch &&
-      siteScopes.length === 0 &&
       !body.team_id &&
       body.prompt !== "consent");
 
@@ -1206,7 +1109,6 @@ app.post("/authorize", requireAuth, async (c) => {
   const autoAuthorizeFlag =
     body.authorization_mode === "always" &&
     !oauthApp.is_first_party &&
-    siteScopes.length === 0 &&
     !body.team_id
       ? 1
       : body.authorization_mode === "once"
@@ -1239,22 +1141,6 @@ app.post("/authorize", requireAuth, async (c) => {
         user.id,
         body.client_id,
         JSON.stringify(boundScopes),
-        now,
-      )
-      .run();
-  }
-
-  if (siteScopes.length > 0) {
-    await c.env.DB.prepare(
-      `INSERT INTO site_scope_grants (id, admin_user_id, grantee_user_id, client_id, scopes, granted_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    )
-      .bind(
-        randomId(),
-        user.id,
-        user.id,
-        body.client_id,
-        JSON.stringify(siteScopes),
         now,
       )
       .run();
@@ -2243,15 +2129,14 @@ app.post("/device_authorization", rejectRepeatedParams, async (c) => {
   );
 
   // The device verification screen is a deliberately simple approve/deny. It
-  // cannot carry the admin 2FA gate site scopes need, nor the team picker the
-  // unbound team scopes need, so those are refused here rather than granted
-  // through a weaker consent than the interactive flow demands.
-  if (hasSiteScopes(scopes) || hasUnboundTeamScopes(scopes))
+  // cannot carry the team picker the unbound team scopes need, so those are
+  // refused here rather than granted through a weaker consent than the
+  // interactive flow demands.
+  if (hasUnboundTeamScopes(scopes))
     return c.json(
       {
         error: "invalid_scope",
-        error_description:
-          "site-level and team scopes cannot be granted via the device flow",
+        error_description: "team scopes cannot be granted via the device flow",
       },
       400,
     );

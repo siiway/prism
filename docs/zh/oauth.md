@@ -87,67 +87,41 @@ code_challenge = BASE64URL(SHA-256(ASCII(code_verifier)))
 
 #### 权限范围
 
-| 范围                   | 包含的声明 / 授予的访问                                                                       |
-| ---------------------- | --------------------------------------------------------------------------------------------- |
-| `openid`               | `sub`、`iss`、`aud`、`iat`、`exp`（OIDC 必须）                                                |
-| `profile`              | `name`、`preferred_username`、`picture`                                                       |
-| `profile:write`        | 更新用户的个人资料（名称、头像）                                                              |
-| `email`                | `email`、`email_verified`                                                                     |
-| `apps:read`            | 列出用户拥有的应用                                                                            |
-| `apps:write`           | 创建、更新和删除用户的应用                                                                    |
-| `teams:read`           | 列出用户的团队                                                                                |
-| `teams:write`          | 更新团队设置并管理成员                                                                        |
-| `teams:create`         | 创建团队                                                                                      |
-| `teams:delete`         | 删除团队                                                                                      |
-| `domains:read`         | 列出用户的域名                                                                                |
-| `domains:write`        | 添加和删除域名                                                                                |
-| `gpg:read`             | 列出用户的 GPG 公钥                                                                           |
-| `gpg:write`            | 添加和删除 GPG 公钥                                                                           |
-| `social:read`          | 列出用户已关联的社交账号                                                                      |
-| `social:write`         | 断开社交账号关联                                                                              |
-| `admin:users:read`     | 读取所有用户账号（仅限管理员）                                                                |
-| `admin:users:write`    | 修改用户账号（仅限管理员）                                                                    |
-| `admin:users:delete`   | 删除用户账号（仅限管理员）                                                                    |
-| `admin:config:read`    | 读取实例配置，不含凭据（仅限管理员）                                                          |
-| `admin:config:write`   | 更新实例配置，但凭据、凭据所发送到的邮件服务器和验证码服务器以及自定义 CSS 除外（仅限管理员） |
-| `admin:invites:read`   | 列出邀请（仅限管理员）                                                                        |
-| `admin:invites:create` | 创建邀请（仅限管理员）                                                                        |
-| `admin:invites:delete` | 删除邀请（仅限管理员）                                                                        |
-| `offline_access`       | 签发刷新令牌                                                                                  |
+| 范围             | 包含的声明 / 授予的访问                        |
+| ---------------- | ---------------------------------------------- |
+| `openid`         | `sub`、`iss`、`aud`、`iat`、`exp`（OIDC 必须） |
+| `profile`        | `name`、`preferred_username`、`picture`        |
+| `profile:write`  | 更新用户的个人资料（名称、头像）               |
+| `email`          | `email`、`email_verified`                      |
+| `apps:read`      | 列出用户拥有的应用                             |
+| `apps:write`     | 创建、更新和删除用户的应用                     |
+| `teams:read`     | 列出用户的团队                                 |
+| `teams:write`    | 更新团队设置并管理成员                         |
+| `teams:create`   | 创建团队                                       |
+| `teams:delete`   | 删除团队                                       |
+| `domains:read`   | 列出用户的域名                                 |
+| `domains:write`  | 添加和删除域名                                 |
+| `gpg:read`       | 列出用户的 GPG 公钥                            |
+| `gpg:write`      | 添加和删除 GPG 公钥                            |
+| `social:read`    | 列出用户已关联的社交账号                       |
+| `social:write`   | 断开社交账号关联                               |
+| `offline_access` | 签发刷新令牌                                   |
 
 应用也可以向其他应用暴露自己的 scope；参见[跨应用权限](app-permissions.md)。
 
 #### 团队 scope
 
-涉及团队的 scope 共分三类，请选择最窄的一类。
+涉及团队的 scope 共分两类，请选择最窄的一类。
 
-| 层级   | 示例             | 访问范围                   | 授予方式                           |
-| ------ | ---------------- | -------------------------- | ---------------------------------- |
-| 聚合   | `teams:read`     | 用户所属的每个团队         | 用户本人                           |
-| 单团队 | `team:read`      | 在授权页面上选定的一个团队 | 该团队的所有者、共同所有者或管理员 |
-| 跨实例 | `site:team:read` | 实例上的每个团队           | 站点管理员，且需通过 2FA 确认      |
+| 层级   | 示例         | 访问范围                   | 授予方式                           |
+| ------ | ------------ | -------------------------- | ---------------------------------- |
+| 聚合   | `teams:read` | 用户所属的每个团队         | 用户本人                           |
+| 单团队 | `team:read`  | 在授权页面上选定的一个团队 | 该团队的所有者、共同所有者或管理员 |
 
 - **`teams:*`**（`read`、`write`、`create`、`delete`）适合作工作区选择器和成员关系同步，并会生成 [`teams` claim](#id-令牌)。
 - **`team:*`**（`read`、`write`、`delete`、`member:read`、`member:write`、`member:profile:read`）绑定到用户选定的团队：`team:read` 在签发的令牌中变为 `team:<team-id>:read`，该令牌只能作用于这一个团队。用户必须是该团队的所有者、共同所有者或管理员（继承的角色同样算数），`team:delete` 还需要所有者或共同所有者。端点位于 `/api/oauth/me/team/:teamId/...`。
-- **`site:team:*`** 仅用于站点管理工具；此处授予的任何权限都会绕过团队所有者的授权。
 
 不要同时请求 `teams:*` 和 `team:*`；否则授权页面会同时显示全团队提示和团队选择器。
-
-#### 站点 scope
-
-跨实例 scope 只能由站点管理员授予，且必须通过 2FA 确认并输入短语 `grant site access`。上文的 `admin:*` scope 同样属于站点 scope：需要同样的确认，且从不自动批准。其他用户登录时，站点 scope 会从请求中移除，因此请求的其余部分仍可被静默批准或被记住。
-
-| Scope               | 授予的权限                |
-| ------------------- | ------------------------- |
-| `site:user:read`    | 读取每个用户账号          |
-| `site:user:write`   | 修改任意用户              |
-| `site:user:delete`  | 删除任意用户              |
-| `site:team:read`    | 读取每个团队              |
-| `site:team:write`   | 修改任意团队              |
-| `site:team:delete`  | 解散任意团队              |
-| `site:config:read`  | 读取站点配置              |
-| `site:config:write` | 修改站点配置              |
-| `site:token:revoke` | 撤销任意用户的 OAuth 令牌 |
 
 ### 第二步 — 用户授权
 
@@ -381,7 +355,7 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 
 授权请求遵循以下 OpenID Connect 参数：
 
-- `prompt=none` — 不显示界面。如果用户需要登录则返回 `login_required`，如果缺少授权则返回 `consent_required`。站点级 scope 和团队 scope 始终需要经过授权页面，因此对它们发起静默请求会得到 `consent_required`。
+- `prompt=none` — 不显示界面。如果用户需要登录则返回 `login_required`，如果缺少授权则返回 `consent_required`。团队 scope 始终需要经过授权页面，因此对它们发起静默请求会得到 `consent_required`。
 - `prompt=login` — 强制重新登录。
 - `prompt=consent` — 始终显示授权页面。
 - `max_age=<秒>` — 要求登录时间不早于该时长。

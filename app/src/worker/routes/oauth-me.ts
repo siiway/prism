@@ -6,22 +6,10 @@
 
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { configBag, getConfigValue } from "../lib/config";
+import { getConfigValue } from "../lib/config";
 import { imageUrlFieldError } from "../lib/imageValidation";
-import { inviteExpiryFromDays } from "../lib/inviteExpiry";
 import { displayNameError } from "../lib/displayName";
-import {
-  encryptSecret,
-  hashLookupCandidate,
-  SENSITIVE_CONFIG_KEYS,
-} from "../lib/secretCrypto";
-import {
-  ADMIN_CONFIG_KEYS,
-  DASHBOARD_ONLY_CONFIG_KEYS,
-  decidesWhereSecretsGo,
-  prepareConfigUpdates,
-  saveConfigUpdates,
-} from "../lib/adminConfig";
+import { encryptSecret, hashLookupCandidate } from "../lib/secretCrypto";
 import {
   findPersonalAccessToken,
   isExpired,
@@ -32,19 +20,12 @@ import { verifyAccessToken } from "../lib/jwt";
 import { randomBase64url, randomId } from "../lib/crypto";
 import { addDomain, verifyDomain } from "../lib/domains";
 import { proxyImageUrl } from "../lib/proxyImage";
-import { readPage, likePattern } from "../lib/pagination";
 import { validateRedirectUriForRegistration } from "../lib/redirectUri";
 import {
   guardCapability,
   hasLiveRestrictedAccounts,
 } from "../lib/userCapabilities";
 import { getGroupsForTeamMembers, getMemberGroups } from "../lib/teamGroups";
-import {
-  PLATFORM_AUDIT,
-  auditRequestMeta,
-  recordAccountDeletion,
-  recordAudit,
-} from "../lib/audit";
 import {
   getMember,
   getEffectiveMember,
@@ -60,7 +41,6 @@ import { verifyDpopProof } from "../lib/dpop";
 import { checkMemberAdd } from "../lib/teamRequirements";
 import { REQUESTABLE_SCOPES } from "../lib/scopes";
 import { challengeStepUp, deriveAcr } from "../lib/stepUp";
-import { proxyUserAvatar } from "../lib/proxyImage";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
 const app = new Hono<AppEnv>();
@@ -601,124 +581,6 @@ app.delete("/me/domains/:domain", async (c) => {
   return c.json({ ok: true });
 });
 
-// POST /api/oauth/me/invites — create a site invite (requires admin:invites:create, admin only)
-app.post("/me/invites", async (c) => {
-  const resolved = await resolveBearerToken(c, "admin:invites:create");
-  if (!resolved) return c.json({ error: "insufficient_scope" }, 403);
-
-  const user = await c.env.DB.prepare("SELECT role FROM users WHERE id = ?")
-    .bind(resolved.userId)
-    .first<{ role: string }>();
-
-  if (!user || user.role !== "admin")
-    return c.json({ error: "admin_required" }, 403);
-
-  const body = await c.req.json<{
-    email?: string;
-    note?: string;
-    max_uses?: number;
-    expires_in_days?: number;
-  }>();
-
-  const now = Math.floor(Date.now() / 1000);
-  const id = randomId();
-  const token = randomBase64url(24);
-  const storedToken = token;
-  const expiry = inviteExpiryFromDays(body.expires_in_days, now);
-  if (!expiry.ok)
-    return c.json({ error: expiry.error, params: expiry.params }, 400);
-  const expiresAt = expiry.expiresAt;
-
-  await c.env.DB.prepare(
-    `INSERT INTO site_invites (id, token, email, note, max_uses, use_count, created_by, expires_at, created_at, enabled)
-     VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, 1)`,
-  )
-    .bind(
-      id,
-      storedToken,
-      body.email?.toLowerCase().trim() ?? null,
-      body.note ?? null,
-      body.max_uses ?? null,
-      resolved.userId,
-      expiresAt,
-      now,
-    )
-    .run();
-
-  const inviteUrl = `${c.env.APP_URL}/register?invite=${token}`;
-  const inviteEmail = body.email?.toLowerCase().trim() ?? null;
-  await auditAdminToken(
-    c,
-    resolved,
-    "invite.create",
-    "site_invite",
-    id,
-    { email: inviteEmail },
-    inviteEmail,
-  );
-
-  return c.json(
-    { id, token, invite_url: inviteUrl, expires_at: expiresAt },
-    201,
-  );
-});
-
-// GET /api/oauth/me/invites — list site invites (requires admin:invites:read, admin only)
-app.get("/me/invites", async (c) => {
-  const resolved = await resolveBearerToken(c, "admin:invites:read");
-  if (!resolved) return c.json({ error: "insufficient_scope" }, 403);
-
-  const user = await c.env.DB.prepare("SELECT role FROM users WHERE id = ?")
-    .bind(resolved.userId)
-    .first<{ role: string }>();
-  if (!user || user.role !== "admin")
-    return c.json({ error: "admin_required" }, 403);
-
-  const { results } = await c.env.DB.prepare(
-    `SELECT i.id, i.email, i.note, i.max_uses, i.use_count,
-             i.created_by, i.expires_at, i.created_at, i.enabled,
-            u.username AS created_by_username
-     FROM site_invites i
-     LEFT JOIN users u ON u.id = i.created_by
-     ORDER BY i.created_at DESC`,
-  ).all();
-
-  return c.json({ invites: results });
-});
-
-// DELETE /api/oauth/me/invites/:id — revoke an invite (requires admin:invites:delete, admin only)
-app.delete("/me/invites/:id", async (c) => {
-  const resolved = await resolveBearerToken(c, "admin:invites:delete");
-  if (!resolved) return c.json({ error: "insufficient_scope" }, 403);
-
-  const user = await c.env.DB.prepare("SELECT role FROM users WHERE id = ?")
-    .bind(resolved.userId)
-    .first<{ role: string }>();
-  if (!user || user.role !== "admin")
-    return c.json({ error: "admin_required" }, 403);
-
-  const invite = await c.env.DB.prepare(
-    "SELECT id FROM site_invites WHERE id = ?",
-  )
-    .bind(c.req.param("id"))
-    .first();
-  if (!invite) return c.json({ error: "invite_not_found" }, 404);
-
-  await c.env.DB.prepare("DELETE FROM site_invites WHERE id = ?")
-    .bind(c.req.param("id"))
-    .run();
-  await auditAdminToken(
-    c,
-    resolved,
-    "invite.revoke",
-    "site_invite",
-    c.req.param("id"),
-    {},
-  );
-
-  return c.json({ ok: true });
-});
-
 // GET /api/oauth/me/profile — read own profile (requires profile scope)
 app.get("/me/profile", async (c) => {
   const resolved = await resolveBearerToken(c, "profile");
@@ -1231,275 +1093,6 @@ app.delete("/me/teams/:id/members/:userId", async (c) => {
   return c.json({ ok: true });
 });
 
-// ─── Admin resource endpoints (token owner must have role = 'admin') ─────────
-
-/** Ensure the token owner is a site admin. Returns the user row or null. */
-async function requireAdminToken(
-  c: Context<AppEnv>,
-  requiredScope: string,
-): Promise<{
-  userId: string;
-  scopes: string[];
-  clientId: string | null;
-} | null> {
-  const resolved = await resolveBearerToken(c, requiredScope);
-  if (!resolved) return null;
-  const user = await c.env.DB.prepare("SELECT role FROM users WHERE id = ?")
-    .bind(resolved.userId)
-    .first<{ role: string }>();
-  if (!user || user.role !== "admin") return null;
-  return resolved;
-}
-
-/** Record an admin action taken with an app's token in the platform audit
- *  log, as the admin dashboard records its own, with the app's client_id. */
-async function auditAdminToken(
-  c: Context<AppEnv>,
-  resolved: { userId: string; clientId: string | null },
-  action: string,
-  resourceType: string,
-  resourceId: string | null,
-  metadata: Record<string, unknown>,
-  resourceName: string | null = null,
-): Promise<void> {
-  const actor = await c.env.DB.prepare(
-    "SELECT username FROM users WHERE id = ?",
-  )
-    .bind(resolved.userId)
-    .first<{ username: string }>();
-  const meta = auditRequestMeta(c);
-  c.executionCtx.waitUntil(
-    recordAudit(c.env, c.executionCtx, {
-      ...PLATFORM_AUDIT,
-      action,
-      actorId: resolved.userId,
-      actorName: actor?.username ?? null,
-      resourceType,
-      resourceId,
-      resourceName,
-      ...meta,
-      metadata: { ...metadata, site_admin: true, client_id: resolved.clientId },
-    }),
-  );
-}
-
-// The /me/admin/* and /me/site/* user endpoints are one feature reached
-// through two scope families — the older admin:users:* set and the site:user:*
-// set. Only the demanded scope differs, so both share these handlers instead
-// of being kept in sync by hand.
-const USER_COLUMNS =
-  "id, username, display_name, avatar_url, email, email_verified, role, is_active, created_at";
-
-function listUsersByScope(requiredScope: string) {
-  return async (c: Context<AppEnv>) => {
-    const resolved = await requireAdminToken(c, requiredScope);
-    if (!resolved) return c.json({ error: "insufficient_scope" }, 403);
-
-    const { page, limit, offset } = readPage(
-      c.req.query("page"),
-      c.req.query("limit"),
-      50,
-      100,
-    );
-    const q = c.req.query("q");
-    const where = q
-      ? `WHERE (username LIKE ? ESCAPE '\\'
-                OR email LIKE ? ESCAPE '\\'
-                OR display_name LIKE ? ESCAPE '\\')`
-      : "";
-    const filterBinds = q ? Array<string>(3).fill(likePattern(q)) : [];
-
-    const { results } = await c.env.DB.prepare(
-      `SELECT ${USER_COLUMNS} FROM users ${where}
-       ORDER BY created_at DESC LIMIT ? OFFSET ?`,
-    )
-      .bind(...filterBinds, limit, offset)
-      .all();
-
-    const countRow = await c.env.DB.prepare(
-      `SELECT COUNT(*) AS total FROM users ${where}`,
-    )
-      .bind(...filterBinds)
-      .first<{ total: number }>();
-
-    return c.json({
-      users: await Promise.all(
-        results.map((u) => proxyUserAvatar(c.env.APP_URL, c.env.DB, u)),
-      ),
-      total: countRow?.total ?? 0,
-      page,
-      limit,
-    });
-  };
-}
-
-function getUserByScope(requiredScope: string) {
-  return async (c: Context<AppEnv>) => {
-    const resolved = await requireAdminToken(c, requiredScope);
-    if (!resolved) return c.json({ error: "insufficient_scope" }, 403);
-
-    const user = await c.env.DB.prepare(
-      `SELECT ${USER_COLUMNS} FROM users WHERE id = ?`,
-    )
-      .bind(c.req.param("id"))
-      .first();
-
-    if (!user) return c.json({ error: "user_not_found" }, 404);
-    return c.json({
-      user: await proxyUserAvatar(c.env.APP_URL, c.env.DB, user),
-    });
-  };
-}
-
-// GET /api/oauth/me/admin/users — list all users (requires admin:users:read)
-app.get("/me/admin/users", listUsersByScope("admin:users:read"));
-
-// GET /api/oauth/me/admin/users/:id — get a user by id (requires admin:users:read)
-app.get("/me/admin/users/:id", getUserByScope("admin:users:read"));
-
-// PATCH /api/oauth/me/admin/users/:id — update a user (requires admin:users:write)
-app.patch("/me/admin/users/:id", async (c) => {
-  const resolved = await requireAdminToken(c, "admin:users:write");
-  if (!resolved) return c.json({ error: "insufficient_scope" }, 403);
-
-  const targetId = c.req.param("id");
-  const body = await c.req.json<{
-    role?: "admin" | "user";
-    is_active?: boolean;
-    display_name?: string;
-    avatar_url?: string | null;
-  }>();
-
-  // The same guards as the admin dashboard: an app can't lock out the admin
-  // whose token it holds.
-  if (targetId === resolved.userId && body.role === "user")
-    return c.json({ error: "cannot_demote_self" }, 403);
-  // Any falsy is_active disables (the write is `is_active ? 1 : 0`).
-  if (
-    targetId === resolved.userId &&
-    body.is_active !== undefined &&
-    !body.is_active
-  )
-    return c.json({ error: "cannot_disable_self" }, 403);
-
-  const now = Math.floor(Date.now() / 1000);
-  const updates: string[] = [];
-  const values: unknown[] = [];
-  // What was actually changed, for the audit log: never the raw body, which
-  // can carry ignored values and keys of the caller's choosing.
-  const applied: Record<string, unknown> = {};
-
-  if (body.role !== undefined && ["admin", "user"].includes(body.role)) {
-    updates.push("role = ?");
-    values.push(body.role);
-    applied.role = body.role;
-  }
-  if (body.is_active !== undefined) {
-    updates.push("is_active = ?");
-    values.push(body.is_active ? 1 : 0);
-    applied.is_active = !!body.is_active;
-  }
-  if (body.display_name !== undefined) {
-    const nameErr = displayNameError(body.display_name);
-    if (nameErr) return c.json(nameErr, 400);
-    updates.push("display_name = ?");
-    values.push(body.display_name.trim());
-    applied.display_name = body.display_name.trim();
-  }
-  if ("avatar_url" in body) {
-    // An uploaded asset, or an image URL that checks out, as on the dashboard.
-    const imgErr = await imageUrlFieldError(body.avatar_url, "avatar_url", {
-      allowUploads: true,
-    });
-    if (imgErr) return c.json(imgErr, 400);
-    updates.push("avatar_url = ?");
-    values.push(body.avatar_url || null);
-    applied.avatar_url = body.avatar_url || null;
-  }
-
-  if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
-
-  updates.push("updated_at = ?");
-  values.push(now, targetId);
-
-  await c.env.DB.prepare(`UPDATE users SET ${updates.join(", ")} WHERE id = ?`)
-    .bind(...values)
-    .run();
-
-  const user = await c.env.DB.prepare(
-    "SELECT id, username, display_name, avatar_url, email, email_verified, role, is_active, created_at FROM users WHERE id = ?",
-  )
-    .bind(targetId)
-    .first<{ username: string }>();
-  if (user)
-    await auditAdminToken(
-      c,
-      resolved,
-      "admin.user.update",
-      "user",
-      targetId,
-      applied,
-      user.username,
-    );
-
-  return c.json({
-    user: user ? await proxyUserAvatar(c.env.APP_URL, c.env.DB, user) : null,
-  });
-});
-
-// DELETE /api/oauth/me/admin/users/:id — delete a user (requires admin:users:delete)
-app.delete("/me/admin/users/:id", async (c) => {
-  const resolved = await requireAdminToken(c, "admin:users:delete");
-  if (!resolved) return c.json({ error: "insufficient_scope" }, 403);
-
-  const targetId = c.req.param("id");
-
-  if (targetId === resolved.userId)
-    return c.json({ error: "cannot_delete_self" }, 403);
-
-  const target = await c.env.DB.prepare(
-    "SELECT id, username FROM users WHERE id = ?",
-  )
-    .bind(targetId)
-    .first<{ id: string; username: string }>();
-  if (!target) return c.json({ error: "user_not_found" }, 404);
-
-  // This path emitted nothing at all before. Fan out before the delete so
-  // the teams the user belonged to are still readable.
-  await recordAccountDeletion(
-    c.env,
-    c.executionCtx,
-    { id: target.id, username: target.username },
-    {
-      actorId: resolved.userId,
-      cause: "admin",
-      ...auditRequestMeta(c),
-    },
-  );
-
-  await c.env.DB.batch([
-    c.env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(targetId),
-    c.env.DB.prepare("DELETE FROM oauth_tokens WHERE user_id = ?").bind(
-      targetId,
-    ),
-    c.env.DB.prepare("DELETE FROM oauth_consents WHERE user_id = ?").bind(
-      targetId,
-    ),
-    c.env.DB.prepare("DELETE FROM team_members WHERE user_id = ?").bind(
-      targetId,
-    ),
-    c.env.DB.prepare("DELETE FROM users WHERE id = ?").bind(targetId),
-  ]);
-
-  return c.json({ ok: true });
-});
-
-// GET /api/oauth/me/site/users — list all users (requires site:user:read, token owner must be admin)
-app.get("/me/site/users", listUsersByScope("site:user:read"));
-
-// GET /api/oauth/me/site/users/:id — get a user by id (requires site:user:read, token owner must be admin)
-app.get("/me/site/users/:id", getUserByScope("site:user:read"));
-
 // ─── Team-scoped OAuth routes ─────────────────────────────────────────────────
 // All routes below require a bound team scope: team:<teamId>:<permission>
 
@@ -1841,64 +1434,6 @@ app.delete("/me/team/:teamId/members/:userId", async (c) => {
     .run();
 
   return c.json({ ok: true });
-});
-
-// GET /api/oauth/me/admin/config — read site config (requires admin:config:read)
-app.get("/me/admin/config", async (c) => {
-  const resolved = await requireAdminToken(c, "admin:config:read");
-  if (!resolved) return c.json({ error: "insufficient_scope" }, 403);
-
-  const { getConfig } = await import("../lib/config");
-  const config = await getConfig(c.env.DB);
-
-  // Credentials never leave through an app token.
-  const safe = Object.fromEntries(
-    Object.entries(configBag(config)).filter(
-      ([k]) => !SENSITIVE_CONFIG_KEYS.has(k),
-    ),
-  );
-
-  return c.json({ config: safe });
-});
-
-// PATCH /api/oauth/me/admin/config — update site config (requires admin:config:write)
-app.patch("/me/admin/config", async (c) => {
-  const resolved = await requireAdminToken(c, "admin:config:write");
-  if (!resolved) return c.json({ error: "insufficient_scope" }, 403);
-
-  const body = await c.req.json<Record<string, unknown>>();
-
-  // The keys the admin dashboard can set, with the same checks, minus
-  // credentials, the settings that decide where credentials are sent, the
-  // sign-in providers' client IDs, and code that runs on every page.
-  const prepared = await prepareConfigUpdates(
-    body,
-    (k) =>
-      ADMIN_CONFIG_KEYS.has(k) &&
-      !SENSITIVE_CONFIG_KEYS.has(k) &&
-      !decidesWhereSecretsGo(k) &&
-      !DASHBOARD_ONLY_CONFIG_KEYS.has(k) &&
-      !k.endsWith("_client_id"),
-  );
-  if ("refused" in prepared) return c.json(prepared.refused, 400);
-  const { updates } = prepared;
-  if (Object.keys(updates).length === 0)
-    return c.json({ error: "nothing_to_update" }, 400);
-
-  await saveConfigUpdates(c.env, updates);
-  // Values aren't logged: secrets never reach this route, but keep the
-  // record to what changed.
-  await auditAdminToken(
-    c,
-    resolved,
-    "admin.config.update",
-    "site_config",
-    null,
-    {
-      keys: Object.keys(updates),
-    },
-  );
-  return c.json({ updated: Object.keys(updates) });
 });
 
 export default app;

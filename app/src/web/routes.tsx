@@ -781,7 +781,7 @@ export function createRoutes(ctx: RouteContext): RouteObject[] {
                 })),
             },
             {
-              path: "scope-grants/:kind/:id",
+              path: "scope-grants/:id",
               lazy: () =>
                 import("./pages/admin/AdminScopeGrantDetail").then((m) => ({
                   Component: perRecord(m.AdminScopeGrantDetail),
