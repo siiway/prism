@@ -39,11 +39,9 @@ const useStyles = makeStyles({
 interface Props {
   value: ScopeLevels;
   onChange: (next: ScopeLevels) => void;
-  /** Show the site-administration rows. */
-  isAdmin: boolean;
 }
 
-export function TokenScopePicker({ value, onChange, isAdmin }: Props) {
+export function TokenScopePicker({ value, onChange }: Props) {
   const styles = useStyles();
   const { t } = useTranslation();
   const scopes = scopesFor(value);
@@ -89,9 +87,7 @@ export function TokenScopePicker({ value, onChange, isAdmin }: Props) {
     );
   };
 
-  const groups = (["account", "resources", "admin"] as const).filter(
-    (g) => g !== "admin" || isAdmin,
-  );
+  const groups = ["account", "resources"] as const;
 
   return (
     <div>

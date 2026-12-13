@@ -862,40 +862,33 @@ export interface AdminDomain {
   created_at: number;
 }
 
-export type ScopeGrantKind = "site" | "team";
-
-/** A site- or team-level scope grant still held by an app: one per app and
- *  account (site) or app and team (team), from the latest approval. */
+/** A team-level scope grant still held by an app: one per app and team,
+ *  from the latest approval. */
 export interface AdminScopeGrant {
   id: string;
   client_id: string;
   app_name: string | null;
   granted_at: number;
-  /** site grants: the site:* scopes approved */
-  scopes?: string[];
-  grantee_user_id?: string | null;
-  grantee_username?: string | null;
-  /** team grants: the team permissions approved, e.g. "member:read" */
-  permissions?: string[];
-  team_id?: string;
-  team_name?: string | null;
-  grantor_user_id?: string | null;
-  grantor_username?: string | null;
+  /** The team permissions approved, e.g. "member:read". */
+  permissions: string[];
+  team_id: string;
+  team_name: string | null;
+  grantor_user_id: string | null;
+  grantor_username: string | null;
 }
 
 export interface AdminScopeGrantDetail extends AdminScopeGrant {
-  kind: ScopeGrantKind;
   first_granted_at: number;
   times_granted: number;
   /** What the latest approval listed. */
   listed: string[];
-  /** What the app holds now, across approvals and live tokens. Team
-   *  permissions come without the team:<id>: prefix. */
+  /** What the app holds now, across approvals and live tokens, without the
+   *  team:<id>: prefix. */
   held_scopes: string[];
   live_tokens: number;
   accounts: number;
-  /** team grants: the grantor's current role, which caps the app's. */
-  grantor_role?: string | null;
+  /** The grantor's current role, which caps the app's. */
+  grantor_role: string | null;
 }
 
 // ─── Notice board ─────────────────────────────────────────────────────────────
@@ -1277,9 +1270,6 @@ export interface OAuthAuthorizeInfo {
   prior_consent_covers: boolean;
   auto_authorize_eligible: boolean;
   user: UserProfile | null;
-  requires_site_grant: boolean;
-  site_scope_confirm_phrase: string | null;
-  site_scopes_grantable: boolean;
   requires_team_grant: boolean;
   team_grant_permissions: TeamPermission[];
   user_admin_teams: Array<{
@@ -1368,9 +1358,6 @@ export interface OAuthApproveBody {
   nonce?: string;
   action: "approve" | "deny";
   authorization_mode?: "once" | "always";
-  totp_code?: string;
-  passkey_verify_token?: string;
-  confirm_text?: string;
   team_id?: string;
   /** When true and the granted scopes match a prior consent exactly, the
    *  server revokes existing tokens for this app before issuing the new

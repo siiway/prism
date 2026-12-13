@@ -231,7 +231,7 @@ export function Verify2FA() {
       );
       setPasskeyVerifyToken(result.verify_token);
     } catch (err) {
-      const msg = apiErrorText(err, t("oauth.siteScopePasskeyFailed"));
+      const msg = apiErrorText(err, t("oauth.twoFa.passkeyFailed"));
       setErrorMsg(msg);
     } finally {
       setPasskeyLoading(false);
@@ -391,7 +391,7 @@ export function Verify2FA() {
                       setErrorMsg(null);
                     }}
                   >
-                    {t("oauth.siteScopeUsePasskey")}
+                    {t("oauth.twoFa.usePasskey")}
                   </Button>
                 )}
               </>
@@ -403,7 +403,7 @@ export function Verify2FA() {
                   style={{ display: "flex", alignItems: "center", gap: 6 }}
                 >
                   <KeyRegular fontSize={14} />
-                  {t("oauth.siteScopePasskeyVerify")}
+                  {t("oauth.twoFa.passkeyVerify")}
                 </Text>
                 {passkeyVerifyToken ? (
                   <Text
@@ -416,7 +416,7 @@ export function Verify2FA() {
                     }}
                   >
                     <CheckmarkRegular />
-                    {t("oauth.siteScopePasskeyVerified")}
+                    {t("oauth.twoFa.passkeyVerified")}
                   </Text>
                 ) : (
                   <Button
@@ -427,7 +427,7 @@ export function Verify2FA() {
                     disabled={passkeyLoading}
                     onClick={handlePasskeyVerify}
                   >
-                    {t("oauth.siteScopePasskeyVerify")}
+                    {t("oauth.twoFa.passkeyVerify")}
                   </Button>
                 )}
                 {data.totp_enrolled && (
@@ -442,7 +442,7 @@ export function Verify2FA() {
                       setErrorMsg(null);
                     }}
                   >
-                    {t("oauth.siteScopeUseTotp")}
+                    {t("oauth.twoFa.useTotp")}
                   </Button>
                 )}
               </>

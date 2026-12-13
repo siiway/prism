@@ -37,8 +37,6 @@ curl https://your-prism-domain/api/oauth/me/profile \
 
 完整的权限范围列表及各项说明，请参阅 [OAuth → 权限范围](oauth.md#权限范围)。
 
-注意：管理员范围（`admin:*`）对 PAT 可用，但仅在令牌所有者具有 `role = admin` 时生效。
-
 ## 撤销令牌
 
 在列表中点击任意令牌旁边的**撤销**按钮。撤销立即生效——任何使用该令牌的进行中请求都会以 `403` 失败。

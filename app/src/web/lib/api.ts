@@ -67,7 +67,6 @@ import type {
   KvKeyPage,
   KvEntry,
   AdminDomain,
-  ScopeGrantKind,
   AdminScopeGrant,
   AdminScopeGrantDetail,
   Notice,
@@ -2585,11 +2584,7 @@ const buildApi = (request: ApiRequest, getToken: () => string | undefined) => ({
       getToken(),
     ),
 
-  adminScopeGrants: (
-    kind: ScopeGrantKind,
-    page = 1,
-    opts: { q?: string; teamId?: string } = {},
-  ) => {
+  adminScopeGrants: (page = 1, opts: { q?: string; teamId?: string } = {}) => {
     const search = new URLSearchParams({ page: String(page) });
     if (opts.q) search.set("q", opts.q);
     if (opts.teamId) search.set("team_id", opts.teamId);
@@ -2600,24 +2595,24 @@ const buildApi = (request: ApiRequest, getToken: () => string | undefined) => ({
       limit: number;
     }>(
       "GET",
-      `/admin/scope-grants/${kind}?${search.toString()}`,
+      `/admin/scope-grants?${search.toString()}`,
       undefined,
       getToken(),
     );
   },
-  adminGetScopeGrant: (kind: ScopeGrantKind, id: string) =>
+  adminGetScopeGrant: (id: string) =>
     request<{ grant: AdminScopeGrantDetail }>(
       "GET",
-      `/admin/scope-grants/${kind}/${id}`,
+      `/admin/scope-grants/${id}`,
       undefined,
       getToken(),
     ),
   /** Takes the grant out of the app's approvals and deletes the tokens
    *  that carry it. */
-  adminRevokeScopeGrant: (kind: ScopeGrantKind, id: string) =>
+  adminRevokeScopeGrant: (id: string) =>
     request<{ approvals: number; tokens: number }>(
       "DELETE",
-      `/admin/scope-grants/${kind}/${id}`,
+      `/admin/scope-grants/${id}`,
       undefined,
       getToken(),
     ),
