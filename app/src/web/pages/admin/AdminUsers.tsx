@@ -39,10 +39,9 @@ import {
   EmptyState,
   ListSearch,
   Pagination,
-  SettingsToast,
   useDebouncedSearch,
   usePageClamp,
-  useToastMessage,
+  useToast,
 } from "@siiway/ui-react";
 import { useAuthStore } from "../../store/auth";
 
@@ -153,7 +152,7 @@ export function AdminUsers() {
   const navigate = useNavigate();
   const { t } = useTranslation();
   const me = useAuthStore((s) => s.user?.id);
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
 
   const [page, setPage] = useState(1);
   const { query, setQuery, search } = useDebouncedSearch(() => setPage(1));
@@ -195,17 +194,17 @@ export function AdminUsers() {
       setSelected(new Set());
       setDeleting(false);
       setDeleteConfirm("");
-      showMsg(
-        "success",
+      notify(
         res.skipped.length
           ? t("admin.bulkDoneSkipped", {
               count: res.affected,
               skipped: res.skipped.map((s) => `@${s.username}`).join(", "),
             })
           : t("admin.bulkDone", { count: res.affected }),
+        "success",
       );
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.error")));
+      notify(apiErrorText(err, t("common.error")), "error");
     } finally {
       setBulkBusy(false);
     }
@@ -289,12 +288,6 @@ export function AdminUsers() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1 }}>
-      {message && (
-        <div className={styles.toast}>
-          <SettingsToast message={message} />
-        </div>
-      )}
-
       <ListSearch
         value={query}
         onChange={setQuery}

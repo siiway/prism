@@ -41,6 +41,7 @@ import { formatDate } from "../../../lib/datetime";
 import { toLocalDateTimeInput } from "../../../lib/inviteExpiry";
 import {
   type ConfirmOptions,
+  CopyButton,
   ListSearch,
   Pagination,
   SettingsCard,
@@ -48,10 +49,12 @@ import {
   SettingsTable,
   SkeletonTableBodyRows,
   useDebouncedSearch,
-  CopyButton,
 } from "@siiway/ui-react";
 import { RoleBadge } from "../../../components/RoleBadge";
 import { InviteDialog } from "../dialogs/InviteDialog";
+
+/** Shows a success or error notice. */
+type Notify = (text: string, intent?: "success" | "error") => void;
 
 const PAGE_SIZE = 20;
 
@@ -72,11 +75,11 @@ const useStyles = makeStyles({
 
 interface Props {
   team: Team;
-  showMsg: (type: "success" | "error", text: string) => void;
+  notify: Notify;
   confirm: (options: ConfirmOptions) => Promise<boolean>;
 }
 
-export function InvitesCard({ team, showMsg, confirm }: Props) {
+export function InvitesCard({ team, notify, confirm }: Props) {
   const api = useApi();
   const styles = useStyles();
   const qc = useQueryClient();
@@ -112,7 +115,7 @@ export function InvitesCard({ team, showMsg, confirm }: Props) {
   const refresh = () =>
     qc.invalidateQueries({ queryKey: ["team-invites", teamId] });
   const fail = (err: unknown) =>
-    showMsg("error", apiErrorText(err, t("teams.failedUpdateInvite")));
+    notify(apiErrorText(err, t("teams.failedUpdateInvite")), "error");
 
   const inviteLink = (inv: TeamInvite) =>
     inv.allows_registration
@@ -138,9 +141,9 @@ export function InvitesCard({ team, showMsg, confirm }: Props) {
     try {
       await api.revokeTeamInvite(teamId, inv.token!);
       await refresh();
-      showMsg("success", t("teams.inviteRevoked"));
+      notify(t("teams.inviteRevoked"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("teams.failedRevokeInvite")));
+      notify(apiErrorText(err, t("teams.failedRevokeInvite")), "error");
     }
   };
 
@@ -160,7 +163,7 @@ export function InvitesCard({ team, showMsg, confirm }: Props) {
     if (!editing?.token) return;
     const expiresAt = Math.floor(new Date(form.expires_at).getTime() / 1000);
     if (!Number.isFinite(expiresAt)) {
-      showMsg("error", t("teams.inviteExpiryInvalid"));
+      notify(t("teams.inviteExpiryInvalid"), "error");
       return;
     }
     setSaving(true);
@@ -208,7 +211,7 @@ export function InvitesCard({ team, showMsg, confirm }: Props) {
           canRegister={
             team.invite_registration_granted && !!site?.allow_registration
           }
-          showMsg={showMsg}
+          notify={notify}
         />
       }
     >

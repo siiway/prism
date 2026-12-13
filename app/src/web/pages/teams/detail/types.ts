@@ -1,5 +1,8 @@
 import type { Team } from "../../../lib/api";
 
+/** Shows a success or error notice. */
+type Notify = (text: string, intent?: "success" | "error") => void;
+
 /** What every team tab gets from the page. */
 export interface TeamTabProps {
   team: Team;
@@ -8,5 +11,5 @@ export interface TeamTabProps {
   canManage: boolean;
   isOwner: boolean;
   isCoOwnerOrAbove: boolean;
-  showMsg: (type: "success" | "error", text: string) => void;
+  notify: Notify;
 }

@@ -455,7 +455,7 @@ OAuth 令牌等价端点：`GET /api/oauth/me/social-connections`（`social:read
 | `GET` / `POST` / `DELETE /api/admin/invites[/:id]`                                              | 站点邀请                                                                  |
 | `GET /api/admin/teams`, `DELETE /api/admin/teams/:id`                                           | 列出或解散团队                                                            |
 | `GET /api/admin/domains`, `POST /api/admin/domains/:id/verify`, `DELETE /api/admin/domains/:id` | 域名，包括强制验证                                                        |
-| `GET /api/admin/audit-log`                                                                      | 平台审计日志                                                              |
+| `GET /api/audit/platform/events`                                                                | 平台审计日志：`page`、`limit`（1–100，默认 50）、`sort=asc\|desc`         |
 | `GET /api/audit/:scope/export`                                                                  | 导出你有权读取的审计日志：`?format=csv\|json`，最多 10,000 个事件         |
 | `GET /api/admin/login-errors`                                                                   | 失败的登录                                                                |
 | `POST /api/admin/test-email`                                                                    | 发送测试邮件                                                              |

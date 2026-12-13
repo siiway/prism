@@ -39,13 +39,16 @@ import { SectionFooter } from "./shared";
 import { useDetailStyles } from "./styles";
 import { type AppFormApi } from "./form";
 
+/** Shows a success or error notice. */
+type Notify = (text: string, intent?: "success" | "error") => void;
+
 interface Props {
   app: OAuthApp;
   formApi: AppFormApi;
-  showMsg: (type: "success" | "error", text: string) => void;
+  notify: Notify;
 }
 
-export function OverviewTab({ app, formApi, showMsg }: Props) {
+export function OverviewTab({ app, formApi, notify }: Props) {
   const api = useApi();
   const styles = useDetailStyles();
   const navigate = useNavigate();
@@ -77,9 +80,9 @@ export function OverviewTab({ app, formApi, showMsg }: Props) {
       await qc.invalidateQueries({ queryKey: ["apps"] });
       setMoveOpen(false);
       setMoveTeamId("");
-      showMsg("success", t("apps.appMovedToTeam"));
+      notify(t("apps.appMovedToTeam"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("apps.failedMoveApp")));
+      notify(apiErrorText(err, t("apps.failedMoveApp")), "error");
     } finally {
       setMoving(false);
     }
@@ -101,9 +104,9 @@ export function OverviewTab({ app, formApi, showMsg }: Props) {
       await api.removeAppFromTeam(app.team_id, app.id);
       await qc.invalidateQueries({ queryKey: ["app", app.id] });
       await qc.invalidateQueries({ queryKey: ["apps"] });
-      showMsg("success", t("apps.appRemovedFromTeam"));
+      notify(t("apps.appRemovedFromTeam"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("apps.failedRemoveFromTeam")));
+      notify(apiErrorText(err, t("apps.failedRemoveFromTeam")), "error");
     }
   };
 
@@ -121,7 +124,7 @@ export function OverviewTab({ app, formApi, showMsg }: Props) {
       await qc.invalidateQueries({ queryKey: ["apps"] });
       navigate(app.team_id ? `/teams/${app.team_id}` : "/apps");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.deleteFailed")));
+      notify(apiErrorText(err, t("common.deleteFailed")), "error");
     }
   };
 

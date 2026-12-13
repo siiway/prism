@@ -14,16 +14,19 @@ import {
   SkeletonSettingsCard,
 } from "@siiway/ui-react";
 
+/** Shows a success or error notice. */
+type Notify = (text: string, intent?: "success" | "error") => void;
+
 type Choice = "inherit" | "allow" | "deny";
 
 interface Props {
   /** "user" and "team" both set the override on the users row. */
   target: "user" | "team" | "app";
   id: string;
-  showMsg: (type: "success" | "error", text: string) => void;
+  notify: Notify;
 }
 
-export function AdminSamlCard({ target, id, showMsg }: Props) {
+export function AdminSamlCard({ target, id, notify }: Props) {
   const api = useApi();
   const qc = useQueryClient();
   const { t } = useTranslation();
@@ -55,9 +58,9 @@ export function AdminSamlCard({ target, id, showMsg }: Props) {
       qc.setQueryData(queryKey, next);
       // What an app's SAML tab says about being turned off.
       void qc.invalidateQueries({ queryKey: ["app-saml"] });
-      showMsg("success", t("admin.saml.saved"));
+      notify(t("admin.saml.saved"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.saveFailed")));
+      notify(apiErrorText(err, t("common.saveFailed")), "error");
     } finally {
       setBusy(false);
     }

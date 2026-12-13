@@ -55,7 +55,7 @@ const fail = (err: unknown) => apiErrorText(err, clientI18n.t("common.error"));
 
 // ─── Account: role and status ────────────────────────────────────────────────
 
-function AccountCard({ userId, user, isSelf, showMsg }: UserTabProps) {
+function AccountCard({ userId, user, isSelf, notify }: UserTabProps) {
   const api = useApi();
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -68,9 +68,9 @@ function AccountCard({ userId, user, isSelf, showMsg }: UserTabProps) {
       await api.adminUpdateUser(userId, body);
       await qc.invalidateQueries({ queryKey: ["admin-user", userId] });
       await qc.invalidateQueries({ queryKey: ["admin-users"] });
-      showMsg("success", t("admin.userUpdated"));
+      notify(t("admin.userUpdated"), "success");
     } catch (err) {
-      showMsg("error", fail(err));
+      notify(fail(err), "error");
     } finally {
       setBusy(null);
     }
@@ -141,7 +141,7 @@ function AccountCard({ userId, user, isSelf, showMsg }: UserTabProps) {
 
 type ProfileForm = { username: string; email: string; display_name: string };
 
-function ProfileCard({ userId, user, showMsg }: UserTabProps) {
+function ProfileCard({ userId, user, notify }: UserTabProps) {
   const api = useApi();
   const styles = useStyles();
   const { t } = useTranslation();
@@ -170,9 +170,9 @@ function ProfileCard({ userId, user, showMsg }: UserTabProps) {
       await qc.invalidateQueries({ queryKey: ["admin-user", userId] });
       await qc.invalidateQueries({ queryKey: ["admin-users"] });
       setEdits({});
-      showMsg("success", t("admin.userUpdated"));
+      notify(t("admin.userUpdated"), "success");
     } catch (err) {
-      showMsg("error", fail(err));
+      notify(fail(err), "error");
     } finally {
       setSaving(false);
     }
@@ -228,7 +228,7 @@ function ProfileCard({ userId, user, showMsg }: UserTabProps) {
 
 // ─── Invite-registration restriction ─────────────────────────────────────────
 
-function RestrictionCard({ userId, user, showMsg, confirm }: UserTabProps) {
+function RestrictionCard({ userId, user, notify, confirm }: UserTabProps) {
   const api = useApi();
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -247,9 +247,9 @@ function RestrictionCard({ userId, user, showMsg, confirm }: UserTabProps) {
     try {
       await api.adminConvertUser(userId, !waiveEmail);
       await qc.invalidateQueries({ queryKey: ["admin-user", userId] });
-      showMsg("success", t("admin.restrictionLiftedDone"));
+      notify(t("admin.restrictionLiftedDone"), "success");
     } catch (err) {
-      showMsg("error", fail(err));
+      notify(fail(err), "error");
     } finally {
       setBusy(false);
     }
@@ -305,7 +305,7 @@ function RestrictionCard({ userId, user, showMsg, confirm }: UserTabProps) {
 
 // ─── Password and second factors ─────────────────────────────────────────────
 
-function SecurityCard({ userId, showMsg, confirm }: UserTabProps) {
+function SecurityCard({ userId, notify, confirm }: UserTabProps) {
   const api = useApi();
   const styles = useStyles();
   const { t } = useTranslation();
@@ -332,10 +332,10 @@ function SecurityCard({ userId, showMsg, confirm }: UserTabProps) {
       await qc.invalidateQueries({
         queryKey: ["admin-user-security", userId],
       });
-      showMsg("success", done);
+      notify(done, "success");
       return true;
     } catch (err) {
-      showMsg("error", fail(err));
+      notify(fail(err), "error");
       return false;
     } finally {
       setBusy(null);
@@ -531,7 +531,7 @@ function SecurityCard({ userId, showMsg, confirm }: UserTabProps) {
 
 // ─── Email addresses ─────────────────────────────────────────────────────────
 
-function EmailsCard({ userId, showMsg, confirm }: UserTabProps) {
+function EmailsCard({ userId, notify, confirm }: UserTabProps) {
   const api = useApi();
   const styles = useStyles();
   const { t } = useTranslation();
@@ -554,9 +554,9 @@ function EmailsCard({ userId, showMsg, confirm }: UserTabProps) {
       await action();
       await qc.invalidateQueries({ queryKey: ["admin-user-emails", userId] });
       await qc.invalidateQueries({ queryKey: ["admin-user", userId] });
-      showMsg("success", done);
+      notify(done, "success");
     } catch (err) {
-      showMsg("error", fail(err));
+      notify(fail(err), "error");
     } finally {
       setBusy(null);
     }
@@ -662,7 +662,7 @@ function EmailsCard({ userId, showMsg, confirm }: UserTabProps) {
 
 // ─── Delete ──────────────────────────────────────────────────────────────────
 
-function DeleteCard({ userId, user, isSelf, showMsg, confirm }: UserTabProps) {
+function DeleteCard({ userId, user, isSelf, notify, confirm }: UserTabProps) {
   const api = useApi();
   const styles = useStyles();
   const { t } = useTranslation();
@@ -683,7 +683,7 @@ function DeleteCard({ userId, user, isSelf, showMsg, confirm }: UserTabProps) {
       await qc.invalidateQueries({ queryKey: ["admin-users"] });
       navigate("/admin/users", { replace: true });
     } catch (err) {
-      showMsg("error", fail(err));
+      notify(fail(err), "error");
       setBusy(false);
     }
   };
@@ -720,7 +720,7 @@ export function OverviewTab(props: UserTabProps) {
       {props.user.origin_team_id && <RestrictionCard {...props} />}
       <SecurityCard {...props} />
       <EmailsCard {...props} />
-      <AdminSamlCard target="user" id={props.userId} showMsg={props.showMsg} />
+      <AdminSamlCard target="user" id={props.userId} notify={props.notify} />
       <DeleteCard {...props} />
     </>
   );

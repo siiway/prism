@@ -35,10 +35,9 @@ import {
   SettingsBody,
   SettingsCard,
   SettingsPage,
-  SettingsToast,
   SkeletonSettingsCard,
   useConfirm,
-  useToastMessage,
+  useToast,
 } from "@siiway/ui-react";
 import { ActionCard } from "./ActionCard";
 import { MatchCard } from "./MatchCard";
@@ -91,7 +90,7 @@ export function RuleDetail() {
   const styles = useStyles();
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
   const { confirm, confirmDialog } = useConfirm();
   const { id = "", ruleId } = useParams<{ id: string; ruleId?: string }>();
   const isNew = !ruleId;
@@ -165,7 +164,7 @@ export function RuleDetail() {
   }
 
   const fail = (err: unknown) =>
-    showMsg("error", apiErrorText(err, t("notifications.rulesetsSaveFailed")));
+    notify(apiErrorText(err, t("notifications.rulesetsSaveFailed")), "error");
 
   const save = async () => {
     if (saving) return;
@@ -173,7 +172,7 @@ export function RuleDetail() {
     const built = stateToRule(ruleIdToSave, state);
     if (built.error) {
       setShowErrors(true);
-      showMsg("error", t("notifications.rule.fixErrors"));
+      notify(t("notifications.rule.fixErrors"), "error");
       return;
     }
     const next = others.slice();
@@ -228,7 +227,6 @@ export function RuleDetail() {
       <Title2 as="h1" className={styles.title}>
         {title}
       </Title2>
-      <SettingsToast message={message} />
 
       <SettingsCard
         id="rule"

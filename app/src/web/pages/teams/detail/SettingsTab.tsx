@@ -111,7 +111,7 @@ export function SettingsTab({
   team,
   isOwner,
   isCoOwnerOrAbove,
-  showMsg,
+  notify,
 }: TeamTabProps) {
   const api = useApi();
   // The configured origin, not window.location: the server renders this
@@ -132,7 +132,7 @@ export function SettingsTab({
   });
 
   const fail = (err: unknown) =>
-    showMsg("error", apiErrorText(err, t("teams.failedUpdateTeam")));
+    notify(apiErrorText(err, t("teams.failedUpdateTeam")), "error");
 
   // ── Profile form: unsaved edits over the server copy ───────────────────────
   const base = {
@@ -170,7 +170,7 @@ export function SettingsTab({
           if (next[k] === sent[k]) delete next[k];
         return next;
       });
-      showMsg("success", t("teams.teamUpdated"));
+      notify(t("teams.teamUpdated"), "success");
     } catch (err) {
       fail(err);
     } finally {
@@ -223,7 +223,7 @@ export function SettingsTab({
       await qc.invalidateQueries({ queryKey: ["teams"] });
       navigate("/teams");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("teams.failedDeleteTeam")));
+      notify(apiErrorText(err, t("teams.failedDeleteTeam")), "error");
     }
   };
 

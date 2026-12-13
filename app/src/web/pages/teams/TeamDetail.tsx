@@ -31,10 +31,9 @@ import { useApi } from "../../lib/api-context";
 import {
   DetailHeader,
   SettingsPage,
-  SettingsToast,
   SkeletonSettingsPage,
-  useToastMessage,
   ViewBanner,
+  useToast,
 } from "@siiway/ui-react";
 import { AuditLog } from "../../components/AuditLog";
 import { RoleBadge } from "../../components/RoleBadge";
@@ -77,7 +76,7 @@ export function TeamDetail() {
     (location.state as { from?: string } | null)?.from === "admin-teams";
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
   const isAdmin = useAuthStore((s) => s.user?.role === "admin");
   const {
     normalView,
@@ -193,7 +192,7 @@ export function TeamDetail() {
     canManage,
     isOwner,
     isCoOwnerOrAbove,
-    showMsg,
+    notify,
   };
   const ancestors = [...(team.ancestors ?? [])].reverse();
 
@@ -313,8 +312,6 @@ export function TeamDetail() {
         </TabList>
       </div>
 
-      <SettingsToast message={message} />
-
       {tab === "members" && (
         <MembersTab
           {...tabProps}
@@ -327,7 +324,7 @@ export function TeamDetail() {
           teamId={team.id}
           enabled={team.enable_groups}
           isOwner={isOwner}
-          showMsg={showMsg}
+          notify={notify}
         />
       )}
       {tab === "apps" && <AppsTab {...tabProps} />}

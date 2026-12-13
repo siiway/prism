@@ -21,7 +21,7 @@ import type { TeamTabProps } from "./types";
 
 const PAGE_SIZE = 20;
 
-export function SubTeamsTab({ team, canManage, showMsg }: TeamTabProps) {
+export function SubTeamsTab({ team, canManage, notify }: TeamTabProps) {
   const api = useApi();
   const { t } = useTranslation();
   const teamId = team.id;
@@ -54,7 +54,7 @@ export function SubTeamsTab({ team, canManage, showMsg }: TeamTabProps) {
       description={t("teams.subTeamsCardDesc")}
       action={
         canManage && (
-          <CreateSubTeamDialog parentTeamId={teamId} showMsg={showMsg} />
+          <CreateSubTeamDialog parentTeamId={teamId} notify={notify} />
         )
       }
     >

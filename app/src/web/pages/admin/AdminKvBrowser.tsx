@@ -93,7 +93,7 @@ const useStyles = makeStyles({
   danger: { color: tokens.colorPaletteRedForeground1 },
 });
 
-type ShowMsg = (type: "success" | "error", text: string) => void;
+type Notify = (text: string, intent?: "success" | "error") => void;
 
 /** One key, opened in place of the list; `key` null writes a new one. */
 function KeyEditor({
@@ -101,14 +101,14 @@ function KeyEditor({
   initialKey,
   writable,
   onDone,
-  showMsg,
+  notify,
 }: {
   ns: string;
   /** null = a new key; the prefix being browsed seeds its name. */
   initialKey: { key: string; isNew: boolean };
   writable: boolean;
   onDone: () => void;
-  showMsg: ShowMsg;
+  notify: Notify;
 }) {
   const api = useApi();
   const styles = useStyles();
@@ -180,10 +180,10 @@ function KeyEditor({
     try {
       await api.adminKvPut(ns, key, current, ttl.trim() ? Number(ttl) : null);
       await refresh();
-      showMsg("success", t("admin.kvWrittenDone"));
+      notify(t("admin.kvWrittenDone"), "success");
       onDone();
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.saveFailed")));
+      notify(apiErrorText(err, t("common.saveFailed")), "error");
       setBusy(null);
     }
   };
@@ -212,10 +212,10 @@ function KeyEditor({
     try {
       await api.adminKvDelete(ns, key);
       await refresh();
-      showMsg("success", t("common.deletedDone"));
+      notify(t("common.deletedDone"), "success");
       onDone();
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.error")));
+      notify(apiErrorText(err, t("common.error")), "error");
       setBusy(null);
     }
   };
@@ -336,7 +336,7 @@ function KeyEditor({
   );
 }
 
-export function AdminKvBrowser({ showMsg }: { showMsg: ShowMsg }) {
+export function AdminKvBrowser({ notify }: { notify: Notify }) {
   const api = useApi();
   const styles = useStyles();
   const { t } = useTranslation();
@@ -401,9 +401,9 @@ export function AdminKvBrowser({ showMsg }: { showMsg: ShowMsg }) {
     try {
       await api.adminKvDelete(ns, key);
       await refresh();
-      showMsg("success", t("common.deletedDone"));
+      notify(t("common.deletedDone"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.error")));
+      notify(apiErrorText(err, t("common.error")), "error");
     } finally {
       setBusy(null);
     }
@@ -420,15 +420,15 @@ export function AdminKvBrowser({ showMsg }: { showMsg: ShowMsg }) {
     try {
       const res = await api.adminKvPurge(ns, prefix);
       await refresh();
-      showMsg(
-        "success",
+      notify(
         t("admin.kvPurged", {
           deleted: res.deleted,
           skipped: res.skipped_protected,
         }) + (res.more ? ` ${t("admin.kvPurgeMore")}` : ""),
+        "success",
       );
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.error")));
+      notify(apiErrorText(err, t("common.error")), "error");
     } finally {
       setBusy(null);
     }
@@ -442,7 +442,7 @@ export function AdminKvBrowser({ showMsg }: { showMsg: ShowMsg }) {
           ns={ns}
           initialKey={open}
           writable={writable}
-          showMsg={showMsg}
+          notify={notify}
           onDone={() => setOpen(null)}
         />
       </div>

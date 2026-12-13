@@ -40,10 +40,9 @@ import {
   SettingsPage,
   SettingsRow,
   SettingsSubhead,
-  SettingsToast,
   SkeletonSettingsPage,
   useConfirm,
-  useToastMessage,
+  useToast,
 } from "@siiway/ui-react";
 import { useAuthStore } from "../store/auth";
 import { ImageUrlInput } from "../components/ImageUrlInput";
@@ -178,7 +177,7 @@ export function Profile() {
       await api.setTeamShowOnProfile(teamId, value);
       await qc.invalidateQueries({ queryKey: ["my-teams"] });
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.saveFailed")));
+      notify(apiErrorText(err, t("common.saveFailed")), "error");
     } finally {
       setSavingVisibility(null);
     }
@@ -197,7 +196,7 @@ export function Profile() {
   const [readmeSyncing, setReadmeSyncing] = useState(false);
   const [ghTokenInput, setGhTokenInput] = useState<string>("");
   const readmeFileRef = useRef<HTMLInputElement>(null);
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
   const { confirm, confirmDialog } = useConfirm();
 
   // Seed the readme textarea from /me on first load. We don't keep the
@@ -225,9 +224,9 @@ export function Profile() {
       const res = await api.updateMe(body);
       if (res.user) setAuth(res.user);
       await qc.invalidateQueries({ queryKey: ["me"] });
-      showMsg("success", t("profile.profileUpdated"));
+      notify(t("profile.profileUpdated"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.saveFailed")));
+      notify(apiErrorText(err, t("common.saveFailed")), "error");
     } finally {
       setSaveLoading(false);
     }
@@ -241,9 +240,9 @@ export function Profile() {
       const res = await api.uploadAvatar(file);
       if (user) setAuth({ ...user, avatar_url: res.avatar_url });
       await qc.invalidateQueries({ queryKey: ["me"] });
-      showMsg("success", t("profile.avatarUpdated"));
+      notify(t("profile.avatarUpdated"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.uploadFailed")));
+      notify(apiErrorText(err, t("common.uploadFailed")), "error");
     } finally {
       setAvatarLoading(false);
     }
@@ -270,7 +269,7 @@ export function Profile() {
       if (res.user) setAuth(res.user);
       await qc.invalidateQueries({ queryKey: ["me"] });
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.saveFailed")));
+      notify(apiErrorText(err, t("common.saveFailed")), "error");
     } finally {
       setSavingVisibility(null);
     }
@@ -282,7 +281,7 @@ export function Profile() {
 
   const handleReadmeSave = async () => {
     if (readmeOverLimit) {
-      showMsg("error", t("profile.readmeTooLarge"));
+      notify(t("profile.readmeTooLarge"), "error");
       return;
     }
     setReadmeSaving(true);
@@ -290,9 +289,9 @@ export function Profile() {
       const res = await api.updateMe({ profile_readme: readme || null });
       if (res.user) setAuth(res.user);
       await qc.invalidateQueries({ queryKey: ["me"] });
-      showMsg("success", t("profile.readmeUpdated"));
+      notify(t("profile.readmeUpdated"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.saveFailed")));
+      notify(apiErrorText(err, t("common.saveFailed")), "error");
     } finally {
       setReadmeSaving(false);
     }
@@ -304,7 +303,7 @@ export function Profile() {
     e.target.value = "";
     if (!file) return;
     if (file.size > readmeMaxBytes) {
-      showMsg("error", t("profile.readmeTooLarge"));
+      notify(t("profile.readmeTooLarge"), "error");
       return;
     }
     setReadmeSaving(true);
@@ -315,9 +314,9 @@ export function Profile() {
       const res = await api.uploadReadme(file);
       setReadme(res.profile_readme ?? text);
       await qc.invalidateQueries({ queryKey: ["me"] });
-      showMsg("success", t("profile.readmeUpdated"));
+      notify(t("profile.readmeUpdated"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.uploadFailed")));
+      notify(apiErrorText(err, t("common.uploadFailed")), "error");
     } finally {
       setReadmeSaving(false);
     }
@@ -340,9 +339,9 @@ export function Profile() {
       const res = await api.updateMe(body);
       if (res.user) setAuth(res.user);
       await qc.invalidateQueries({ queryKey: ["me"] });
-      showMsg("success", t("profile.readmeUpdated"));
+      notify(t("profile.readmeUpdated"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.saveFailed")));
+      notify(apiErrorText(err, t("common.saveFailed")), "error");
     } finally {
       setReadmeSaving(false);
     }
@@ -355,9 +354,9 @@ export function Profile() {
       if (res.user) setAuth(res.user);
       await qc.invalidateQueries({ queryKey: ["me"] });
       setGhTokenInput("");
-      showMsg("success", t("profile.readmeUpdated"));
+      notify(t("profile.readmeUpdated"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.saveFailed")));
+      notify(apiErrorText(err, t("common.saveFailed")), "error");
     } finally {
       setReadmeSaving(false);
     }
@@ -368,9 +367,9 @@ export function Profile() {
     try {
       await api.syncReadmeFromGithub();
       await qc.invalidateQueries({ queryKey: ["me"] });
-      showMsg("success", t("profile.readmeSynced"));
+      notify(t("profile.readmeSynced"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("profile.readmeSyncFailed")));
+      notify(apiErrorText(err, t("profile.readmeSyncFailed")), "error");
     } finally {
       setReadmeSyncing(false);
     }
@@ -382,9 +381,9 @@ export function Profile() {
       await api.addEmail(newEmail.trim());
       setNewEmail("");
       await refetchEmails();
-      showMsg("success", t("profile.emailAdded"));
+      notify(t("profile.emailAdded"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.error")));
+      notify(apiErrorText(err, t("common.error")), "error");
     } finally {
       setEmailLoading(false);
     }
@@ -401,9 +400,9 @@ export function Profile() {
         await refetchEmails();
         await qc.invalidateQueries({ queryKey: ["me"] });
       }
-      showMsg("success", t(successKey));
+      notify(t(successKey), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.error")));
+      notify(apiErrorText(err, t("common.error")), "error");
     }
   };
 
@@ -433,7 +432,6 @@ export function Profile() {
         subtitle={t("profile.subtitle")}
         style={{ marginBottom: 4 }}
       />
-      <SettingsToast message={message} />
 
       {/* ── Profile details ── */}
       <SettingsCard
@@ -667,7 +665,7 @@ export function Profile() {
                   await api.updateMe({ alt_email_login: val });
                   await qc.invalidateQueries({ queryKey: ["me"] });
                 } catch (err) {
-                  showMsg("error", apiErrorText(err, t("common.error")));
+                  notify(apiErrorText(err, t("common.error")), "error");
                 }
               }}
             >
@@ -826,7 +824,7 @@ export function Profile() {
                   // Pick the first available connection by default.
                   const first = githubConnections[0];
                   if (!first) {
-                    showMsg("error", t("profile.readmeNoGithubConnection"));
+                    notify(t("profile.readmeNoGithubConnection"), "error");
                     return;
                   }
                   void handleReadmeSourceChange("github", first.id);

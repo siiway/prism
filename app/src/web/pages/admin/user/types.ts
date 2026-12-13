@@ -1,7 +1,8 @@
 import type { AdminUserDetail } from "../../../lib/api";
 import { type ConfirmOptions } from "@siiway/ui-react";
 
-export type ShowMsg = (type: "success" | "error", text: string) => void;
+/** Shows a success or error notice. */
+export type Notify = (text: string, intent?: "success" | "error") => void;
 
 export interface UserTabProps {
   userId: string;
@@ -10,6 +11,6 @@ export interface UserTabProps {
   apps: AdminUserDetail["apps"];
   /** The admin looking at their own account. */
   isSelf: boolean;
-  showMsg: ShowMsg;
+  notify: Notify;
   confirm: (options: ConfirmOptions) => Promise<boolean>;
 }

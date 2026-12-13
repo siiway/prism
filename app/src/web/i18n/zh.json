@@ -3000,6 +3000,7 @@
     "colSource": "来源",
     "noEventsYet": "暂无记录。",
     "filterSame": "仅显示相同的",
+    "filterUnsupported": "这里无法按这些条件筛选，已忽略：{{fields}}。",
     "deleteWebhookTitle": "删除 Webhook？",
     "deleteWebhookBody": "「{{name}}」将不再接收审计事件。",
     "webhookUrlPlaceholder": "https://example.com/hook?token={id}",

@@ -46,6 +46,9 @@ import { type TeamGroup } from "../../lib/api";
 import { apiErrorText } from "../../lib/apiError";
 import { useApi } from "../../lib/api-context";
 
+/** Shows a success or error notice. */
+type Notify = (text: string, intent?: "success" | "error") => void;
+
 const useStyles = makeStyles({
   muted: { color: tokens.colorNeutralForeground3 },
   nameCell: { display: "flex", alignItems: "center", gap: "8px" },
@@ -80,14 +83,14 @@ interface GroupsTabProps {
    *  see what re-enabling restores. */
   enabled: boolean;
   isOwner: boolean;
-  showMsg: (type: "success" | "error", text: string) => void;
+  notify: Notify;
 }
 
 export function GroupsTab({
   teamId,
   enabled,
   isOwner,
-  showMsg,
+  notify,
 }: GroupsTabProps) {
   const api = useApi();
   const styles = useStyles();
@@ -123,9 +126,9 @@ export function GroupsTab({
       await api.deleteTeamGroup(teamId, deleting.id);
       await refresh();
       setDeleting(null);
-      showMsg("success", t("teams.groupDeleted"));
+      notify(t("teams.groupDeleted"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("teams.groupDeleteFailed")));
+      notify(apiErrorText(err, t("teams.groupDeleteFailed")), "error");
     } finally {
       setBusy(false);
     }
@@ -263,7 +266,7 @@ export function GroupsTab({
         )}
       </SettingsCard>
 
-      {isOwner && <AdminCapabilitiesPanel teamId={teamId} showMsg={showMsg} />}
+      {isOwner && <AdminCapabilitiesPanel teamId={teamId} notify={notify} />}
 
       {(creating || editing) && (
         <GroupFormDialog
@@ -275,7 +278,7 @@ export function GroupsTab({
             setEditing(null);
           }}
           onSaved={refresh}
-          showMsg={showMsg}
+          notify={notify}
         />
       )}
 
@@ -317,10 +320,10 @@ export function GroupsTab({
  *  constraint at all. */
 function AdminCapabilitiesPanel({
   teamId,
-  showMsg,
+  notify,
 }: {
   teamId: string;
-  showMsg: (type: "success" | "error", text: string) => void;
+  notify: Notify;
 }) {
   const api = useApi();
   const styles = useStyles();
@@ -360,9 +363,9 @@ function AdminCapabilitiesPanel({
         qc.invalidateQueries({ queryKey: ["team", teamId] }),
         qc.invalidateQueries({ queryKey: ["team-groups", teamId] }),
       ]);
-      showMsg("success", t("teams.capabilitiesSaved"));
+      notify(t("teams.capabilitiesSaved"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("teams.capabilitiesFailed")));
+      notify(apiErrorText(err, t("teams.capabilitiesFailed")), "error");
     } finally {
       setSaving(null);
     }
@@ -420,14 +423,14 @@ function GroupFormDialog({
   isOwner,
   onClose,
   onSaved,
-  showMsg,
+  notify,
 }: {
   teamId: string;
   group: TeamGroup | null;
   isOwner: boolean;
   onClose: () => void;
   onSaved: () => Promise<void>;
-  showMsg: (type: "success" | "error", text: string) => void;
+  notify: Notify;
 }) {
   const api = useApi();
   const { t } = useTranslation();
@@ -479,12 +482,12 @@ function GroupFormDialog({
       }
       await onSaved();
       onClose();
-      showMsg(
+      notify(
+        t(isEdit ? "teams.groupUpdated" : "teams.groupCreated"),
         "success",
-        isEdit ? t("teams.groupUpdated") : t("teams.groupCreated"),
       );
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("teams.groupSaveFailed")));
+      notify(apiErrorText(err, t("teams.groupSaveFailed")), "error");
     } finally {
       setSaving(false);
     }

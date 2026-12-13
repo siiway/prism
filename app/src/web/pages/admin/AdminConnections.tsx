@@ -21,11 +21,10 @@ import {
   EmptyState,
   ListSearch,
   Pagination,
-  SettingsToast,
   useDebouncedSearch,
   usePageClamp,
-  useToastMessage,
   ViewBanner,
+  useToast,
 } from "@siiway/ui-react";
 import { SignInPreview } from "./sources/SignInPreview";
 import { providerLabel } from "./sources/sourceForm";
@@ -59,7 +58,7 @@ export function AdminConnections() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
   const [page, setPage] = useState(1);
   const { query, setQuery, search } = useDebouncedSearch(() => setPage(1));
 
@@ -89,14 +88,14 @@ export function AdminConnections() {
     try {
       const res = await api.adminMigrateOAuthSources();
       await refresh();
-      showMsg(
-        "success",
+      notify(
         res.migrated.length
           ? t("admin.oauthMigrated", { providers: res.migrated.join(", ") })
           : t("admin.oauthMigrateAlreadyDone"),
+        "success",
       );
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.saveFailed")));
+      notify(apiErrorText(err, t("common.saveFailed")), "error");
     } finally {
       setMigrating(false);
     }
@@ -115,12 +114,6 @@ export function AdminConnections() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1 }}>
-      {message && (
-        <div className={styles.toast}>
-          <SettingsToast message={message} />
-        </div>
-      )}
-
       {data && data.legacy_providers.length > 0 && (
         <div className={styles.banner}>
           <ViewBanner

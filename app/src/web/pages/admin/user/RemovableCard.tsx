@@ -20,7 +20,7 @@ import {
   SettingsRow,
   SkeletonSettingsCard,
 } from "@siiway/ui-react";
-import type { ShowMsg } from "./types";
+import type { Notify } from "./types";
 
 const useStyles = makeStyles({
   danger: { color: tokens.colorPaletteRedForeground1 },
@@ -47,7 +47,7 @@ interface Props {
   onRemove: (rowId: string) => Promise<unknown>;
   /** The toast once a row is gone. */
   doneText: string;
-  showMsg: ShowMsg;
+  notify: Notify;
   confirm: (options: ConfirmOptions) => Promise<boolean>;
 }
 
@@ -61,7 +61,7 @@ export function RemovableCard({
   removeLabel,
   onRemove,
   doneText,
-  showMsg,
+  notify,
   confirm,
 }: Props) {
   const styles = useStyles();
@@ -89,9 +89,9 @@ export function RemovableCard({
       await qc.invalidateQueries({
         predicate: (q) => String(q.queryKey[0]).startsWith("admin-user"),
       });
-      showMsg("success", doneText);
+      notify(doneText, "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.error")));
+      notify(apiErrorText(err, t("common.error")), "error");
     } finally {
       setBusy(null);
     }

@@ -26,10 +26,9 @@ import {
   ListSearch,
   Pagination,
   Segmented,
-  SettingsToast,
   useDebouncedSearch,
   usePageClamp,
-  useToastMessage,
+  useToast,
 } from "@siiway/ui-react";
 
 const PAGE_SIZE = 20;
@@ -169,27 +168,22 @@ export function AdminScopeGrants() {
   const location = useLocation();
   const [params, setParams] = useSearchParams();
   const kind: ScopeGrantKind = params.get("view") === "team" ? "team" : "site";
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
 
   // Back from revoking a grant: say so once, then drop the flag so a reload
   // doesn't repeat it.
   const revoked = (location.state as { revoked?: string } | null)?.revoked;
   useEffect(() => {
     if (!revoked) return;
-    showMsg("success", t("admin.grantRevokedToast", { app: revoked }));
+    notify(t("admin.grantRevokedToast", { app: revoked }), "success");
     navigate(location.pathname + location.search, {
       replace: true,
       state: null,
     });
-  }, [revoked, showMsg, t, navigate, location.pathname, location.search]);
+  }, [revoked, notify, t, navigate, location.pathname, location.search]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1 }}>
-      {message && (
-        <div className={styles.toast}>
-          <SettingsToast message={message} />
-        </div>
-      )}
       <div className={styles.views}>
         <Segmented
           label={t("admin.scopeGrantKind")}

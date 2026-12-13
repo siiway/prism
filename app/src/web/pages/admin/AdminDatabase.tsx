@@ -54,10 +54,9 @@ import {
   SettingsBody,
   SettingsCard,
   SettingsFooter,
-  SettingsToast,
   SkeletonTableBodyRows,
   useConfirm,
-  useToastMessage,
+  useToast,
 } from "@siiway/ui-react";
 import { AdminKvBrowser } from "./AdminKvBrowser";
 
@@ -248,7 +247,7 @@ const useStyles = makeStyles({
   danger: { color: tokens.colorPaletteRedForeground1 },
 });
 
-type ShowMsg = (intent: "success" | "error", text: string) => void;
+type Notify = (text: string, intent?: "success" | "error") => void;
 
 /** Render a cell the way SQLite means it: NULL is a value, not an empty
  *  string, and the two must not look the same in a table you're about to
@@ -289,14 +288,14 @@ function RowEditor({
   page,
   row,
   onDone,
-  showMsg,
+  notify,
 }: {
   page: DbRowPage;
   /** null = inserting a new row. */
   row: Record<string, unknown> | null;
   /** Back to the grid; `saved` when something was written. */
   onDone: (saved: boolean) => void;
-  showMsg: ShowMsg;
+  notify: Notify;
 }) {
   const api = useApi();
   const styles = useStyles();
@@ -373,9 +372,9 @@ function RowEditor({
           Object.fromEntries(page.key_columns.map((n) => [n, row?.[n]])),
           values,
         );
-      showMsg(
-        "success",
+      notify(
         isInsert ? t("admin.dbRowInserted") : t("admin.dbRowUpdated"),
+        "success",
       );
       onDone(true);
     } catch (err) {
@@ -467,7 +466,7 @@ function TableBrowser({
   ddl,
   writable: consoleWritable,
   appendOnly,
-  showMsg,
+  notify,
 }: {
   table: string;
   rowCount: number | null;
@@ -476,7 +475,7 @@ function TableBrowser({
   writable: boolean;
   /** The audit log: never changed from here, whatever the mode. */
   appendOnly: boolean;
-  showMsg: ShowMsg;
+  notify: Notify;
 }) {
   const writable = consoleWritable && !appendOnly;
   const [showSchema, setShowSchema] = useState(false);
@@ -535,9 +534,9 @@ function TableBrowser({
     try {
       await api.adminDbDeleteRow(table, key);
       await refresh();
-      showMsg("success", t("admin.dbRowDeleted"));
+      notify(t("admin.dbRowDeleted"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.error")));
+      notify(apiErrorText(err, t("common.error")), "error");
     } finally {
       setDeleting(null);
     }
@@ -549,7 +548,7 @@ function TableBrowser({
         <RowEditor
           page={data}
           row={editing.row}
-          showMsg={showMsg}
+          notify={notify}
           onDone={(saved) => {
             setEditing(null);
             if (saved) void refresh();
@@ -880,14 +879,14 @@ function SqlConsole({
   tables,
   appendOnly,
   writable,
-  showMsg,
+  notify,
 }: {
   tables: string[];
   /** Tables no statement here may change. */
   appendOnly: string[];
   /** False when D1_CONSOLE puts the instance in read-only mode. */
   writable: boolean;
-  showMsg: ShowMsg;
+  notify: Notify;
 }) {
   const api = useApi();
   const styles = useStyles();
@@ -923,7 +922,7 @@ function SqlConsole({
       setResults(res.results);
       const written = res.results.reduce((n, r) => n + r.rows_written, 0);
       if (written > 0) {
-        showMsg("success", t("admin.dbRowsWritten", { count: written }));
+        notify(t("admin.dbRowsWritten", { count: written }), "success");
         // A write can invalidate anything on screen — including the row
         // counts in the table list.
         void qc.invalidateQueries({ queryKey: ["admin-db-tables"] });
@@ -1063,7 +1062,7 @@ export function AdminDatabase() {
   const api = useApi();
   const styles = useStyles();
   const { t } = useTranslation();
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
   const [params, setParams] = useSearchParams();
 
   const {
@@ -1138,11 +1137,6 @@ export function AdminDatabase() {
           {writable ? t("admin.dbDangerNotice") : t("admin.dbReadOnlyNotice")}
         </MessageBar>
       )}
-      {message && (
-        <div className={styles.toast}>
-          <SettingsToast message={message} />
-        </div>
-      )}
 
       {views.length > 1 && (
         <div>
@@ -1156,13 +1150,13 @@ export function AdminDatabase() {
       )}
 
       {view === "kv" ? (
-        <AdminKvBrowser showMsg={showMsg} />
+        <AdminKvBrowser notify={notify} />
       ) : view === "sql" ? (
         <SqlConsole
           tables={tables.map((tbl) => tbl.name)}
           appendOnly={appendOnly}
           writable={writable}
-          showMsg={showMsg}
+          notify={notify}
         />
       ) : tablesError && dbAvailable ? (
         <MessageBar intent="error">
@@ -1185,7 +1179,7 @@ export function AdminDatabase() {
               ddl={activeTable?.sql ?? null}
               writable={writable}
               appendOnly={appendOnly.includes(active)}
-              showMsg={showMsg}
+              notify={notify}
             />
           ) : isLoading ? (
             <TableSkeleton />

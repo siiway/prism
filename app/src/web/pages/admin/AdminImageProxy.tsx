@@ -40,12 +40,11 @@ import {
   Select,
   SettingsBody,
   SettingsCard,
-  SettingsToast,
   SkeletonSettingsCard,
   useConfirm,
   useDebouncedSearch,
   usePageClamp,
-  useToastMessage,
+  useToast,
 } from "@siiway/ui-react";
 import { formatBytes } from "../../lib/bytes";
 import { formatDate } from "../../lib/datetime";
@@ -130,7 +129,7 @@ function CacheCard() {
   const styles = useStyles();
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
 
   const { data: configData } = useQuery({
     queryKey: ["admin-config"],
@@ -182,9 +181,9 @@ function CacheCard() {
           if (next[k] === sent[k]) delete next[k];
         return next;
       });
-      showMsg("success", t("admin.imageProxyCacheSaved"));
+      notify(t("admin.imageProxyCacheSaved"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.saveFailed")));
+      notify(apiErrorText(err, t("common.saveFailed")), "error");
     } finally {
       setSaving(false);
     }
@@ -197,11 +196,6 @@ function CacheCard() {
 
   return (
     <>
-      {message && (
-        <div className={styles.toast}>
-          <SettingsToast message={message} />
-        </div>
-      )}
       <SettingsCard
         id="cache"
         title={t("admin.imageProxyCacheTitle")}
@@ -305,7 +299,7 @@ function Mappings() {
   const styles = useStyles();
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
   const { confirm, confirmDialog } = useConfirm();
 
   const [page, setPage] = useState(1);
@@ -355,9 +349,9 @@ function Mappings() {
     try {
       await api.adminDeleteImageProxy(id);
       await refresh();
-      showMsg("success", t("admin.imageProxyDeleted"));
+      notify(t("admin.imageProxyDeleted"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("admin.imageProxyDeleteFailed")));
+      notify(apiErrorText(err, t("admin.imageProxyDeleteFailed")), "error");
     } finally {
       setBusy(null);
     }
@@ -374,12 +368,12 @@ function Mappings() {
     try {
       const res = await api.adminSweepImageProxy();
       await refresh();
-      showMsg(
-        "success",
+      notify(
         t("admin.imageProxySweepSuccess", { count: res.deleted }),
+        "success",
       );
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("admin.imageProxySweepFailed")));
+      notify(apiErrorText(err, t("admin.imageProxySweepFailed")), "error");
     } finally {
       setBusy(null);
     }
@@ -414,11 +408,6 @@ function Mappings() {
 
   return (
     <section>
-      {message && (
-        <div className={styles.toast} style={{ marginBottom: 12 }}>
-          <SettingsToast message={message} />
-        </div>
-      )}
       <div className={styles.listHead}>
         <Subtitle2 as="h2">{t("admin.imageProxyListTitle")}</Subtitle2>
         {data && (

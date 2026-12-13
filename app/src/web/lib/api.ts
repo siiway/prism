@@ -1520,6 +1520,8 @@ const buildApi = (request: ApiRequest, getToken: () => string | undefined) => ({
     if (params.resource_type) qs.set("resource_type", params.resource_type);
     if (params.resource_id) qs.set("resource_id", params.resource_id);
     if (params.page) qs.set("page", String(params.page));
+    if (params.limit) qs.set("limit", String(params.limit));
+    if (params.sort) qs.set("sort", params.sort);
     const q = qs.toString();
     return request<AuditEventsResponse>(
       "GET",

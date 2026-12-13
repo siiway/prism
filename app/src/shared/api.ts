@@ -1097,6 +1097,7 @@ export interface AuditEventsResponse {
   events: AuditEvent[];
   total: number;
   page: number;
+  page_size: number;
   actions: string[];
 }
 
@@ -1108,6 +1109,10 @@ export interface AuditQuery {
   resource_type?: string;
   resource_id?: string;
   page?: number;
+  /** Rows per page; the server's default when absent. */
+  limit?: number;
+  /** Platform scope only: "asc" for the oldest first. */
+  sort?: "asc" | "desc";
 }
 
 export type AuditWebhookKind = "discord" | "telegram" | "general";

@@ -32,10 +32,9 @@ import {
   SettingsCard,
   SettingsPage,
   SettingsRow,
-  SettingsToast,
   SkeletonSettingsCard,
   useConfirm,
-  useToastMessage,
+  useToast,
 } from "@siiway/ui-react";
 import { InviteModeBanner } from "./InviteModeBanner";
 
@@ -106,7 +105,7 @@ export function AdminInviteDetail() {
   const qc = useQueryClient();
   const { t } = useTranslation();
   const { id = "" } = useParams();
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
   const { confirm, confirmDialog } = useConfirm();
 
   const { data, isLoading, error } = useQuery({
@@ -123,9 +122,9 @@ export function AdminInviteDetail() {
     ?.created;
   useEffect(() => {
     if (!justCreated) return;
-    showMsg("success", t("admin.inviteCreatedToast"));
+    notify(t("admin.inviteCreatedToast"), "success");
     navigate(location.pathname, { replace: true, state: null });
-  }, [justCreated, showMsg, t, navigate, location.pathname]);
+  }, [justCreated, notify, t, navigate, location.pathname]);
 
   // Fixed for the visit, so "days left" doesn't drift into looking edited.
   const [now] = useState(() => Math.floor(Date.now() / 1000));
@@ -146,10 +145,10 @@ export function AdminInviteDetail() {
       await action();
       await qc.invalidateQueries({ queryKey: ["admin", "invite", id] });
       await qc.invalidateQueries({ queryKey: ["admin", "invites"] });
-      showMsg("success", done);
+      notify(done, "success");
       return true;
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("admin.inviteUpdateFailed")));
+      notify(apiErrorText(err, t("admin.inviteUpdateFailed")), "error");
       return false;
     } finally {
       setBusy(null);
@@ -251,7 +250,7 @@ export function AdminInviteDetail() {
       await qc.invalidateQueries({ queryKey: ["admin", "invites"] });
       navigate("/admin/invites", { replace: true });
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("admin.inviteUpdateFailed")));
+      notify(apiErrorText(err, t("admin.inviteUpdateFailed")), "error");
       setBusy(null);
     }
   };
@@ -324,7 +323,6 @@ export function AdminInviteDetail() {
       />
 
       <InviteModeBanner />
-      <SettingsToast message={message} />
 
       <SettingsCard
         id="link"

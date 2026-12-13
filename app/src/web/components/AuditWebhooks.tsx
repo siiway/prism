@@ -49,7 +49,7 @@ import {
   SettingsEmpty,
   SettingsRow,
   useConfirm,
-  useToastMessage,
+  useToast,
 } from "@siiway/ui-react";
 import {
   AUDIT_EVENT_CATALOG,
@@ -211,7 +211,7 @@ export function AuditWebhooks({
   const { t } = useTranslation();
   const { confirm, confirmDialog } = useConfirm();
   const qc = useQueryClient();
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
   const scopeKey = scopeKeyFromBase(base);
 
   const { data, isLoading } = useQuery({
@@ -351,13 +351,13 @@ export function AuditWebhooks({
       else await api.createAuditWebhook(base, input);
       await qc.invalidateQueries({ queryKey: ["audit-webhooks", base] });
       setDialogOpen(false);
-      showMsg("success", t("audit.webhookSaved"));
+      notify(t("audit.webhookSaved"), "success");
     } catch (err) {
-      showMsg(
-        "error",
+      notify(
         err instanceof ApiError || err instanceof Error
           ? err.message
           : t("audit.webhookSaveFailed"),
+        "error",
       );
     } finally {
       setSaving(false);
@@ -369,7 +369,7 @@ export function AuditWebhooks({
       await api.deleteAuditWebhook(base, id);
       await qc.invalidateQueries({ queryKey: ["audit-webhooks", base] });
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("audit.webhookDeleteFailed")));
+      notify(apiErrorText(err, t("audit.webhookDeleteFailed")), "error");
     }
   };
 
@@ -429,12 +429,6 @@ export function AuditWebhooks({
           {t("audit.backToLog")}
         </Button>
       </div>
-
-      {message && (
-        <MessageBar intent={message.type === "success" ? "success" : "error"}>
-          {message.text}
-        </MessageBar>
-      )}
 
       <SettingsCard
         title={t("audit.webhooksTitle")}

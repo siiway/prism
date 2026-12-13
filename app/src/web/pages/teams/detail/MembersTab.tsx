@@ -30,7 +30,7 @@ export function MembersTab({
   canManage,
   isOwner,
   isCoOwnerOrAbove,
-  showMsg,
+  notify,
   members,
   memberCount,
 }: Props) {
@@ -50,13 +50,13 @@ export function MembersTab({
     await qc.invalidateQueries({ queryKey: ["team-members", teamId] });
   };
   const fail = (err: unknown, fallback: string) =>
-    showMsg("error", apiErrorText(err, fallback));
+    notify(apiErrorText(err, fallback), "error");
 
   const changeRole = async (userId: string, role: string) => {
     try {
       await api.changeTeamMemberRole(teamId, userId, role);
       await refresh();
-      showMsg("success", t("teams.roleUpdated"));
+      notify(t("teams.roleUpdated"), "success");
     } catch (err) {
       fail(err, t("teams.failedUpdateRole"));
     }
@@ -86,7 +86,7 @@ export function MembersTab({
         return;
       }
       await refresh();
-      showMsg("success", t("teams.memberRemoved"));
+      notify(t("teams.memberRemoved"), "success");
     } catch (err) {
       fail(err, t("teams.failedRemoveMember"));
     }
@@ -102,7 +102,7 @@ export function MembersTab({
     try {
       await api.transferOwnership(teamId, m.user_id);
       await refresh();
-      showMsg("success", t("teams.ownershipTransferred"));
+      notify(t("teams.ownershipTransferred"), "success");
     } catch (err) {
       fail(err, t("teams.failedTransferOwnership"));
     }
@@ -124,7 +124,7 @@ export function MembersTab({
             : t("teams.membersDesc")
         }
         action={
-          canManage && <AddMemberDialog teamId={teamId} showMsg={showMsg} />
+          canManage && <AddMemberDialog teamId={teamId} notify={notify} />
         }
       >
         <MembersTable
@@ -146,7 +146,7 @@ export function MembersTab({
       </SettingsCard>
 
       {canManage && (
-        <InvitesCard team={team} showMsg={showMsg} confirm={confirm} />
+        <InvitesCard team={team} notify={notify} confirm={confirm} />
       )}
 
       {assigningGroupsFor && (
@@ -154,7 +154,7 @@ export function MembersTab({
           teamId={teamId}
           member={assigningGroupsFor}
           onClose={() => setAssigningGroupsFor(null)}
-          showMsg={showMsg}
+          notify={notify}
         />
       )}
       {confirmDialog}

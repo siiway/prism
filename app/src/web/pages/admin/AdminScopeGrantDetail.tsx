@@ -28,10 +28,9 @@ import {
   SettingsCard,
   SettingsPage,
   SettingsRow,
-  SettingsToast,
   SkeletonSettingsCard,
   useConfirm,
-  useToastMessage,
+  useToast,
 } from "@siiway/ui-react";
 
 const useStyles = makeStyles({
@@ -58,7 +57,7 @@ export function AdminScopeGrantDetail() {
   const params = useParams();
   const kind: ScopeGrantKind = params.kind === "team" ? "team" : "site";
   const id = params.id ?? "";
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
   const { confirm, confirmDialog } = useConfirm();
   const [busy, setBusy] = useState(false);
 
@@ -114,7 +113,7 @@ export function AdminScopeGrantDetail() {
       qc.removeQueries({ queryKey: ["admin-scope-grant", kind, id] });
       navigate(listPath, { replace: true, state: { revoked: appName } });
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("admin.revokeGrantFailed")));
+      notify(apiErrorText(err, t("admin.revokeGrantFailed")), "error");
       setBusy(false);
     }
   };
@@ -152,8 +151,6 @@ export function AdminScopeGrantDetail() {
         }
         subtitle={<Text className={styles.mono}>{grant.client_id}</Text>}
       />
-
-      <SettingsToast message={message} />
 
       <SettingsCard
         id="grant"

@@ -126,13 +126,13 @@ function MailServerFields({
   );
 }
 
-export function EmailSection({ draft, showMsg }: SectionProps) {
+export function EmailSection({ draft, notify }: SectionProps) {
   const api = useApi();
   const navigate = useNavigate();
   const { t } = useTranslation();
   const styles = useSettingsStyles();
   const { get, set } = draft;
-  const fail = useFail(showMsg);
+  const fail = useFail(notify);
 
   const { data: oauthSourcesData } = useQuery({
     queryKey: ["admin-oauth-sources"],
@@ -153,7 +153,7 @@ export function EmailSection({ draft, showMsg }: SectionProps) {
     setTestingEmail(true);
     try {
       await api.adminTestEmail();
-      showMsg("success", t("admin.testEmailSentDone"));
+      notify(t("admin.testEmailSentDone"), "success");
     } catch (err) {
       fail(err, "common.error");
     } finally {
@@ -165,9 +165,9 @@ export function EmailSection({ draft, showMsg }: SectionProps) {
     setTestingEmailReceiving(true);
     try {
       const result = await api.adminTestEmailReceiving();
-      showMsg(
-        "success",
+      notify(
         t("admin.testEmailSentToDone", { address: result.address }),
+        "success",
       );
     } catch (err) {
       fail(err, "common.error");

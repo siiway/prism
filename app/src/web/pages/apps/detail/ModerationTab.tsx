@@ -27,6 +27,9 @@ import {
 import { AdminSamlCard } from "../../admin/AdminSamlCard";
 import type { AppFormApi } from "./form";
 
+/** Shows a success or error notice. */
+type Notify = (text: string, intent?: "success" | "error") => void;
+
 const useStyles = makeStyles({
   kind: { alignSelf: "flex-start" },
   danger: { color: tokens.colorPaletteRedForeground1 },
@@ -37,10 +40,10 @@ type Flag = "is_active" | "is_verified" | "is_official" | "is_first_party";
 interface Props {
   app: OAuthApp;
   formApi: AppFormApi;
-  showMsg: (type: "success" | "error", text: string) => void;
+  notify: Notify;
 }
 
-export function ModerationTab({ app, formApi, showMsg }: Props) {
+export function ModerationTab({ app, formApi, notify }: Props) {
   const api = useApi();
   const styles = useStyles();
   const qc = useQueryClient();
@@ -49,7 +52,7 @@ export function ModerationTab({ app, formApi, showMsg }: Props) {
   const busy = formApi.saving !== null;
 
   const fail = (err: unknown) =>
-    showMsg("error", apiErrorText(err, t("common.error")));
+    notify(apiErrorText(err, t("common.error")), "error");
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: ["app", app.id] });
     await qc.invalidateQueries({ queryKey: ["admin-apps"] });
@@ -61,7 +64,7 @@ export function ModerationTab({ app, formApi, showMsg }: Props) {
       try {
         await api.adminUpdateApp(app.id, { [flag]: value });
         await refresh();
-        showMsg("success", t("admin.appUpdated"));
+        notify(t("admin.appUpdated"), "success");
       } catch (err) {
         fail(err);
       }
@@ -110,7 +113,7 @@ export function ModerationTab({ app, formApi, showMsg }: Props) {
         );
         setTarget("");
         await refresh();
-        showMsg("success", t("admin.appTransferredDone"));
+        notify(t("admin.appTransferredDone"), "success");
       } catch (err) {
         fail(err);
       }
@@ -131,12 +134,12 @@ export function ModerationTab({ app, formApi, showMsg }: Props) {
         const res = await api.adminRevokeApp(app.id, deactivate);
         setDeactivate(false);
         await refresh();
-        showMsg(
-          "success",
+        notify(
           t("admin.revokeAppDone", {
             tokens: res.tokens_revoked,
             consents: res.consents_revoked,
           }),
+          "success",
         );
       } catch (err) {
         fail(err);
@@ -163,7 +166,7 @@ export function ModerationTab({ app, formApi, showMsg }: Props) {
         ))}
       </SettingsCard>
 
-      <AdminSamlCard target="app" id={app.id} showMsg={showMsg} />
+      <AdminSamlCard target="app" id={app.id} notify={notify} />
 
       <SettingsCard
         id="transfer"

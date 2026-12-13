@@ -23,6 +23,10 @@ A site administrator can read every scope. When an admin acts on a team or an ac
 
 Every scope can be exported, in CSV or JSON, with the same filters as the table you're looking at: `GET /api/audit/<scope>/export?format=csv|json`. Exports are capped at 10,000 events.
 
+Paging uses `GET /api/audit/<scope>/events?page=<n>`: `limit` sets the page
+size (1–100, 50 by default), `sort=asc` returns the oldest events first, and
+the response reports the size it used as `page_size`.
+
 ## What each event shows
 
 - **Time** — when it happened.
@@ -36,6 +40,34 @@ Every scope can be exported, in CSV or JSON, with the same filters as the table 
 ## Filtering
 
 Every audit panel has a **time-range** filter and an **action** filter. Clicking the actor, action or resource in a row sets that filter. **Clear filters** resets them.
+
+### The platform log
+
+**Admin → Audit log** (Transparent Platform Control) behaves like the rest of the
+platform's lists:
+
+- **Filters** start with one **Add filter** button. Add as many conditions as
+  you need — time range, action, actor or resource — each a
+  `field operator value` row you can edit or remove. Conditions combine with
+  **and**; every one can be cleared at once.
+- The endpoint matches actor, resource and action **exactly**, so a condition
+  it can't apply (such as "actor contains") is named under the toolbar and left
+  off rather than returning rows that don't match. Time ranges and the
+  **action** and **time range** pickers next to the filter button narrow it the
+  same way.
+- **Columns** can be reordered, hidden and widened from **Display options**;
+  dragging a divider resizes only the column on its left and shifts the following columns together. Scroll horizontally on narrow screens. Double-click to restore the default width. Time and action always stay.
+- **Sort** by the **time** heading: newest first, oldest first, then the
+  default. The other columns show no sort arrow because the endpoint orders by
+  time only.
+- **Paging** shows the range and page you're on, lets you pick 25, 50 or 100
+  rows, jump to the first or last page, and type a page number.
+- Your column layout, rows per page and sort order are remembered in this
+  browser only.
+- A row opens the full event in a drawer from the right; its buttons narrow the
+  log to the same action, actor or resource.
+
+The user, team and per-user logs keep the simpler filter row and dialog.
 
 ## Webhooks
 

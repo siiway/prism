@@ -30,10 +30,9 @@ import {
   SettingsFooter,
   SettingsPage,
   SettingsRow,
-  SettingsToast,
   SkeletonSettingsCard,
   useConfirm,
-  useToastMessage,
+  useToast,
 } from "@siiway/ui-react";
 import { useAuthStore } from "../../store/auth";
 import { VerificationCard } from "./VerificationCard";
@@ -60,7 +59,7 @@ export function DomainDetail() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
   const { confirm, confirmDialog } = useConfirm();
   const { id = "", teamId } = useParams<{ id: string; teamId?: string }>();
   const isTeam = !!teamId;
@@ -107,7 +106,7 @@ export function DomainDetail() {
   const myId = useAuthStore((s) => s.user?.id);
   const addedByMe = !domain?.user_id || domain.user_id === myId;
   const fail = (err: unknown, fallback: string) =>
-    showMsg("error", apiErrorText(err, fallback));
+    notify(apiErrorText(err, fallback), "error");
   const refresh = async () => {
     await qc.invalidateQueries({
       queryKey: isTeam ? ["team-domain", teamId, id] : ["domain", id],
@@ -136,10 +135,10 @@ export function DomainDetail() {
           ? await api.verifyTeamDomain(teamId, id, method)
           : await api.verifyDomain(id, method);
         if (res.verified) {
-          showMsg("success", t("domains.domainVerified"));
+          notify(t("domains.domainVerified"), "success");
           await refresh();
         } else {
-          showMsg("error", t("domains.verificationCheckFailed"));
+          notify(t("domains.verificationCheckFailed"), "error");
         }
       } catch (err) {
         fail(err, t("domains.verificationFailed"));
@@ -151,7 +150,7 @@ export function DomainDetail() {
       try {
         await api.shareDomainToTeam(id, targetTeam);
         await qc.invalidateQueries({ queryKey: ["team-domains", targetTeam] });
-        showMsg("success", t("domains.domainSharedWithTeam"));
+        notify(t("domains.domainSharedWithTeam"), "success");
       } catch (err) {
         fail(err, t("domains.shareFailed"));
       }
@@ -188,7 +187,7 @@ export function DomainDetail() {
       try {
         await api.shareTeamDomainToPersonal(teamId!, id);
         await qc.invalidateQueries({ queryKey: ["domains"] });
-        showMsg("success", t("domains.domainSharedToPersonal"));
+        notify(t("domains.domainSharedToPersonal"), "success");
       } catch (err) {
         fail(err, t("domains.shareFailed"));
       }
@@ -261,8 +260,6 @@ export function DomainDetail() {
           {domain.verified ? t("domains.verifiedBadge") : t("domains.pending")}
         </Badge>
       </div>
-
-      <SettingsToast message={message} />
 
       <VerificationCard
         domain={domain}

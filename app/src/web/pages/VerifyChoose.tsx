@@ -2,15 +2,13 @@
 
 import {
   Button,
-  MessageBar,
-  MessageBarBody,
   Spinner,
   Text,
   Title2,
   makeStyles,
   tokens,
 } from "@fluentui/react-components";
-import { CopyButton } from "@siiway/ui-react";
+import { CopyButton, useToast } from "@siiway/ui-react";
 import {
   ArrowSyncRegular,
   MailRegular,
@@ -68,6 +66,7 @@ export function VerifyChoose() {
   const styles = useStyles();
   const navigate = useNavigate();
   const { t } = useTranslation();
+  const notify = useToast();
   const { user } = useAuthStore();
 
   const { data: site } = useQuery({
@@ -99,22 +98,13 @@ export function VerifyChoose() {
     code: string;
     method: "imap" | "email";
   } | null>(null);
-  const [msg, setMsg] = useState<{
-    type: "success" | "error";
-    text: string;
-  } | null>(null);
-
   const handleResend = async () => {
     setResendLoading(true);
-    setMsg(null);
     try {
       await api.resendVerifyEmail(captcha);
-      setMsg({ type: "success", text: t("verifyChoose.linkSent") });
+      notify(t("verifyChoose.linkSent"), "success");
     } catch (err) {
-      setMsg({
-        type: "error",
-        text: apiErrorText(err, t("common.error")),
-      });
+      notify(apiErrorText(err, t("common.error")), "error");
     } finally {
       setResendLoading(false);
       resetCaptcha();
@@ -123,15 +113,11 @@ export function VerifyChoose() {
 
   const handleGetAddress = async () => {
     setCodeLoading(true);
-    setMsg(null);
     try {
       const res = await api.emailVerifyCode(captcha);
       setVerifyData(res);
     } catch (err) {
-      setMsg({
-        type: "error",
-        text: apiErrorText(err, t("common.error")),
-      });
+      notify(apiErrorText(err, t("common.error")), "error");
     } finally {
       setCodeLoading(false);
       resetCaptcha();
@@ -140,22 +126,18 @@ export function VerifyChoose() {
 
   const handleCheckStatus = async () => {
     setCheckingStatus(true);
-    setMsg(null);
     try {
       const res = await api.checkEmailVerification();
       if (res.verified) {
-        setMsg({ type: "success", text: t("verifyChoose.verified") });
+        notify(t("verifyChoose.verified"), "success");
         setTimeout(() => navigate("/"), 1500);
       } else if (res.taken) {
-        setMsg({ type: "error", text: t("verifyChoose.taken") });
+        notify(t("verifyChoose.taken"), "error");
       } else {
-        setMsg({ type: "error", text: t("verifyChoose.notYetVerified") });
+        notify(t("verifyChoose.notYetVerified"), "error");
       }
     } catch (err) {
-      setMsg({
-        type: "error",
-        text: apiErrorText(err, t("common.error")),
-      });
+      notify(apiErrorText(err, t("common.error")), "error");
     } finally {
       setCheckingStatus(false);
     }
@@ -174,12 +156,6 @@ export function VerifyChoose() {
         <Text style={{ color: tokens.colorNeutralForeground3 }}>
           {t("verifyChoose.desc")}
         </Text>
-
-        {msg && (
-          <MessageBar intent={msg.type === "success" ? "success" : "error"}>
-            <MessageBarBody>{msg.text}</MessageBarBody>
-          </MessageBar>
-        )}
 
         {site && site.captcha.captcha_providers.length > 0 && (
           <Captcha

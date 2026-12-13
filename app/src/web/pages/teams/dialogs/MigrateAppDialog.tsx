@@ -20,16 +20,19 @@ import { type OAuthApp } from "../../../lib/api";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi } from "../../../lib/api-context";
 
+/** Shows a success or error notice. */
+type Notify = (text: string, intent?: "success" | "error") => void;
+
 interface MigrateAppDialogProps {
   teamId: string;
   personalApps: OAuthApp[];
-  showMsg: (type: "success" | "error", text: string) => void;
+  notify: Notify;
 }
 
 export function MigrateAppDialog({
   teamId,
   personalApps,
-  showMsg,
+  notify,
 }: MigrateAppDialogProps) {
   const api = useApi();
   const { t } = useTranslation();
@@ -47,9 +50,9 @@ export function MigrateAppDialog({
       await qc.invalidateQueries({ queryKey: ["apps"] });
       setOpen(false);
       setSelectedAppId("");
-      showMsg("success", t("teams.appMovedToTeam"));
+      notify(t("teams.appMovedToTeam"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("teams.failedMigrateApp")));
+      notify(apiErrorText(err, t("teams.failedMigrateApp")), "error");
     } finally {
       setMigrating(false);
     }

@@ -36,10 +36,9 @@ import {
   SettingsFooter,
   SettingsPage,
   SettingsRow,
-  SettingsToast,
   SkeletonSettingsCard,
   useConfirm,
-  useToastMessage,
+  useToast,
 } from "@siiway/ui-react";
 import { profileTitle } from "./profileTitle";
 
@@ -59,7 +58,7 @@ export function SamlProfileDetail() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
   const { confirm, confirmDialog } = useConfirm();
   const { id = "" } = useParams<{ id: string }>();
 
@@ -87,7 +86,7 @@ export function SamlProfileDetail() {
     try {
       await action();
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.saveFailed")));
+      notify(apiErrorText(err, t("common.saveFailed")), "error");
     } finally {
       setBusy(null);
     }
@@ -103,7 +102,7 @@ export function SamlProfileDetail() {
       qc.setQueryData(["saml-profile", id], await save(id, nameValue.trim()));
       void qc.invalidateQueries({ queryKey: ["saml-profiles"] });
       setName(null);
-      showMsg("success", t(done));
+      notify(t(done), "success");
     });
   const rename = () =>
     saveName("rename", api.renameSamlProfile, "samlProfiles.renamed");
@@ -165,8 +164,6 @@ export function SamlProfileDetail() {
           </Badge>
         }
       />
-
-      <SettingsToast message={message} />
 
       <SettingsCard
         id="identity"

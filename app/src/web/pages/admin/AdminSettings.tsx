@@ -20,11 +20,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { isSettingsSection } from "./adminNav";
 import { useApi } from "../../lib/api-context";
-import {
-  SettingsToast,
-  SkeletonSettingsPage,
-  useToastMessage,
-} from "@siiway/ui-react";
+import { SkeletonSettingsPage, useToast } from "@siiway/ui-react";
 import type { SiteConfig } from "../../types";
 import { useConfigDraft, useFail, type LegalDraft } from "./settings/shared";
 import { useSettingsStyles } from "./settings/styles";
@@ -55,8 +51,8 @@ export function AdminSettings() {
   // section being unmounted.
   const [legalDraft, setLegalDraft] = useState<LegalDraft>({});
   const [saving, setSaving] = useState(false);
-  const { message, showMsg } = useToastMessage();
-  const fail = useFail(showMsg);
+  const notify = useToast();
+  const fail = useFail(notify);
   // The section comes from the URL; the sidebar lists them (adminNav.ts).
   const { tab: tabParam } = useParams();
   const tab = isSettingsSection(tabParam) ? tabParam : "general";
@@ -68,7 +64,7 @@ export function AdminSettings() {
       await qc.invalidateQueries({ queryKey: ["admin-config"] });
       await qc.invalidateQueries({ queryKey: ["site"] });
       draft.reset();
-      showMsg("success", t("admin.settingsSaved"));
+      notify(t("admin.settingsSaved"), "success");
     } catch (err) {
       fail(err, "admin.saveFailed");
     } finally {
@@ -78,12 +74,10 @@ export function AdminSettings() {
 
   if (isLoading) return <SkeletonSettingsPage cards={[3, 2]} form />;
 
-  const props = { draft, showMsg };
+  const props = { draft, notify };
   const legal = { legalDraft, setLegalDraft };
   return (
     <div className={styles.page}>
-      <SettingsToast message={message} />
-
       {tab === "general" && <GeneralSection {...props} />}
       {tab === "signup" && <SignupSection {...props} />}
       {tab === "auth" && <AuthSection {...props} />}

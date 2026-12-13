@@ -43,7 +43,7 @@ const useStyles = makeStyles({
 // Event handlers only, so the browser's i18n instance is the right one.
 const fail = (err: unknown) => apiErrorText(err, clientI18n.t("common.error"));
 
-function SessionsCard({ userId, showMsg, confirm }: UserTabProps) {
+function SessionsCard({ userId, notify, confirm }: UserTabProps) {
   const api = useApi();
   const styles = useStyles();
   const { t } = useTranslation();
@@ -65,9 +65,9 @@ function SessionsCard({ userId, showMsg, confirm }: UserTabProps) {
     try {
       await action();
       await qc.invalidateQueries({ queryKey: ["admin-user-sessions", userId] });
-      showMsg("success", done);
+      notify(done, "success");
     } catch (err) {
-      showMsg("error", fail(err));
+      notify(fail(err), "error");
     } finally {
       setBusy(null);
     }
@@ -168,7 +168,7 @@ function SessionsCard({ userId, showMsg, confirm }: UserTabProps) {
 }
 
 export function AccessTab(props: UserTabProps) {
-  const { userId, showMsg, confirm } = props;
+  const { userId, notify, confirm } = props;
   const api = useApi();
   const styles = useStyles();
   const { t } = useTranslation();
@@ -207,21 +207,21 @@ export function AccessTab(props: UserTabProps) {
       await qc.invalidateQueries({
         queryKey: ["admin-user-authorizations", userId],
       });
-      showMsg(
-        "success",
+      notify(
         t("admin.revokeGrantsDone", {
           tokens: res.tokens_revoked,
           consents: res.consents_revoked,
         }),
+        "success",
       );
     } catch (err) {
-      showMsg("error", fail(err));
+      notify(fail(err), "error");
     } finally {
       setRevoking(false);
     }
   };
 
-  const common = { showMsg, confirm };
+  const common = { notify, confirm };
 
   return (
     <>

@@ -500,7 +500,7 @@ matching `/api/admin/*` endpoint for every admin action; the main ones are:
 | `GET` / `POST` / `DELETE /api/admin/invites[/:id]`                                              | Site invites                                                                       |
 | `GET /api/admin/teams`, `DELETE /api/admin/teams/:id`                                           | List or disband teams                                                              |
 | `GET /api/admin/domains`, `POST /api/admin/domains/:id/verify`, `DELETE /api/admin/domains/:id` | Domains, including force-verify                                                    |
-| `GET /api/admin/audit-log`                                                                      | Platform audit log                                                                 |
+| `GET /api/audit/platform/events`                                                                | Platform audit log: `page`, `limit` (1–100, default 50), `sort=asc\|desc`          |
 | `GET /api/audit/:scope/export`                                                                  | Export an audit log you can read: `?format=csv\|json`, up to 10,000 events         |
 | `GET /api/admin/login-errors`                                                                   | Failed sign-ins                                                                    |
 | `POST /api/admin/test-email`                                                                    | Send a test email                                                                  |

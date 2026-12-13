@@ -20,7 +20,7 @@ import type { TeamTabProps } from "./types";
 
 const PAGE_SIZE = 20;
 
-export function AppsTab({ team, canManage, showMsg }: TeamTabProps) {
+export function AppsTab({ team, canManage, notify }: TeamTabProps) {
   const api = useApi();
   const { t } = useTranslation();
   const teamId = team.id;
@@ -66,10 +66,10 @@ export function AppsTab({ team, canManage, showMsg }: TeamTabProps) {
               <MigrateAppDialog
                 teamId={teamId}
                 personalApps={personalApps}
-                showMsg={showMsg}
+                notify={notify}
               />
             )}
-            <NewTeamAppDialog teamId={teamId} showMsg={showMsg} />
+            <NewTeamAppDialog teamId={teamId} notify={notify} />
           </>
         )
       }

@@ -33,10 +33,9 @@ import {
   SettingsCard,
   SettingsPage,
   SettingsRow,
-  SettingsToast,
   SkeletonSettingsCard,
   useConfirm,
-  useToastMessage,
+  useToast,
 } from "@siiway/ui-react";
 import { AudienceFields, ContentFields } from "./NoticeFields";
 import {
@@ -64,7 +63,7 @@ export function NoticeDetail() {
   const qc = useQueryClient();
   const { t } = useTranslation();
   const { id = "" } = useParams();
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
   const { confirm, confirmDialog } = useConfirm();
 
   const { data, isLoading, error } = useQuery({
@@ -79,14 +78,14 @@ export function NoticeDetail() {
   const created = (location.state as { created?: string } | null)?.created;
   useEffect(() => {
     if (!created) return;
-    showMsg(
-      "success",
+    notify(
       created === "published"
         ? t("admin.noticePublishedDone")
         : t("admin.noticeCreated"),
+      "success",
     );
     navigate(location.pathname, { replace: true, state: null });
-  }, [created, showMsg, t, navigate, location.pathname]);
+  }, [created, notify, t, navigate, location.pathname]);
 
   // Unsaved edits, field by field, over the server copy.
   const [edits, setEdits] = useState<Partial<NoticeForm>>({});
@@ -108,10 +107,10 @@ export function NoticeDetail() {
       await qc.invalidateQueries({ queryKey: ["admin-notices"] });
       // The board the admin sees is its own query.
       await qc.invalidateQueries({ queryKey: ["notices"] });
-      showMsg("success", done(result));
+      notify(done(result), "success");
       return true;
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.saveFailed")));
+      notify(apiErrorText(err, t("common.saveFailed")), "error");
       return false;
     } finally {
       setBusy(null);
@@ -215,7 +214,7 @@ export function NoticeDetail() {
       await qc.invalidateQueries({ queryKey: ["notices"] });
       navigate("/admin/notices", { replace: true });
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.saveFailed")));
+      notify(apiErrorText(err, t("common.saveFailed")), "error");
       setBusy(null);
     }
   };
@@ -259,8 +258,6 @@ export function NoticeDetail() {
           </>
         }
       />
-
-      <SettingsToast message={message} />
 
       <SettingsCard
         id="status"

@@ -12,7 +12,7 @@ import { SettingsBody, SettingsCard, SettingsFooter } from "@siiway/ui-react";
 import { dropKey, useFail, type LegalDraft, type SectionProps } from "./shared";
 
 export function LegalSection({
-  showMsg,
+  notify,
   legalDraft,
   setLegalDraft,
 }: SectionProps & {
@@ -22,7 +22,7 @@ export function LegalSection({
   const api = useApi();
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const fail = useFail(showMsg);
+  const fail = useFail(notify);
 
   const { data: legalData } = useQuery({
     queryKey: ["admin-legal"],
@@ -52,7 +52,7 @@ export function LegalSection({
         qc.invalidateQueries({ queryKey: ["legal"] }),
       ]);
       setLegalDraft((d) => dropKey(d, slug));
-      showMsg("success", t("admin.settingsSaved"));
+      notify(t("admin.settingsSaved"), "success");
     } catch (err) {
       fail(err, "admin.saveFailed");
     } finally {

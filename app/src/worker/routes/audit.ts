@@ -25,6 +25,7 @@ app.use("*", requireAuth);
 const SECRET_MASK = "__prism_secret_unchanged__";
 const WEBHOOK_KINDS = new Set(["discord", "telegram", "general"]);
 const PAGE_SIZE = 50;
+const MAX_PAGE_SIZE = 100;
 
 // ─── Shared event querying ────────────────────────────────────────────────────
 
@@ -36,6 +37,9 @@ interface EventFilters {
   resourceType?: string;
   resourceId?: string;
   page: number;
+  limit: number;
+  /** Newest first unless asked for the reverse. */
+  ascending: boolean;
 }
 
 function readFilters(c: {
@@ -53,6 +57,11 @@ function readFilters(c: {
     resourceType: c.req.query("resource_type") || undefined,
     resourceId: c.req.query("resource_id") || undefined,
     page: Math.max(1, num(c.req.query("page")) ?? 1),
+    limit: Math.min(
+      MAX_PAGE_SIZE,
+      Math.max(1, Math.floor(num(c.req.query("limit")) ?? PAGE_SIZE)),
+    ),
+    ascending: c.req.query("sort") === "asc",
   };
 }
 
@@ -92,13 +101,14 @@ async function queryEvents(
   f: EventFilters,
 ): Promise<{ events: AuditEventRow[]; total: number }> {
   const { clause, args } = eventWhere(scope, scopeId, f);
-  const offset = (f.page - 1) * PAGE_SIZE;
+  const offset = (f.page - 1) * f.limit;
+  const direction = f.ascending ? "ASC" : "DESC";
 
   const [{ results }, countRow] = await Promise.all([
     env.DB.prepare(
-      `SELECT * FROM audit_events WHERE ${clause} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+      `SELECT * FROM audit_events WHERE ${clause} ORDER BY created_at ${direction}, id ${direction} LIMIT ? OFFSET ?`,
     )
-      .bind(...args, PAGE_SIZE, offset)
+      .bind(...args, f.limit, offset)
       .all<AuditEventRow>(),
     env.DB.prepare(`SELECT COUNT(*) AS n FROM audit_events WHERE ${clause}`)
       .bind(...args)
@@ -531,7 +541,13 @@ function registerScope(
       filters,
     );
     const actions = await distinctActions(c.env, r.scope, r.scopeId);
-    return c.json({ events, total, page: filters.page, actions });
+    return c.json({
+      events,
+      total,
+      page: filters.page,
+      page_size: filters.limit,
+      actions,
+    });
   });
 
   // Export, on every scope rather than just the platform one. A team asked to

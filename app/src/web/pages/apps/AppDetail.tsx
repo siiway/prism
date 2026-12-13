@@ -27,10 +27,9 @@ import {
   BackButton,
   DetailHeader,
   SettingsPage,
-  SettingsToast,
   SkeletonSettingsPage,
-  useToastMessage,
   ViewBanner,
+  useToast,
 } from "@siiway/ui-react";
 import { useAuthStore } from "../../store/auth";
 import { useAdminViewStore } from "../../store/adminView";
@@ -95,7 +94,7 @@ export function AppDetail() {
   const [params] = useSearchParams();
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
   const isSiteAdmin = useAuthStore((state) => state.user?.role === "admin");
   const {
     normalView,
@@ -229,9 +228,9 @@ export function AppDetail() {
             if (k in next && JSON.stringify(next[k]) === value) delete next[k];
           return next;
         });
-        showMsg("success", t("apps.appUpdated"));
+        notify(t("apps.appUpdated"), "success");
       } catch (err) {
-        showMsg("error", apiErrorText(err, t("common.saveFailed")));
+        notify(apiErrorText(err, t("common.saveFailed")), "error");
       } finally {
         setSaving(null);
       }
@@ -358,10 +357,8 @@ export function AppDetail() {
         </TabList>
       </div>
 
-      <SettingsToast message={message} />
-
       {tab === "overview" && (
-        <OverviewTab app={app} formApi={formApi} showMsg={showMsg} />
+        <OverviewTab app={app} formApi={formApi} notify={notify} />
       )}
       {tab === "oauth" && (
         <OAuthTab
@@ -369,18 +366,18 @@ export function AppDetail() {
           formApi={formApi}
           newSecret={newSecret}
           setNewSecret={setNewSecret}
-          showMsg={showMsg}
+          notify={notify}
         />
       )}
-      {tab === "saml" && <SamlTab app={app} showMsg={showMsg} />}
+      {tab === "saml" && <SamlTab app={app} notify={notify} />}
       {tab === "permissions" && (
-        <PermissionsTab app={app} formApi={formApi} showMsg={showMsg} />
+        <PermissionsTab app={app} formApi={formApi} notify={notify} />
       )}
       {tab === "access" && (
-        <AccessTab app={app} formApi={formApi} showMsg={showMsg} />
+        <AccessTab app={app} formApi={formApi} notify={notify} />
       )}
       {tab === "moderation" && (
-        <ModerationTab app={app} formApi={formApi} showMsg={showMsg} />
+        <ModerationTab app={app} formApi={formApi} notify={notify} />
       )}
     </SettingsPage>
   );

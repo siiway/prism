@@ -43,9 +43,12 @@ import {
 import { SamlArt } from "../../../components/Illustrations";
 import { useDetailStyles } from "./styles";
 
+/** Shows a success or error notice. */
+type Notify = (text: string, intent?: "success" | "error") => void;
+
 interface Props {
   app: OAuthApp;
-  showMsg: (type: "success" | "error", text: string) => void;
+  notify: Notify;
 }
 
 interface SamlForm {
@@ -107,7 +110,7 @@ function downloadPem(pem: string) {
   URL.revokeObjectURL(url);
 }
 
-export function SamlTab({ app, showMsg }: Props) {
+export function SamlTab({ app, notify }: Props) {
   const api = useApi();
   const qc = useQueryClient();
   const styles = useDetailStyles();
@@ -155,9 +158,9 @@ export function SamlTab({ app, showMsg }: Props) {
       );
       setEdits({});
       setSettingUp(false);
-      showMsg("success", t("apps.saml.saved"));
+      notify(t("apps.saml.saved"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.saveFailed")));
+      notify(apiErrorText(err, t("common.saveFailed")), "error");
     } finally {
       setSaving(false);
     }
@@ -174,9 +177,9 @@ export function SamlTab({ app, showMsg }: Props) {
       await api.deleteAppSaml(app.id);
       await qc.invalidateQueries({ queryKey: ["app-saml", app.id] });
       setEdits({});
-      showMsg("success", t("apps.saml.turnedOff"));
+      notify(t("apps.saml.turnedOff"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.saveFailed")));
+      notify(apiErrorText(err, t("common.saveFailed")), "error");
     }
   };
 

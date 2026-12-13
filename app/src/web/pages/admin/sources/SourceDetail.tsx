@@ -25,10 +25,9 @@ import {
   SettingsCard,
   SettingsPage,
   SettingsRow,
-  SettingsToast,
   SkeletonSettingsCard,
   useConfirm,
-  useToastMessage,
+  useToast,
 } from "@siiway/ui-react";
 import {
   ButtonFields,
@@ -63,7 +62,7 @@ export function SourceDetail() {
   const qc = useQueryClient();
   const { t } = useTranslation();
   const { id = "" } = useParams();
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
   const { confirm, confirmDialog } = useConfirm();
 
   const { data, isLoading, error } = useQuery({
@@ -86,7 +85,7 @@ export function SourceDetail() {
     await qc.invalidateQueries({ queryKey: ["site"] });
   };
   const fail = (err: unknown) =>
-    showMsg("error", apiErrorText(err, t("common.saveFailed")));
+    notify(apiErrorText(err, t("common.saveFailed")), "error");
 
   const patch = async (
     key: string,
@@ -98,7 +97,7 @@ export function SourceDetail() {
     try {
       await api.adminUpdateOAuthSource(id, body);
       await refresh();
-      showMsg("success", done);
+      notify(done, "success");
       return true;
     } catch (err) {
       fail(err);
@@ -215,8 +214,6 @@ export function SourceDetail() {
           </>
         }
       />
-
-      <SettingsToast message={message} />
 
       <SettingsCard id="sign-in" title={t("admin.oauthStatusTitle")}>
         <SettingsRow

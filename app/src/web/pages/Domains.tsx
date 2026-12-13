@@ -29,9 +29,8 @@ import {
   ListSearch,
   PageHeader,
   Pagination,
-  SettingsToast,
   useDebouncedSearch,
-  useToastMessage,
+  useToast,
 } from "@siiway/ui-react";
 import { DomainArt } from "../components/Illustrations";
 
@@ -100,7 +99,7 @@ export function Domains() {
   const navigate = useNavigate();
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
   const { data: site } = useQuery({
     queryKey: ["site"],
     queryFn: api.site,
@@ -131,13 +130,13 @@ export function Domains() {
     try {
       const res = await api.verifyDomain(id);
       if (res.verified) {
-        showMsg("success", t("domains.domainVerified"));
+        notify(t("domains.domainVerified"), "success");
         await qc.invalidateQueries({ queryKey: ["domains"] });
       } else {
-        showMsg("error", t("domains.verificationCheckFailed"));
+        notify(t("domains.verificationCheckFailed"), "error");
       }
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("domains.verificationFailed")));
+      notify(apiErrorText(err, t("domains.verificationFailed")), "error");
     } finally {
       setVerifying(null);
     }
@@ -174,12 +173,6 @@ export function Domains() {
         subtitle={t("domains.description")}
         actions={addButton}
       />
-
-      {message && (
-        <div className={styles.toast}>
-          <SettingsToast message={message} />
-        </div>
-      )}
 
       {isFetching && !data && (
         <Skeleton aria-busy>

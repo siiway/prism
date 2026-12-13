@@ -63,11 +63,10 @@ import {
   SettingsFooter,
   SettingsPage,
   SettingsRow,
-  SettingsToast,
   SkeletonSettingsPage,
   useConfirm,
-  useToastMessage,
   CopyButton,
+  useToast,
 } from "@siiway/ui-react";
 
 // Turn a raw User-Agent string into a friendly "Browser on OS" label for
@@ -242,7 +241,7 @@ export function Security() {
     queryFn: api.listSessions,
   });
 
-  const { message, showMsg } = useToastMessage(6000);
+  const notify = useToast();
   const { confirm, confirmDialog } = useConfirm();
   // Errors from an action inside a dialog show in that dialog. Only one
   // dialog is open at a time, so one slot serves them all; it is cleared
@@ -273,16 +272,16 @@ export function Security() {
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
     if (pwForm.next !== pwForm.confirm) {
-      showMsg("error", t("profile.passwordMismatch"));
+      notify(t("profile.passwordMismatch"), "error");
       return;
     }
     setPwLoading(true);
     try {
       await api.changePassword(pwForm.current, pwForm.next);
       closePassword();
-      showMsg("success", t("profile.passwordChanged"));
+      notify(t("profile.passwordChanged"), "success");
     } catch (err) {
-      showMsg("error", errorText(err, "profile.passwordChangeFailed"));
+      notify(errorText(err, "profile.passwordChangeFailed"), "error");
     } finally {
       setPwLoading(false);
     }
@@ -328,7 +327,7 @@ export function Security() {
 
   const handleSaveOAuthSettings = async () => {
     if (!isValidTtl(accessTtl) || !isValidTtl(refreshTtl)) {
-      showMsg("error", t("security.tokenTtlInvalid"));
+      notify(t("security.tokenTtlInvalid"), "error");
       return;
     }
     setSavingOAuthSettings(true);
@@ -339,9 +338,9 @@ export function Security() {
         notify_on_auto_authorization: notifyOnAutoAuth,
       });
       await qc.invalidateQueries({ queryKey: ["me"] });
-      showMsg("success", t("security.oauthSettingsSaved"));
+      notify(t("security.oauthSettingsSaved"), "success");
     } catch (err) {
-      showMsg("error", errorText(err, "security.oauthSettingsSaveFailed"));
+      notify(errorText(err, "security.oauthSettingsSaveFailed"), "error");
     } finally {
       setSavingOAuthSettings(false);
     }
@@ -415,7 +414,7 @@ export function Security() {
         qc.invalidateQueries({ queryKey: ["me"] }),
         refetchTotp(),
       ]);
-      showMsg("success", t("security.authenticatorAdded"));
+      notify(t("security.authenticatorAdded"), "success");
     } catch (err) {
       setDialogError(errorText(err, "security.invalidCode"));
     } finally {
@@ -434,7 +433,7 @@ export function Security() {
         qc.invalidateQueries({ queryKey: ["me"] }),
         refetchTotp(),
       ]);
-      showMsg("success", t("security.authenticatorRemoved"));
+      notify(t("security.authenticatorRemoved"), "success");
     } catch (err) {
       setDialogError(errorText(err, "security.invalidCode"));
     }
@@ -448,7 +447,7 @@ export function Security() {
       setResetBkCode("");
       setResetOpen(false);
       await refetchTotp();
-      showMsg("success", t("security.backupCodesRegenerated"));
+      notify(t("security.backupCodesRegenerated"), "success");
     } catch (err) {
       setDialogError(errorText(err, "security.invalidCode"));
     }
@@ -473,7 +472,7 @@ export function Security() {
       setPasskeyName("");
       setPasskeyOpen(false);
       await refetchPasskeys();
-      showMsg("success", t("security.passkeyRegistered"));
+      notify(t("security.passkeyRegistered"), "success");
     } catch (err) {
       setDialogError(errorText(err, "security.passkeyRegistrationFailed"));
     } finally {
@@ -485,9 +484,9 @@ export function Security() {
     try {
       await api.deletePasskey(id);
       await refetchPasskeys();
-      showMsg("success", t("security.passkeyRemoved"));
+      notify(t("security.passkeyRemoved"), "success");
     } catch (err) {
-      showMsg("error", errorText(err, "security.failedRemovePasskey"));
+      notify(errorText(err, "security.failedRemovePasskey"), "error");
     }
   };
 
@@ -503,14 +502,14 @@ export function Security() {
     try {
       await api.updateMe({ gpg_require_2fa: checked });
       await qc.invalidateQueries({ queryKey: ["me"] });
-      showMsg(
-        "success",
+      notify(
         checked
           ? t("security.gpgRequire2faEnabled")
           : t("security.gpgRequire2faDisabled"),
+        "success",
       );
     } catch (err) {
-      showMsg("error", errorText(err, "security.gpgRequire2faSaveFailed"));
+      notify(errorText(err, "security.gpgRequire2faSaveFailed"), "error");
     } finally {
       setGpgRequire2faSaving(false);
     }
@@ -536,7 +535,7 @@ export function Security() {
       if (res.skipped > 0) {
         parts.push(t("security.gpgKeysSkipped", { count: res.skipped }));
       }
-      showMsg("success", parts.join(" "));
+      notify(parts.join(" "), "success");
     } catch (err) {
       setDialogError(errorText(err, "security.gpgKeyAddFailed"));
     } finally {
@@ -548,9 +547,9 @@ export function Security() {
     try {
       await api.deleteGpgKey(id);
       await refetchGpg();
-      showMsg("success", t("security.gpgKeyRemoved"));
+      notify(t("security.gpgKeyRemoved"), "success");
     } catch (err) {
-      showMsg("error", errorText(err, "security.gpgKeyRemoveFailed"));
+      notify(errorText(err, "security.gpgKeyRemoveFailed"), "error");
     }
   };
 
@@ -574,9 +573,9 @@ export function Security() {
       await api.revokeSession(id);
       setSelectedSession(null);
       await refetchSessions();
-      showMsg("success", t("security.sessionRevoked"));
+      notify(t("security.sessionRevoked"), "success");
     } catch (err) {
-      showMsg("error", errorText(err, "security.failedRevokeSession"));
+      notify(errorText(err, "security.failedRevokeSession"), "error");
     }
   };
 
@@ -588,10 +587,8 @@ export function Security() {
       setRevokeAllOpen(false);
       setSelectedSession(null);
       await refetchSessions();
-      showMsg(
-        "success",
-        t("security.sessionsRevokedCount", { n: res.revoked }),
-      );
+      await refetchSessions();
+      notify(t("security.sessionsRevokedCount", { n: res.revoked }), "success");
     } catch (err) {
       setDialogError(errorText(err, "security.failedRevokeSession"));
     } finally {
@@ -639,7 +636,6 @@ export function Security() {
         subtitle={t("security.subtitle")}
         style={{ marginBottom: 4 }}
       />
-      <SettingsToast message={message} />
 
       {isPageLoading ? (
         <SkeletonSettingsPage cards={[0, 1, 1, 2, 2]} />

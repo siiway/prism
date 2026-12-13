@@ -1,7 +1,12 @@
 // The app's UiProvider: the SiiWay theme in the site's accent colour and the
 // scheme the person chose, plus the site's custom CSS, icon and tab title.
 
-import { UiProvider, type Scheme, type UiRouter } from "@siiway/ui-react";
+import {
+  ToastProvider,
+  UiProvider,
+  type Scheme,
+  type UiRouter,
+} from "@siiway/ui-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -82,7 +87,9 @@ export function ThemeProvider({
       onPageTitle={setDocumentPageTitle}
       style={{ minHeight: "100vh" }}
     >
-      {children}
+      {/* One toaster for the whole app: pages send notices with useToast()
+          instead of keeping a banner of their own. */}
+      <ToastProvider>{children}</ToastProvider>
     </UiProvider>
   );
 }

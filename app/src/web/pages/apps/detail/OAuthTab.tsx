@@ -35,6 +35,9 @@ import { SectionFooter } from "./shared";
 import { useDetailStyles } from "./styles";
 import { type AppFormApi } from "./form";
 
+/** Shows a success or error notice. */
+type Notify = (text: string, intent?: "success" | "error") => void;
+
 const AUTH_METHODS = [
   "client_secret_basic",
   "client_secret_post",
@@ -60,7 +63,7 @@ interface Props {
   /** A secret just created or rotated; shown once. */
   newSecret: string;
   setNewSecret: (secret: string) => void;
-  showMsg: (type: "success" | "error", text: string) => void;
+  notify: Notify;
 }
 
 export function OAuthTab({
@@ -68,7 +71,7 @@ export function OAuthTab({
   formApi,
   newSecret,
   setNewSecret,
-  showMsg,
+  notify,
 }: Props) {
   const api = useApi();
   const appOrigin = useAppOrigin();
@@ -99,7 +102,7 @@ export function OAuthTab({
       setNewSecret(res.client_secret);
       await qc.invalidateQueries({ queryKey: ["app", app.id] });
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.saveFailed")));
+      notify(apiErrorText(err, t("common.saveFailed")), "error");
     } finally {
       setRotating(false);
     }

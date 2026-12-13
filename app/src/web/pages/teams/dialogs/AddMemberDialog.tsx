@@ -19,12 +19,15 @@ import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi } from "../../../lib/api-context";
 
+/** Shows a success or error notice. */
+type Notify = (text: string, intent?: "success" | "error") => void;
+
 interface AddMemberDialogProps {
   teamId: string;
-  showMsg: (type: "success" | "error", text: string) => void;
+  notify: Notify;
 }
 
-export function AddMemberDialog({ teamId, showMsg }: AddMemberDialogProps) {
+export function AddMemberDialog({ teamId, notify }: AddMemberDialogProps) {
   const api = useApi();
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -44,9 +47,9 @@ export function AddMemberDialog({ teamId, showMsg }: AddMemberDialogProps) {
       await qc.invalidateQueries({ queryKey: ["team-members", teamId] });
       setOpen(false);
       setForm({ username: "", role: "member" });
-      showMsg("success", t("teams.memberAdded"));
+      notify(t("teams.memberAdded"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("teams.failedAddMember")));
+      notify(apiErrorText(err, t("teams.failedAddMember")), "error");
     } finally {
       setAdding(false);
     }

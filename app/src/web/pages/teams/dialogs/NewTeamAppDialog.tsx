@@ -20,13 +20,17 @@ import { type RedirectUri } from "../../../lib/api";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi } from "../../../lib/api-context";
 import { RedirectUriEditor } from "../../../components/RedirectUriEditor";
+import {} from "@siiway/ui-react";
+
+/** Shows a success or error notice. */
+type Notify = (text: string, intent?: "success" | "error") => void;
 
 interface NewTeamAppDialogProps {
   teamId: string;
-  showMsg: (type: "success" | "error", text: string) => void;
+  notify: Notify;
 }
 
-export function NewTeamAppDialog({ teamId, showMsg }: NewTeamAppDialogProps) {
+export function NewTeamAppDialog({ teamId, notify }: NewTeamAppDialogProps) {
   const api = useApi();
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -73,7 +77,7 @@ export function NewTeamAppDialog({ teamId, showMsg }: NewTeamAppDialogProps) {
         state: { clientSecret: res.app.client_secret },
       });
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("teams.failedCreateApp")));
+      notify(apiErrorText(err, t("teams.failedCreateApp")), "error");
     } finally {
       setCreating(false);
     }

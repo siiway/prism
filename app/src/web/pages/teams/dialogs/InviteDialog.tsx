@@ -14,13 +14,16 @@ import {
   Text,
   tokens,
 } from "@fluentui/react-components";
-import { Select, CopyButton } from "@siiway/ui-react";
+import { CopyButton, Select } from "@siiway/ui-react";
 import { LinkRegular, MailRegular } from "@fluentui/react-icons";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi } from "../../../lib/api-context";
+
+/** Shows a success or error notice. */
+type Notify = (text: string, intent?: "success" | "error") => void;
 import {
   absoluteInviteExpiry,
   relativeInviteExpiry,
@@ -34,13 +37,13 @@ interface InviteDialogProps {
    *  option entirely when it can't, rather than showing a control that
    *  always errors. */
   canRegister?: boolean;
-  showMsg: (type: "success" | "error", text: string) => void;
+  notify: Notify;
 }
 
 export function InviteDialog({
   teamId,
   canRegister,
-  showMsg,
+  notify,
 }: InviteDialogProps) {
   const api = useApi();
   const { t } = useTranslation();
@@ -115,7 +118,7 @@ export function InviteDialog({
             : null
           : absoluteInviteExpiry(absoluteExpiry, now);
       if (!expiresAt) {
-        showMsg("error", t("teams.inviteExpiryInvalid"));
+        notify(t("teams.inviteExpiryInvalid"), "error");
         return;
       }
       const res = await api.createTeamInvite(teamId, {
@@ -134,9 +137,9 @@ export function InviteDialog({
         ? `${window.location.origin}/join/${teamId}?invite=${res.invite.token}`
         : `${window.location.origin}/teams/join/${res.invite.token}`;
       setCreatedLink(link);
-      if (res.invite.email) showMsg("success", t("teams.inviteEmailSent"));
+      if (res.invite.email) notify(t("teams.inviteEmailSent"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("teams.failedCreateInvite")));
+      notify(apiErrorText(err, t("teams.failedCreateInvite")), "error");
     } finally {
       setCreating(false);
     }

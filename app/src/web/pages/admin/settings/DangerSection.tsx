@@ -39,7 +39,7 @@ const JOB_LABEL_KEYS: Record<MaintenanceJobKey, string> = {
   "reap-dissolved-teams": "admin.job_reap_dissolved_teams",
 };
 
-export function DangerSection({ showMsg }: SectionProps) {
+export function DangerSection({ notify }: SectionProps) {
   const api = useApi();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -47,7 +47,7 @@ export function DangerSection({ showMsg }: SectionProps) {
   const { t } = useTranslation();
   const styles = useSettingsStyles();
   const { confirm, confirmDialog } = useConfirm();
-  const fail = useFail(showMsg);
+  const fail = useFail(notify);
 
   // Mass session revocation. The preview is what turns the button from a
   // dare into a decision — an operator should know how many people they are
@@ -69,26 +69,26 @@ export function DangerSection({ showMsg }: SectionProps) {
     mutationFn: (key: string) => api.adminRunMaintenanceJob(key),
     onSuccess: (res) => {
       setRunningJob(null);
-      showMsg(
-        "success",
+      notify(
         res.processed === null
           ? t("admin.jobDone", { ms: res.duration_ms })
           : t("admin.jobDoneCount", {
               count: res.processed,
               ms: res.duration_ms,
             }),
+        "success",
       );
     },
     onError: (err) => {
       setRunningJob(null);
-      showMsg("error", apiErrorText(err, t("common.error")));
+      notify(apiErrorText(err, t("common.error")), "error");
     },
   });
   const revokeSessions = useMutation({
     mutationFn: () => api.adminRevokeAllSessions(revokeIncludeSelf),
     onSuccess: async (res) => {
       await qc.invalidateQueries({ queryKey: ["admin-revoke-preview"] });
-      showMsg("success", t("admin.revokeSessionsDone", { count: res.deleted }));
+      notify(t("admin.revokeSessionsDone", { count: res.deleted }), "success");
       // Revoking your own session leaves the page holding a token the server
       // has already forgotten; clear it rather than let the next request 401.
       if (!res.your_session_kept) {
@@ -96,7 +96,7 @@ export function DangerSection({ showMsg }: SectionProps) {
         navigate("/login");
       }
     },
-    onError: (err) => showMsg("error", apiErrorText(err, t("common.error"))),
+    onError: (err) => notify(apiErrorText(err, t("common.error")), "error"),
   });
 
   const [resetting, setResetting] = useState(false);
@@ -157,7 +157,7 @@ export function DangerSection({ showMsg }: SectionProps) {
   ) => {
     setMigrating(key);
     try {
-      showMsg("success", await run());
+      notify(await run(), "success");
       await refetch();
     } catch (err) {
       fail(err, failKey);
@@ -258,7 +258,7 @@ export function DangerSection({ showMsg }: SectionProps) {
       });
       closeResetStep();
       await refetchResetStatus();
-      showMsg("success", t("admin.resetRequested"));
+      notify(t("admin.resetRequested"), "success");
     } catch (err) {
       fail(err, "admin.resetFailed");
     } finally {
@@ -271,7 +271,7 @@ export function DangerSection({ showMsg }: SectionProps) {
       await api.adminResetCancel();
       closeResetStep();
       await refetchResetStatus();
-      showMsg("success", t("admin.resetCancelled"));
+      notify(t("admin.resetCancelled"), "success");
     } catch (err) {
       fail(err, "admin.resetFailed");
     }

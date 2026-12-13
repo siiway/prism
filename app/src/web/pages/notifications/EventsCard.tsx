@@ -15,7 +15,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { NotificationRules } from "../../lib/api";
 import { useApi } from "../../lib/api-context";
-import { SettingsCard } from "@siiway/ui-react";
+import { SettingsCard, useToast } from "@siiway/ui-react";
 import { DestinationList } from "./DestinationList";
 import { EventLevels } from "./EventLevels";
 import { JsonDialog } from "./JsonDialog";
@@ -43,13 +43,13 @@ export function EventsCard({
 }) {
   const api = useApi();
   const qc = useQueryClient();
+  const notify = useToast();
   const { t } = useTranslation();
   const styles = useStyles();
   const shared = useNotificationStyles();
 
   const [rules, setRules] = useState<NotificationRules>(savedRules);
   const [dirty, setDirty] = useState(false);
-  const [saved, setSaved] = useState(false);
   const [jsonOpen, setJsonOpen] = useState(false);
   const [selectedDest, setSelectedDest] = useState<string | null>(null);
 
@@ -74,15 +74,13 @@ export function EventsCard({
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["notification-prefs"] });
       setDirty(false);
-      setSaved(true);
-      setTimeout(() => setSaved(false), 3000);
+      notify(t("notifications.saved"), "success");
     },
   });
 
   function updateRules(next: NotificationRules) {
     setRules(next);
     setDirty(true);
-    setSaved(false);
   }
 
   const current =
@@ -146,9 +144,7 @@ export function EventsCard({
 
       <SaveBar
         dirty={dirty}
-        saved={saved}
         pending={mutation.isPending}
-        savedLabel={t("notifications.saved")}
         onDiscard={() => {
           setRules(savedRules);
           setDirty(false);

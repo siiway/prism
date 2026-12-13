@@ -34,10 +34,9 @@ import {
   SettingsPage,
   SettingsRow,
   SettingsSubhead,
-  SettingsToast,
   SkeletonSettingsCard,
   useConfirm,
-  useToastMessage,
+  useToast,
 } from "@siiway/ui-react";
 import { useAuthStore } from "../store/auth";
 import { NoProvidersArt, ProviderSetupArt } from "../components/Illustrations";
@@ -219,7 +218,7 @@ export function Connections() {
   const navigate = useNavigate();
   const { t } = useTranslation();
   const isAdmin = useAuthStore((s) => s.user?.role === "admin");
-  const { message, showMsg } = useToastMessage(8000);
+  const notify = useToast();
   const { confirm, confirmDialog } = useConfirm();
 
   const {
@@ -257,8 +256,8 @@ export function Connections() {
     // Queued so the setState isn't part of the effect body proper; the
     // history rewrite stays here so a reload doesn't replay the message.
     queueMicrotask(() => {
-      if (error) showMsg("error", errorText(error));
-      else showMsg("success", t("connections.connectedSuccessfully"));
+      if (error) notify(errorText(error), "error");
+      else notify(t("connections.connectedSuccessfully"), "success");
     });
     window.history.replaceState({}, "", window.location.pathname);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -284,11 +283,11 @@ export function Connections() {
       if (err instanceof ApiError && err.code === "provider_unavailable") {
         void qc.invalidateQueries({ queryKey: ["site"] });
         void qc.invalidateQueries({ queryKey: ["connections"] });
-        showMsg("error", t("connections.providerUnavailable"));
+        notify(t("connections.providerUnavailable"), "error");
       } else {
-        showMsg(
-          "error",
+        notify(
           apiErrorText(err, t("connections.failedStartConnection")),
+          "error",
         );
       }
       setBusy(null);
@@ -314,12 +313,13 @@ export function Connections() {
     try {
       await api.disconnectConnection(id);
       await qc.invalidateQueries({ queryKey: ["connections"] });
-      showMsg(
-        "success",
+      await qc.invalidateQueries({ queryKey: ["connections"] });
+      notify(
         t("connections.disconnectedFrom", { provider: providerName }),
+        "success",
       );
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("connections.disconnectFailed")));
+      notify(apiErrorText(err, t("connections.disconnectFailed")), "error");
     } finally {
       setBusy(null);
     }
@@ -331,16 +331,16 @@ export function Connections() {
     try {
       await api.refreshConnection(id);
       await qc.invalidateQueries({ queryKey: ["connections"] });
-      showMsg(
-        "success",
+      notify(
         t("connections.refreshedFrom", { provider: providerName }),
+        "success",
       );
     } catch (err) {
-      showMsg(
-        "error",
+      notify(
         err instanceof ApiError
           ? errorText(err.message)
           : t("connections.refreshFailed"),
+        "error",
       );
     } finally {
       setBusy(null);
@@ -406,7 +406,6 @@ export function Connections() {
         subtitle={t("connections.description")}
         style={{ marginBottom: 0 }}
       />
-      <SettingsToast message={message} />
 
       {/* Without the provider list we can't tell an enabled source from a
           disabled one, so say so rather than marking every group disabled. */}

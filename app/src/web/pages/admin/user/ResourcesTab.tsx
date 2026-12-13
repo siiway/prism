@@ -27,7 +27,7 @@ interface PersonalApp {
   created_at: number;
 }
 
-export function ResourcesTab({ userId, apps, showMsg, confirm }: UserTabProps) {
+export function ResourcesTab({ userId, apps, notify, confirm }: UserTabProps) {
   const api = useApi();
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -59,9 +59,9 @@ export function ResourcesTab({ userId, apps, showMsg, confirm }: UserTabProps) {
       await qc.invalidateQueries({
         queryKey: ["admin-user-notifications", userId],
       });
-      showMsg("success", t("admin.notificationRulesResetDone"));
+      notify(t("admin.notificationRulesResetDone"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.error")));
+      notify(apiErrorText(err, t("common.error")), "error");
     } finally {
       setResetting(false);
     }
@@ -144,7 +144,7 @@ export function ResourcesTab({ userId, apps, showMsg, confirm }: UserTabProps) {
         removeLabel={t("common.remove")}
         onRemove={(domainId) => api.adminRemoveUserDomain(userId, domainId)}
         doneText={t("common.removedDone")}
-        showMsg={showMsg}
+        notify={notify}
         confirm={confirm}
       />
 

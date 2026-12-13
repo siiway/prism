@@ -3000,6 +3000,7 @@
     "colSource": "Source",
     "noEventsYet": "Nothing recorded yet.",
     "filterSame": "Show only events with the same",
+    "filterUnsupported": "Not every condition can be narrowed on here; these were left off: {{fields}}.",
     "deleteWebhookTitle": "Delete webhook?",
     "deleteWebhookBody": "“{{name}}” will stop receiving audit events.",
     "webhookUrlPlaceholder": "https://example.com/hook?token={id}",

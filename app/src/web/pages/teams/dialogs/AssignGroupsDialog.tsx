@@ -23,19 +23,23 @@ import { useTranslation } from "react-i18next";
 import { type TeamMember } from "../../../lib/api";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi } from "../../../lib/api-context";
+import {} from "@siiway/ui-react";
+
+/** Shows a success or error notice. */
+type Notify = (text: string, intent?: "success" | "error") => void;
 
 interface AssignGroupsDialogProps {
   teamId: string;
   member: TeamMember;
   onClose: () => void;
-  showMsg: (type: "success" | "error", text: string) => void;
+  notify: Notify;
 }
 
 export function AssignGroupsDialog({
   teamId,
   member,
   onClose,
-  showMsg,
+  notify,
 }: AssignGroupsDialogProps) {
   const api = useApi();
   const { t } = useTranslation();
@@ -82,9 +86,9 @@ export function AssignGroupsDialog({
       await qc.invalidateQueries({ queryKey: ["team", teamId] });
       await qc.invalidateQueries({ queryKey: ["team-members", teamId] });
       onClose();
-      showMsg("success", t("teams.groupsAssigned"));
+      notify(t("teams.groupsAssigned"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("teams.groupsAssignFailed")));
+      notify(apiErrorText(err, t("teams.groupsAssignFailed")), "error");
     } finally {
       setSaving(false);
     }

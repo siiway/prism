@@ -51,6 +51,9 @@ import { useDetailStyles } from "./styles";
 import type { AppFormApi } from "./form";
 import { ScopesCard } from "./ScopesCard";
 
+/** Shows a success or error notice. */
+type Notify = (text: string, intent?: "success" | "error") => void;
+
 type RuleType = AppScopeAccessRule["rule_type"];
 const RULE_TYPES: RuleType[] = [
   "app_allow",
@@ -64,10 +67,10 @@ type ImportDef = { scope: string; title: string; description?: string };
 interface Props {
   app: OAuthApp;
   formApi: AppFormApi;
-  showMsg: (type: "success" | "error", text: string) => void;
+  notify: Notify;
 }
 
-export function PermissionsTab({ app, formApi, showMsg }: Props) {
+export function PermissionsTab({ app, formApi, notify }: Props) {
   const api = useApi();
   const styles = useDetailStyles();
   const qc = useQueryClient();
@@ -129,7 +132,7 @@ export function PermissionsTab({ app, formApi, showMsg }: Props) {
       await api.deleteScopeDefinition(appId, def.id);
       await qc.invalidateQueries({ queryKey: defsKey });
     } catch (e) {
-      showMsg("error", errorText(e));
+      notify(errorText(e), "error");
     }
   };
 
@@ -201,7 +204,7 @@ export function PermissionsTab({ app, formApi, showMsg }: Props) {
         });
         await qc.invalidateQueries({ queryKey: ["app", appId] });
       } catch (e) {
-        showMsg("error", errorText(e));
+        notify(errorText(e), "error");
       }
     });
 
@@ -235,7 +238,7 @@ export function PermissionsTab({ app, formApi, showMsg }: Props) {
   const deleteRule = useMutation({
     mutationFn: (ruleId: string) => api.deleteScopeAccessRule(appId, ruleId),
     onSuccess: () => qc.invalidateQueries({ queryKey: rulesKey }),
-    onError: (e) => showMsg("error", errorText(e)),
+    onError: (e) => notify(errorText(e), "error"),
   });
 
   const iconButton = (

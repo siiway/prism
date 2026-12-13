@@ -73,7 +73,7 @@ const useStyles = makeStyles({
   chevron: { fontSize: "14px", color: tokens.colorNeutralForeground3 },
 });
 
-export function DomainsTab({ team, canManage, showMsg }: TeamTabProps) {
+export function DomainsTab({ team, canManage, notify }: TeamTabProps) {
   const api = useApi();
   const styles = useStyles();
   const navigate = useNavigate();
@@ -106,13 +106,13 @@ export function DomainsTab({ team, canManage, showMsg }: TeamTabProps) {
     try {
       const res = await api.verifyTeamDomain(teamId, domainId);
       if (res.verified) {
-        showMsg("success", t("domains.domainVerified"));
+        notify(t("domains.domainVerified"), "success");
         await qc.invalidateQueries({ queryKey: ["team-domains", teamId] });
       } else {
-        showMsg("error", t("domains.verificationCheckFailed"));
+        notify(t("domains.verificationCheckFailed"), "error");
       }
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("domains.verificationFailed")));
+      notify(apiErrorText(err, t("domains.verificationFailed")), "error");
     } finally {
       setVerifying(null);
     }

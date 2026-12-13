@@ -38,7 +38,7 @@ const useStyles = makeStyles({
   danger: { color: tokens.colorPaletteRedForeground1 },
 });
 
-export function ModerationTab({ team, showMsg }: TeamTabProps) {
+export function ModerationTab({ team, notify }: TeamTabProps) {
   const api = useApi();
   const styles = useStyles();
   const qc = useQueryClient();
@@ -55,9 +55,9 @@ export function ModerationTab({ team, showMsg }: TeamTabProps) {
       const done = await action();
       await qc.invalidateQueries({ queryKey: ["team", team.id] });
       await qc.invalidateQueries({ queryKey: ["admin-teams"] });
-      showMsg("success", done || t("teams.moderation.saved"));
+      notify(done || t("teams.moderation.saved"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.error")));
+      notify(apiErrorText(err, t("common.error")), "error");
     } finally {
       setBusy(null);
     }
@@ -97,7 +97,7 @@ export function ModerationTab({ team, showMsg }: TeamTabProps) {
   return (
     <>
       {/* A team owns its apps through its user row, which has the team's id. */}
-      <AdminSamlCard target="team" id={team.id} showMsg={showMsg} />
+      <AdminSamlCard target="team" id={team.id} notify={notify} />
 
       <SettingsCard
         id="invite-registration"

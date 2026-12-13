@@ -28,10 +28,9 @@ import {
   CopyIdTrigger,
   DetailHeader,
   SettingsPage,
-  SettingsToast,
   SkeletonSettingsCard,
   useConfirm,
-  useToastMessage,
+  useToast,
 } from "@siiway/ui-react";
 import { useAuthStore } from "../../store/auth";
 import { AuditLog } from "../../components/AuditLog";
@@ -62,7 +61,7 @@ export function AdminUserDetail() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const { id = "" } = useParams();
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
   const { confirm, confirmDialog } = useConfirm();
   const me = useAuthStore((s) => s.user?.id);
 
@@ -110,7 +109,7 @@ export function AdminUserDetail() {
     user,
     apps: data.apps,
     isSelf: user.id === me,
-    showMsg,
+    notify,
     confirm,
   };
 
@@ -167,8 +166,6 @@ export function AdminUserDetail() {
           <Tab value="audit">{t("admin.auditLogTab")}</Tab>
         </TabList>
       </div>
-
-      <SettingsToast message={message} />
 
       {tab === "overview" && <OverviewTab {...props} />}
       {tab === "access" && <AccessTab {...props} />}

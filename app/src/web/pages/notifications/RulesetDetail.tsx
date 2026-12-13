@@ -28,10 +28,9 @@ import {
   SettingsCard,
   SettingsFooter,
   SettingsPage,
-  SettingsToast,
   SkeletonSettingsCard,
   useConfirm,
-  useToastMessage,
+  useToast,
 } from "@siiway/ui-react";
 import { RulesCard } from "./RulesCard";
 import { TraceCard } from "./TraceCard";
@@ -54,7 +53,7 @@ export function RulesetDetail() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
   const { confirm, confirmDialog } = useConfirm();
   const { id = "" } = useParams<{ id: string }>();
   const { ruleset, isLoading, saveRules } = useRuleset(id);
@@ -75,7 +74,7 @@ export function RulesetDetail() {
   }
 
   const fail = (err: unknown) =>
-    showMsg("error", apiErrorText(err, t("notifications.rulesetsSaveFailed")));
+    notify(apiErrorText(err, t("notifications.rulesetsSaveFailed")), "error");
 
   // One change at a time.
   const [busy, setBusy] = useState<string | null>(null);
@@ -97,11 +96,11 @@ export function RulesetDetail() {
     run("status", async () => {
       await api.updateNotificationRuleset(id, { is_active: active });
       await refresh();
-      showMsg(
-        "success",
+      notify(
         active
           ? t("notifications.rulesetActivated")
           : t("notifications.rulesetDeactivated"),
+        "success",
       );
     });
 
@@ -109,7 +108,7 @@ export function RulesetDetail() {
     run("name", async () => {
       await api.updateNotificationRuleset(id, { name: name.trim() });
       await refresh();
-      showMsg("success", t("notifications.rulesetsUpdated"));
+      notify(t("notifications.rulesetsUpdated"), "success");
     });
 
   const remove = async () => {
@@ -160,8 +159,6 @@ export function RulesetDetail() {
       <Title2 as="h1" className={styles.title}>
         {ruleset.name}
       </Title2>
-
-      <SettingsToast message={message} />
 
       <SettingsCard
         id="status"

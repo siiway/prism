@@ -5,7 +5,7 @@ import { Checkbox } from "@fluentui/react-components";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../../lib/apiError";
-import { Segmented, SettingsRow, useToastMessage } from "@siiway/ui-react";
+import { Segmented, SettingsRow } from "@siiway/ui-react";
 import { type SiteConfig } from "../../../types";
 import { NumberInput } from "./fields";
 
@@ -52,17 +52,17 @@ export type ConfigDraft = ReturnType<typeof useConfigDraft>;
 
 export interface SectionProps {
   draft: ConfigDraft;
-  showMsg: ReturnType<typeof useToastMessage>["showMsg"];
+  notify: (text: string, intent?: "success" | "error") => void;
 }
 
 /** Unsaved legal document text by slug. A slug that isn't here is unedited. */
 export type LegalDraft = Partial<Record<string, string>>;
 
 /** Show an API error's message, or a fallback for anything else. */
-export function useFail(showMsg: SectionProps["showMsg"]) {
+export function useFail(notify: SectionProps["notify"]) {
   const { t } = useTranslation();
   return (err: unknown, fallback: string) =>
-    showMsg("error", apiErrorText(err, t(fallback)));
+    notify(apiErrorText(err, t(fallback)), "error");
 }
 
 /** Rows most sections are built from, bound to the draft. */

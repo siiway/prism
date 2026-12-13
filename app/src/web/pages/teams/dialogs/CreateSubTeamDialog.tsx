@@ -21,6 +21,10 @@ import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../../lib/apiError";
 import { useApi } from "../../../lib/api-context";
 import { ImageUrlInput } from "../../../components/ImageUrlInput";
+import {} from "@siiway/ui-react";
+
+/** Shows a success or error notice. */
+type Notify = (text: string, intent?: "success" | "error") => void;
 
 const useStyles = makeStyles({
   form: {
@@ -32,14 +36,14 @@ const useStyles = makeStyles({
 
 interface CreateSubTeamDialogProps {
   parentTeamId: string;
-  showMsg: (type: "success" | "error", text: string) => void;
+  notify: Notify;
 }
 
 const EMPTY_FORM = { name: "", description: "", avatar_url: "" };
 
 export function CreateSubTeamDialog({
   parentTeamId,
-  showMsg,
+  notify,
 }: CreateSubTeamDialogProps) {
   const api = useApi();
   const styles = useStyles();
@@ -74,10 +78,10 @@ export function CreateSubTeamDialog({
       ]);
       setOpen(false);
       setForm(EMPTY_FORM);
-      showMsg("success", t("teams.subTeamCreated"));
+      notify(t("teams.subTeamCreated"), "success");
       navigate(`/teams/${res.team.id}`);
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("teams.failedCreateSubTeam")));
+      notify(apiErrorText(err, t("teams.failedCreateSubTeam")), "error");
     } finally {
       setCreating(false);
     }

@@ -25,11 +25,10 @@ import {
   ListSearch,
   Pagination,
   Segmented,
-  SettingsToast,
   useConfirm,
   useDebouncedSearch,
   usePageClamp,
-  useToastMessage,
+  useToast,
 } from "@siiway/ui-react";
 import { RoleBadge } from "../../components/RoleBadge";
 
@@ -64,7 +63,7 @@ export function AdminTeamInvites() {
   const styles = useStyles();
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const { message, showMsg } = useToastMessage();
+  const notify = useToast();
   const { confirm, confirmDialog } = useConfirm();
 
   const [page, setPage] = useState(1);
@@ -100,9 +99,9 @@ export function AdminTeamInvites() {
     try {
       await api.adminRevokeTeamInvite(row.token);
       await qc.invalidateQueries({ queryKey: ["admin-team-invites"] });
-      showMsg("success", t("common.revokedDone"));
+      notify(t("common.revokedDone"), "success");
     } catch (err) {
-      showMsg("error", apiErrorText(err, t("common.error")));
+      notify(apiErrorText(err, t("common.error")), "error");
     } finally {
       setBusy(null);
     }
@@ -123,12 +122,6 @@ export function AdminTeamInvites() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1 }}>
-      {message && (
-        <div className={styles.toast}>
-          <SettingsToast message={message} />
-        </div>
-      )}
-
       <ListSearch
         value={query}
         onChange={setQuery}
