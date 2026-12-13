@@ -312,7 +312,7 @@ grant_type=urn:ietf:params:oauth:grant-type:device_code
 
 Until the user acts you get `authorization_pending` (or `slow_down` if you poll
 too fast). `access_denied` and `expired_token` are final. PKCE is optional here.
-Site and team scopes can't be granted through the device flow.
+Team scopes can't be granted through the device flow.
 
 ## Dynamic Client Registration (RFC 7591 / 7592)
 

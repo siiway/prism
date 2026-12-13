@@ -84,6 +84,23 @@ describe("team scope grants", () => {
       `);
       db.exec(dropSiteScopes);
       expect(
+        db
+          .query(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'site_scope_grants'",
+          )
+          .get(),
+      ).toBeNull();
+      expect(
+        db
+          .query(
+            "SELECT allowed_scopes, optional_scopes FROM oauth_apps WHERE id = 'a1'",
+          )
+          .get(),
+      ).toEqual({
+        allowed_scopes: '["openid","app:x:admin:p"]',
+        optional_scopes: "[]",
+      });
+      expect(
         db.query("SELECT id, scopes FROM oauth_consents ORDER BY id").all(),
       ).toEqual([
         { id: "keep_empty", scopes: "[]" },

@@ -863,8 +863,8 @@ app.post("/authorize", requireAuth, async (c) => {
     body.client_id = pushed.client_id;
     body.redirect_uri = pushed.redirect_uri;
     // The pushed request bounds what can be granted. What the user approved
-    // on the consent screen narrows it, as for a plain request: scopes they
-    // unticked, or site-level ones left out for a non-admin.
+    // on the consent screen narrows it, as for a plain request (for example,
+    // optional scopes they unticked).
     const pushedScopes = parseScopeParam(pushed.scope);
     body.scope =
       body.scope === undefined

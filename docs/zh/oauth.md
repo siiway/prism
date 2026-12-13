@@ -275,7 +275,7 @@ grant_type=urn:ietf:params:oauth:grant-type:device_code
 &client_id=<CLIENT_ID>
 ```
 
-在用户操作之前会返回 `authorization_pending`（轮询过快则返回 `slow_down`）。`access_denied` 和 `expired_token` 为终止状态。此处 PKCE 为可选。站点和团队 scope 无法通过设备流授予。
+在用户操作之前会返回 `authorization_pending`（轮询过快则返回 `slow_down`）。`access_denied` 和 `expired_token` 为终止状态。此处 PKCE 为可选。团队 scope 无法通过设备流授予。
 
 ## 动态客户端注册（RFC 7591 / 7592）
 

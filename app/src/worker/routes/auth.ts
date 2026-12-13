@@ -842,7 +842,7 @@ app.post("/passkey/verify/finish", requireAuth, async (c) => {
     .bind(verification.authenticationInfo.newCounter, now, passkeyRow.id)
     .run();
 
-  // Issue a one-time verify token (5 min TTL) consumed by the OAuth authorize endpoint
+  // Issue a one-time verify token (5 min TTL) consumed by OAuth 2FA step-up
   const { randomId } = await import("../lib/crypto");
   const verifyToken = randomId();
   await c.env.KV_CACHE.put(
