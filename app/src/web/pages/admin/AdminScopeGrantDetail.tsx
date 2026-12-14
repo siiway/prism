@@ -1,7 +1,7 @@
-// One scope grant (/admin/scope-grants/:kind/:id): which app holds it, for
-// which account or team, exactly what it can do, and how many live tokens
-// carry it. Revoking takes the scopes out of the app's approvals and deletes
-// those tokens, so the app has to ask again.
+// One team scope grant (/admin/scope-grants/:id): which app holds it, for
+// which team, what permissions it has, and how many live tokens carry it.
+// Revoking takes the scopes out of the app's approvals and deletes those
+// tokens, so the app has to ask again.
 
 import {
   Badge,
@@ -17,11 +17,9 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { ScopeGrantKind } from "../../lib/api";
 import { useApi } from "../../lib/api-context";
 import { apiErrorText } from "../../lib/apiError";
 import { formatDate } from "../../lib/datetime";
-import { scopeLabel } from "../../lib/scopeLabels";
 import {
   BackButton,
   DetailHeader,
@@ -55,23 +53,20 @@ export function AdminScopeGrantDetail() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const params = useParams();
-  const kind: ScopeGrantKind = params.kind === "team" ? "team" : "site";
-  const id = params.id ?? "";
+  const id = useParams().id ?? "";
   const { message, showMsg } = useToastMessage();
   const { confirm, confirmDialog } = useConfirm();
   const [busy, setBusy] = useState(false);
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ["admin-scope-grant", kind, id],
-    queryFn: () => api.adminGetScopeGrant(kind, id),
+    queryKey: ["admin-scope-grant", id],
+    queryFn: () => api.adminGetScopeGrant(id),
     retry: false,
   });
   const grant = data?.grant;
   const appName = grant?.app_name ?? t("admin.unknownApp");
 
-  const listPath =
-    kind === "team" ? "/admin/scope-grants?view=team" : "/admin/scope-grants";
+  const listPath = "/admin/scope-grants";
   const back = (
     <BackButton to={listPath}>{t("admin.scopeGrantsTab")}</BackButton>
   );
@@ -109,9 +104,9 @@ export function AdminScopeGrantDetail() {
     if (!ok) return;
     setBusy(true);
     try {
-      await api.adminRevokeScopeGrant(kind, id);
+      await api.adminRevokeScopeGrant(id);
       await qc.invalidateQueries({ queryKey: ["admin-scope-grants"] });
-      qc.removeQueries({ queryKey: ["admin-scope-grant", kind, id] });
+      qc.removeQueries({ queryKey: ["admin-scope-grant", id] });
       navigate(listPath, { replace: true, state: { revoked: appName } });
     } catch (err) {
       showMsg("error", apiErrorText(err, t("admin.revokeGrantFailed")));
@@ -135,13 +130,8 @@ export function AdminScopeGrantDetail() {
         title={appName}
         badges={
           <>
-            <Badge
-              appearance="tint"
-              color={kind === "site" ? "danger" : "informative"}
-            >
-              {kind === "site"
-                ? t("admin.siteGrantBadge")
-                : t("admin.teamGrantBadge")}
+            <Badge appearance="tint" color="informative">
+              {t("admin.teamGrantBadge")}
             </Badge>
             {!held && (
               <Badge appearance="tint" color="subtle">
@@ -158,46 +148,31 @@ export function AdminScopeGrantDetail() {
       <SettingsCard
         id="grant"
         title={t("admin.grantDetailsTitle")}
-        description={
-          kind === "site" ? t("admin.siteGrantDesc") : t("admin.teamGrantDesc")
-        }
+        description={t("admin.teamGrantDesc")}
       >
-        {kind === "site" ? (
-          <SettingsRow
-            label={t("admin.grantAccountHeader")}
-            description={t("admin.grantAccountDesc")}
-          >
-            <span className={styles.value}>
-              {user(grant.grantee_user_id, grant.grantee_username)}
-            </span>
-          </SettingsRow>
-        ) : (
-          <>
-            <SettingsRow label={t("admin.teamHeader")}>
-              <span className={styles.value}>
-                {grant.team_id ? (
-                  <Link to={`/teams/${grant.team_id}`} className={styles.link}>
-                    {grant.team_name ?? grant.team_id}
-                  </Link>
-                ) : (
-                  "—"
-                )}
-              </span>
-            </SettingsRow>
-            <SettingsRow
-              label={t("admin.grantedByHeader")}
-              description={
-                grant.grantor_role
-                  ? t("admin.grantorRoleDesc", { role: grant.grantor_role })
-                  : t("admin.grantorGoneDesc")
-              }
-            >
-              <span className={styles.value}>
-                {user(grant.grantor_user_id, grant.grantor_username)}
-              </span>
-            </SettingsRow>
-          </>
-        )}
+        <SettingsRow label={t("admin.teamHeader")}>
+          <span className={styles.value}>
+            {grant.team_id ? (
+              <Link to={`/teams/${grant.team_id}`} className={styles.link}>
+                {grant.team_name ?? grant.team_id}
+              </Link>
+            ) : (
+              "—"
+            )}
+          </span>
+        </SettingsRow>
+        <SettingsRow
+          label={t("admin.grantedByHeader")}
+          description={
+            grant.grantor_role
+              ? t("admin.grantorRoleDesc", { role: grant.grantor_role })
+              : t("admin.grantorGoneDesc")
+          }
+        >
+          <span className={styles.value}>
+            {user(grant.grantor_user_id, grant.grantor_username)}
+          </span>
+        </SettingsRow>
         <SettingsRow
           label={t("admin.grantedHeader")}
           description={
@@ -213,11 +188,7 @@ export function AdminScopeGrantDetail() {
         </SettingsRow>
         <SettingsRow
           label={t("admin.grantTokensLabel")}
-          description={
-            kind === "team"
-              ? t("admin.grantAccountsDesc", { count: grant.accounts })
-              : t("admin.grantTokensDesc")
-          }
+          description={t("admin.grantAccountsDesc", { count: grant.accounts })}
         >
           <span className={styles.value}>{grant.live_tokens}</span>
         </SettingsRow>
@@ -225,24 +196,12 @@ export function AdminScopeGrantDetail() {
 
       <SettingsCard
         id="scopes"
-        title={
-          kind === "site"
-            ? t("admin.scopesHeader")
-            : t("admin.permissionsHeader")
-        }
+        title={t("admin.permissionsHeader")}
         description={held ? undefined : t("admin.grantNotHeldDesc")}
       >
-        {scopes.map((s) => {
-          // Team permissions come bare ("member:read"); site scopes have
-          // plain-language names.
-          const named =
-            kind === "site" ? scopeLabel(t, s) : { label: s, desc: undefined };
-          return (
-            <SettingsRow key={s} label={named.label} description={named.desc}>
-              {named.label !== s && <span className={styles.mono}>{s}</span>}
-            </SettingsRow>
-          );
-        })}
+        {scopes.map((s) => (
+          <SettingsRow key={s} label={s} />
+        ))}
       </SettingsCard>
 
       <SettingsCard id="danger" title={t("admin.grantDangerTitle")}>

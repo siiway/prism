@@ -21,7 +21,6 @@ import {
   FlashRegular,
   GlobeRegular,
   OpenRegular,
-  WarningRegular,
 } from "@fluentui/react-icons";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -178,7 +177,6 @@ const useStyles = makeStyles({
     fontSize: "16px",
     color: tokens.colorBrandForeground1,
   },
-  scopeIconSite: { color: tokens.colorPaletteRedForeground1 },
   scopeText: {
     display: "flex",
     flexDirection: "column",
@@ -302,16 +300,7 @@ function ConsentDetails({
           const info = scopeLabel(t, s);
           return (
             <div key={s} className={styles.scope}>
-              {info.site ? (
-                <WarningRegular
-                  className={mergeClasses(
-                    styles.scopeIcon,
-                    styles.scopeIconSite,
-                  )}
-                />
-              ) : (
-                <CheckmarkRegular className={styles.scopeIcon} />
-              )}
+              <CheckmarkRegular className={styles.scopeIcon} />
               <div className={styles.scopeText}>
                 <span>{info.label}</span>
                 {info.desc && (
@@ -562,7 +551,6 @@ export function ConnectedApps() {
             {consents.map((consent) => {
               const isOpen = open.has(consent.client_id);
               const website = webUrl(consent.app.website_url);
-              const hasSite = consent.scopes.some((s) => scopeLabel(t, s).site);
               return (
                 <div key={consent.client_id} className={styles.item}>
                   <button
@@ -606,11 +594,6 @@ export function ConnectedApps() {
                       </div>
                     </div>
                     <div className={styles.secondary}>
-                      {hasSite && (
-                        <Badge appearance="tint" color="danger" size="small">
-                          {t("connectedApps.siteAccess")}
-                        </Badge>
-                      )}
                       <span className={styles.ellipsis}>
                         {accessSummary(t, consent.scopes)}
                       </span>

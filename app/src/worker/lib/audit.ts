@@ -123,8 +123,8 @@ export async function recordAudit(
  * Announce that an account is going away, to every team that will notice.
  *
  * Deletion previously emitted at most a platform-scope event, and only from
- * the admin panel — self-deletion and the OAuth `site:user:delete` path were
- * silent. Platform scope alone does not reach team owners, because webhook
+ * the admin panel — self-deletion was previously silent. Platform scope alone
+ * does not reach team owners, because webhook
  * delivery matches on (scope, scope_id): a team subscribing to its own log
  * would never learn that one of its members had vanished, leaving downstream
  * apps holding a subject id that resolves to nothing.

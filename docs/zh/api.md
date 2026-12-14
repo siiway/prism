@@ -361,9 +361,6 @@ OAuth 令牌等价端点：`GET /api/oauth/me/social-connections`（`social:read
 | `GET` / `POST` / `DELETE /me/domains`, `POST /me/domains/:domain/verify` | `domains:read` / `domains:write`                               |
 | `GET` / `POST` / `DELETE /me/gpg-keys`                                   | `gpg:read` / `gpg:write`                                       |
 | `GET` / `DELETE /me/social-connections`                                  | `social:read` / `social:write`                                 |
-| `GET` / `PATCH` / `DELETE /me/admin/users`                               | `admin:users:read` / `:write` / `:delete`                      |
-| `GET` / `PATCH /me/admin/config`                                         | `admin:config:read` / `admin:config:write`                     |
-| `GET` / `POST` / `DELETE /me/invites`                                    | `admin:invites:read` / `:create` / `:delete`                   |
 | `GET /me/team/:teamId/info`, `PATCH`                                     | `team:<id>:read` / `team:<id>:write`                           |
 | `GET` / `POST` / `PATCH` / `DELETE /me/team/:teamId/members[...]`        | `team:<id>:member:read` / `team:<id>:member:write`             |
 | `GET /me/team/:teamId/members/:userId/profile`                           | `team:<id>:member:profile:read`                                |

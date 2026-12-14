@@ -17,14 +17,11 @@ export type ResourceId =
   | "teams"
   | "domains"
   | "gpg"
-  | "social"
-  | "adminUsers"
-  | "adminConfig"
-  | "adminInvites";
+  | "social";
 
 export interface Resource {
   id: ResourceId;
-  group: "account" | "resources" | "admin";
+  group: "account" | "resources";
   /** Each level's scopes include the levels before it. */
   levels: { id: LevelId; scopes: string[] }[];
 }
@@ -77,28 +74,6 @@ const ALL_RESOURCES: Resource[] = [
   { id: "domains", group: "resources", levels: rw("domains") },
   { id: "gpg", group: "resources", levels: rw("gpg") },
   { id: "social", group: "resources", levels: rw("social") },
-  {
-    id: "adminUsers",
-    group: "admin",
-    levels: rw("admin:users", ["admin:users:delete"]),
-  },
-  { id: "adminConfig", group: "admin", levels: rw("admin:config") },
-  {
-    id: "adminInvites",
-    group: "admin",
-    levels: [
-      { id: "none", scopes: [] },
-      { id: "read", scopes: ["admin:invites:read"] },
-      {
-        id: "full",
-        scopes: [
-          "admin:invites:read",
-          "admin:invites:create",
-          "admin:invites:delete",
-        ],
-      },
-    ],
-  },
 ];
 
 // Keep only what the server accepts; drop resources left with nothing.

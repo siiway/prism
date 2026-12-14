@@ -23,13 +23,10 @@ import { isUserLocked } from "../lib/lockdown";
 import { readPage, likePattern } from "../lib/pagination";
 import { proxyImageUrl } from "../lib/proxyImage";
 import {
-  grantLikes,
-  grantMatcher,
-  heldScopes,
-  likeAny,
+  heldTeamScopes,
   parseScopeList,
-  SITE_GRANT_LIKES,
-  stripGrant,
+  stripTeamGrant,
+  teamGrantMatcher,
 } from "../lib/scopeGrants";
 import type { DomainRow, Variables } from "../types";
 
@@ -773,101 +770,23 @@ app.post("/users/bulk", async (c) => {
   });
 });
 
-// ─── Elevated scope grants ────────────────────────────────────────────────────
+// ─── Team scope grants ────────────────────────────────────────────────────────
 //
-// Site-level scopes (`site:*`, `admin:*`) are the highest-privilege grants the
-// OAuth layer issues: they let an application act across the instance, and the
-// site-team ones deliberately bypass the team owner's consent. Team grants
-// (`team:<id>:*`) are smaller but still reach into a team on someone's behalf.
-//
-// The grant tables are only a record, written each time someone approves an
-// app. The authority itself lives in the stored approval (oauth_consents) and
-// the tokens issued under it. So the list shows one row per app and account
-// (site) or app and team (team), and only while the app still holds the
-// authority somewhere; and revoking takes it out of the approval and the
-// tokens, not just the record. Revoking the record alone would hide the grant
-// and leave all of its effect.
-
-type GrantKind = "site" | "team";
-
-const readKind = (v: string): GrantKind | null =>
-  v === "site" || v === "team" ? v : null;
+// Team grants (`team:<id>:*`) let an application act on a team on someone's
+// behalf. `team_scope_grants` is only a record, written each time someone
+// approves an app. The authority itself lives in the stored approval
+// (oauth_consents) and the tokens issued under it. So the list shows one row
+// per app and team while the app still holds the authority somewhere, and
+// revoking takes it out of the approval and the tokens, not just the record.
 
 const nowSec = () => Math.floor(Date.now() / 1000);
 
 /** A token is live while it works or can still be refreshed. */
 const LIVE = "(t.expires_at > ? OR t.refresh_expires_at > ?)";
 
-/** Site grants, one row per app and account, while the app still holds them. */
-app.get("/scope-grants/site", async (c) => {
-  const { page, limit, offset } = readPage(
-    c.req.query("page"),
-    c.req.query("limit"),
-    20,
-    100,
-  );
-  const q = c.req.query("q")?.trim();
-  const now = nowSec();
-  const where = `g.id = (SELECT g2.id FROM site_scope_grants g2
-                   WHERE g2.client_id = g.client_id
-                     AND g2.grantee_user_id = g.grantee_user_id
-                   ORDER BY g2.granted_at DESC, g2.id DESC LIMIT 1)
-     AND (EXISTS (SELECT 1 FROM oauth_consents oc
-                   WHERE oc.client_id = g.client_id
-                     AND oc.user_id = g.grantee_user_id
-                     AND ${likeAny("oc.scopes", SITE_GRANT_LIKES)})
-       OR EXISTS (SELECT 1 FROM oauth_tokens t
-                   WHERE t.client_id = g.client_id
-                     AND t.user_id = g.grantee_user_id
-                     AND ${likeAny("t.scopes", SITE_GRANT_LIKES)} AND ${LIVE}))
-     ${
-       q
-         ? `AND (a.name LIKE ? ESCAPE '\\' OR g.client_id LIKE ? ESCAPE '\\'
-              OR u.username LIKE ? ESCAPE '\\')`
-         : ""
-     }`;
-  const args: unknown[] = [...SITE_GRANT_LIKES, ...SITE_GRANT_LIKES, now, now];
-  if (q) args.push(likePattern(q), likePattern(q), likePattern(q));
-  const from = `FROM site_scope_grants g
-    LEFT JOIN oauth_apps a ON a.client_id = g.client_id
-    LEFT JOIN users u ON u.id = g.grantee_user_id`;
-
-  const [rows, count] = await Promise.all([
-    c.env.DB.prepare(
-      `SELECT g.id, g.client_id, g.scopes, g.granted_at, g.grantee_user_id,
-              a.name AS app_name, u.username AS grantee_username
-         ${from} WHERE ${where}
-        ORDER BY g.granted_at DESC LIMIT ? OFFSET ?`,
-    )
-      .bind(...(args as never[]), limit, offset)
-      .all<{
-        id: string;
-        client_id: string;
-        scopes: string;
-        granted_at: number;
-        grantee_user_id: string | null;
-        app_name: string | null;
-        grantee_username: string | null;
-      }>(),
-    c.env.DB.prepare(`SELECT COUNT(*) AS n ${from} WHERE ${where}`)
-      .bind(...(args as never[]))
-      .first<{ n: number }>(),
-  ]);
-
-  return c.json({
-    grants: rows.results.map((row) => ({
-      ...row,
-      scopes: parseScopeList(row.scopes),
-    })),
-    total: count?.n ?? 0,
-    page,
-    limit,
-  });
-});
-
 /** Team grants, one row per app and team, while the app still holds them.
  *  `?team_id=` narrows it to one team. */
-app.get("/scope-grants/team", async (c) => {
+app.get("/scope-grants", async (c) => {
   const { page, limit, offset } = readPage(
     c.req.query("page"),
     c.req.query("limit"),
@@ -941,64 +860,48 @@ app.get("/scope-grants/team", async (c) => {
 interface GrantRow {
   id: string;
   client_id: string;
-  grantee_user_id?: string;
-  team_id?: string;
+  team_id: string;
 }
 
-async function loadGrant(
-  db: D1Database,
-  kind: GrantKind,
-  id: string,
-): Promise<GrantRow | null> {
-  return kind === "site"
-    ? db
-        .prepare(
-          "SELECT id, client_id, grantee_user_id FROM site_scope_grants WHERE id = ?",
-        )
-        .bind(id)
-        .first<GrantRow>()
-    : db
-        .prepare(
-          "SELECT id, client_id, team_id FROM team_scope_grants WHERE id = ?",
-        )
-        .bind(id)
-        .first<GrantRow>();
+async function loadGrant(db: D1Database, id: string): Promise<GrantRow | null> {
+  return db
+    .prepare(
+      "SELECT id, client_id, team_id FROM team_scope_grants WHERE id = ?",
+    )
+    .bind(id)
+    .first<GrantRow>();
 }
 
-/** The approvals, live tokens and pending codes that carry a grant. Site
- *  grants belong to one account; team grants to anyone who approved the app
- *  for that team. LIKE narrows the rows, grantMatcher decides. */
-async function grantHolders(db: D1Database, kind: GrantKind, g: GrantRow) {
-  const likes = grantLikes(kind, g.team_id);
-  const matches = grantMatcher(kind, g.team_id);
+/** The approvals, live tokens and pending codes that carry a team grant.
+ *  LIKE narrows the rows, teamGrantMatcher decides. */
+async function grantHolders(db: D1Database, g: GrantRow) {
+  const like = `%team:${g.team_id}:%`;
+  const matches = teamGrantMatcher(g.team_id);
   const carries = (row: { scopes: string }) =>
     parseScopeList(row.scopes).some(matches);
-  const byUser = kind === "site" ? " AND user_id = ?" : "";
-  const args: unknown[] =
-    kind === "site" ? [g.client_id, g.grantee_user_id] : [g.client_id];
   const now = nowSec();
 
   const [consents, tokens, codes] = await Promise.all([
     db
       .prepare(
         `SELECT id, user_id, scopes FROM oauth_consents
-          WHERE client_id = ?${byUser} AND ${likeAny("scopes", likes)}`,
+          WHERE client_id = ? AND scopes LIKE ?`,
       )
-      .bind(...(args as never[]), ...likes)
+      .bind(g.client_id, like)
       .all<{ id: string; user_id: string; scopes: string }>(),
     db
       .prepare(
         `SELECT t.id, t.user_id, t.scopes FROM oauth_tokens t
-          WHERE t.client_id = ?${byUser} AND ${likeAny("t.scopes", likes)} AND ${LIVE}`,
+          WHERE t.client_id = ? AND t.scopes LIKE ? AND ${LIVE}`,
       )
-      .bind(...(args as never[]), ...likes, now, now)
+      .bind(g.client_id, like, now, now)
       .all<{ id: string; user_id: string; scopes: string }>(),
     db
       .prepare(
         `SELECT code, scopes FROM oauth_codes
-          WHERE client_id = ?${byUser} AND ${likeAny("scopes", likes)}`,
+          WHERE client_id = ? AND scopes LIKE ?`,
       )
-      .bind(...(args as never[]), ...likes)
+      .bind(g.client_id, like)
       .all<{ code: string; scopes: string }>(),
   ]);
   return {
@@ -1008,92 +911,38 @@ async function grantHolders(db: D1Database, kind: GrantKind, g: GrantRow) {
   };
 }
 
-/** One grant: who it's for, what the app holds now, and how many live
- *  tokens carry it. Any row of the app-and-account (or app-and-team) pair
- *  finds the same grant. */
-app.get("/scope-grants/:kind/:id", async (c) => {
-  const kind = readKind(c.req.param("kind"));
-  if (!kind) return c.json({ error: "invalid_grant_kind" }, 400);
+/** One grant: who approved it, what the app holds now, and how many live
+ *  tokens carry it. Any row of the app-and-team pair finds the same grant. */
+app.get("/scope-grants/:id", async (c) => {
   const db = c.env.DB;
-  const g = await loadGrant(db, kind, c.req.param("id"));
+  const g = await loadGrant(db, c.req.param("id"));
   if (!g) return c.json({ error: "scope_grant_not_found" }, 404);
 
-  const history =
-    kind === "site"
-      ? db
-          .prepare(
-            `SELECT id, granted_at, scopes AS listed, admin_user_id AS by_id
-               FROM site_scope_grants
-              WHERE client_id = ? AND grantee_user_id = ?
-              ORDER BY granted_at DESC, id DESC`,
-          )
-          .bind(g.client_id, g.grantee_user_id)
-      : db
-          .prepare(
-            `SELECT id, granted_at, permissions AS listed, grantor_user_id AS by_id
-               FROM team_scope_grants
-              WHERE client_id = ? AND team_id = ?
-              ORDER BY granted_at DESC, id DESC`,
-          )
-          .bind(g.client_id, g.team_id);
-
   const [rows, appRow, holders] = await Promise.all([
-    history.all<{
-      id: string;
-      granted_at: number;
-      listed: string;
-      by_id: string;
-    }>(),
+    db
+      .prepare(
+        `SELECT id, granted_at, permissions AS listed, grantor_user_id AS by_id
+           FROM team_scope_grants
+          WHERE client_id = ? AND team_id = ?
+          ORDER BY granted_at DESC, id DESC`,
+      )
+      .bind(g.client_id, g.team_id)
+      .all<{
+        id: string;
+        granted_at: number;
+        listed: string;
+        by_id: string;
+      }>(),
     db
       .prepare("SELECT name FROM oauth_apps WHERE client_id = ?")
       .bind(g.client_id)
       .first<{ name: string }>(),
-    grantHolders(db, kind, g),
+    grantHolders(db, g),
   ]);
   const latest = rows.results[0];
   const first = rows.results[rows.results.length - 1];
-  const userName = async (id: string | null | undefined) =>
-    id
-      ? ((
-          await db
-            .prepare("SELECT username FROM users WHERE id = ?")
-            .bind(id)
-            .first<{ username: string }>()
-        )?.username ?? null)
-      : null;
 
-  const held = heldScopes(
-    kind,
-    [...holders.consents, ...holders.tokens].map((r) => r.scopes),
-    g.team_id,
-  );
-  const base = {
-    kind,
-    id: latest.id,
-    client_id: g.client_id,
-    app_name: appRow?.name ?? null,
-    granted_at: latest.granted_at,
-    first_granted_at: first.granted_at,
-    times_granted: rows.results.length,
-    // What the latest approval listed, for when nothing is held any more.
-    listed: parseScopeList(latest.listed),
-    held_scopes: held,
-    live_tokens: holders.tokens.length,
-    accounts: new Set(
-      [...holders.consents, ...holders.tokens].map((r) => r.user_id),
-    ).size,
-  };
-
-  if (kind === "site")
-    return c.json({
-      grant: {
-        ...base,
-        grantee_user_id: g.grantee_user_id,
-        grantee_username: await userName(g.grantee_user_id),
-      },
-    });
-
-  const [team, role] = await Promise.all([
+  const [team, role, grantor] = await Promise.all([
     db
       .prepare("SELECT name FROM teams WHERE id = ?")
       .bind(g.team_id)
@@ -1104,37 +953,55 @@ app.get("/scope-grants/:kind/:id", async (c) => {
       )
       .bind(g.team_id, latest.by_id)
       .first<{ role: string }>(),
+    db
+      .prepare("SELECT username FROM users WHERE id = ?")
+      .bind(latest.by_id)
+      .first<{ username: string }>(),
   ]);
+
+  const held = heldTeamScopes(
+    [...holders.consents, ...holders.tokens].map((r) => r.scopes),
+    g.team_id,
+  );
   return c.json({
     grant: {
-      ...base,
+      id: latest.id,
+      client_id: g.client_id,
+      app_name: appRow?.name ?? null,
+      granted_at: latest.granted_at,
+      first_granted_at: first.granted_at,
+      times_granted: rows.results.length,
+      listed: parseScopeList(latest.listed),
+      permissions: parseScopeList(latest.listed),
+      held_scopes: held,
+      live_tokens: holders.tokens.length,
+      accounts: new Set(
+        [...holders.consents, ...holders.tokens].map((r) => r.user_id),
+      ).size,
       team_id: g.team_id,
       team_name: team?.name ?? null,
       grantor_user_id: latest.by_id,
-      grantor_username: await userName(latest.by_id),
-      // The app acts with this role; null once the grantor has left.
+      grantor_username: grantor?.username ?? null,
       grantor_role: role?.role ?? null,
     },
   });
 });
 
-/** Withdraw a grant. `:kind` is `site` or `team`.
+/** Withdraw a team grant.
  *
  *  Takes the grant's scopes out of every stored approval that has them (an
  *  approval left with nothing is deleted), deletes the tokens and unused
  *  codes that carry them, and clears the record. The app keeps anything else
  *  it was approved for, and has to ask again for the rest. */
-app.delete("/scope-grants/:kind/:id", async (c) => {
-  const kind = readKind(c.req.param("kind"));
-  if (!kind) return c.json({ error: "invalid_grant_kind" }, 400);
+app.delete("/scope-grants/:id", async (c) => {
   const db = c.env.DB;
-  const g = await loadGrant(db, kind, c.req.param("id"));
+  const g = await loadGrant(db, c.req.param("id"));
   if (!g) return c.json({ error: "scope_grant_not_found" }, 404);
 
-  const holders = await grantHolders(db, kind, g);
+  const holders = await grantHolders(db, g);
   const statements = [
     ...holders.consents.map((row) => {
-      const rest = stripGrant(row.scopes, kind, g.team_id);
+      const rest = stripTeamGrant(row.scopes, g.team_id);
       return rest
         ? db
             .prepare("UPDATE oauth_consents SET scopes = ? WHERE id = ?")
@@ -1147,17 +1014,11 @@ app.delete("/scope-grants/:kind/:id", async (c) => {
     ...holders.codes.map((row) =>
       db.prepare("DELETE FROM oauth_codes WHERE code = ?").bind(row.code),
     ),
-    kind === "site"
-      ? db
-          .prepare(
-            "DELETE FROM site_scope_grants WHERE client_id = ? AND grantee_user_id = ?",
-          )
-          .bind(g.client_id, g.grantee_user_id)
-      : db
-          .prepare(
-            "DELETE FROM team_scope_grants WHERE client_id = ? AND team_id = ?",
-          )
-          .bind(g.client_id, g.team_id),
+    db
+      .prepare(
+        "DELETE FROM team_scope_grants WHERE client_id = ? AND team_id = ?",
+      )
+      .bind(g.client_id, g.team_id),
   ];
   await db.batch(statements);
 
@@ -1165,11 +1026,9 @@ app.delete("/scope-grants/:kind/:id", async (c) => {
     c,
     "admin.scope_grant.revoke",
     {
-      kind,
+      kind: "team",
       client_id: g.client_id,
-      ...(kind === "site"
-        ? { user_id: g.grantee_user_id }
-        : { team_id: g.team_id }),
+      team_id: g.team_id,
       approvals: holders.consents.length,
       tokens: holders.tokens.length,
     },
