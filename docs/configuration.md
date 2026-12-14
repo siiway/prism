@@ -50,6 +50,10 @@ Responses over the size limit are rejected. An optional cache (off by default,
 using KV or D1) and its TTL are set in **Admin → Avatar Proxy**. Raster
 conversion to WebP is optional and needs an `IMAGES` Cloudflare Images binding.
 
+The page also lists every registered image with who added it and what uses it;
+each user, team, app or sign-in source named there opens its own page. Images in
+notices and legal pages are registered when the document is saved.
+
 ## Sessions & tokens
 
 | Key                        | Type   | Default | Description                  |

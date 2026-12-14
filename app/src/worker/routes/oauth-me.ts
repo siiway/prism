@@ -19,7 +19,10 @@ import { getMLDSAKey } from "../lib/mldsa";
 import { verifyAccessToken } from "../lib/jwt";
 import { randomBase64url, randomId } from "../lib/crypto";
 import { addDomain, verifyDomain } from "../lib/domains";
-import { proxyImageUrl } from "../lib/proxyImage";
+import {
+  proxyImageUrl,
+  registerImageProxyMappingForWrite,
+} from "../lib/proxyImage";
 import { validateRedirectUriForRegistration } from "../lib/redirectUri";
 import {
   guardCapability,
@@ -445,6 +448,11 @@ app.post("/me/teams", async (c) => {
       now,
     }),
   );
+  await registerImageProxyMappingForWrite(
+    c.env.DB,
+    body.avatar_url,
+    resolved.userId,
+  );
 
   const team = await c.env.DB.prepare("SELECT * FROM teams WHERE id = ?")
     .bind(id)
@@ -503,6 +511,11 @@ app.patch("/me/teams/:id", async (c) => {
     ).bind(...values),
     syncTeamUserStatement(c.env.DB, teamId, now),
   ]);
+  await registerImageProxyMappingForWrite(
+    c.env.DB,
+    body.avatar_url,
+    resolved.userId,
+  );
 
   const team = await c.env.DB.prepare("SELECT * FROM teams WHERE id = ?")
     .bind(teamId)
@@ -656,6 +669,11 @@ app.patch("/me/profile", async (c) => {
   await c.env.DB.prepare(`UPDATE users SET ${updates.join(", ")} WHERE id = ?`)
     .bind(...values)
     .run();
+  await registerImageProxyMappingForWrite(
+    c.env.DB,
+    body.avatar_url,
+    resolved.userId,
+  );
 
   const user = await c.env.DB.prepare(
     "SELECT id, username, display_name, avatar_url, role FROM users WHERE id = ?",
@@ -1210,6 +1228,11 @@ app.patch("/me/team/:teamId/info", async (c) => {
     ).bind(...values),
     syncTeamUserStatement(c.env.DB, teamId, now),
   ]);
+  await registerImageProxyMappingForWrite(
+    c.env.DB,
+    body.avatar_url,
+    resolved.userId,
+  );
 
   const team = await c.env.DB.prepare(
     "SELECT id, name, description, avatar_url, created_at FROM teams WHERE id = ?",
