@@ -29,6 +29,8 @@ import {
   teamGrantMatcher,
 } from "../lib/scopeGrants";
 import type { DomainRow, Variables } from "../types";
+import { redactIp } from "../../shared/ip";
+import { collapseSessionIps } from "../lib/geo";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
 const app = new Hono<AppEnv>();
@@ -1094,8 +1096,9 @@ app.get("/users/:id/sessions", async (c) => {
   return c.json({
     sessions: sessions.map((s) => ({
       ...s,
-      ips: (bySession.get(s.id) ?? []).map((row) => ({
-        ip_address: row.ip_address,
+      ip_address: redactIp(s.ip_address),
+      ips: collapseSessionIps(bySession.get(s.id) ?? []).map((row) => ({
+        ip_address: row.ip_address || null,
         geo: row.geo ? (JSON.parse(row.geo) as unknown) : null,
         first_seen: row.first_seen,
         last_seen: row.last_seen,
@@ -1135,7 +1138,7 @@ app.delete("/users/:id/sessions/:sessionId", async (c) => {
   auditOps(
     c,
     "admin.session.revoke",
-    { session_id: row.id, ip: row.ip_address },
+    { session_id: row.id, ip: redactIp(row.ip_address) },
     { type: "user", id: user.id, name: user.username },
   );
   return c.json({ ok: true });

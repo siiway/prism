@@ -12,6 +12,7 @@
 // record the bare IP.
 
 import type { GeoInfo } from "../../shared/types";
+import { redactIp } from "../../shared/ip";
 
 const EMPTY_GEO: GeoInfo = {
   continent: null,
@@ -108,7 +109,8 @@ export async function recordSessionIp(
   geo: string | null,
   now: number,
 ): Promise<void> {
-  if (!ip || ip === "unknown") return;
+  const redacted = redactIp(ip);
+  if (!redacted || redacted === "unknown") return;
   await db
     .prepare(
       `INSERT INTO session_ips (session_id, ip_address, geo, first_seen, last_seen)
@@ -117,6 +119,55 @@ export async function recordSessionIp(
          last_seen = excluded.last_seen,
          geo = COALESCE(excluded.geo, session_ips.geo)`,
     )
-    .bind(sessionId, ip, geo, now, now)
+    .bind(sessionId, redacted, geo, now, now)
     .run();
+}
+
+export interface SessionIpHistoryRow {
+  ip_address: string | null;
+  geo: string | null;
+  first_seen: number;
+  last_seen: number;
+}
+
+/**
+ * Redact raw session IP history rows and collapse entries that share the same
+ * redacted prefix (keeping earliest `first_seen`, latest `last_seen`, and the
+ * most recent non-null `geo`), ordered by `last_seen DESC`.
+ */
+export function collapseSessionIps(rows: SessionIpHistoryRow[]): Array<{
+  ip_address: string;
+  geo: string | null;
+  first_seen: number;
+  last_seen: number;
+}> {
+  const ordered = [...rows].sort((a, b) => b.last_seen - a.last_seen);
+  const byRedacted = new Map<
+    string,
+    {
+      ip_address: string;
+      geo: string | null;
+      first_seen: number;
+      last_seen: number;
+    }
+  >();
+  for (const row of ordered) {
+    const ip = redactIp(row.ip_address) ?? "";
+    const existing = byRedacted.get(ip);
+    if (!existing) {
+      byRedacted.set(ip, {
+        ip_address: ip,
+        geo: row.geo,
+        first_seen: row.first_seen,
+        last_seen: row.last_seen,
+      });
+    } else {
+      if (row.first_seen < existing.first_seen)
+        existing.first_seen = row.first_seen;
+      if (row.last_seen > existing.last_seen)
+        existing.last_seen = row.last_seen;
+      if (!existing.geo && row.geo) existing.geo = row.geo;
+    }
+  }
+  return [...byRedacted.values()].sort((a, b) => b.last_seen - a.last_seen);
 }

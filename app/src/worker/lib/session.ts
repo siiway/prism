@@ -9,6 +9,7 @@
 import type { Context } from "hono";
 import { auditRequestMeta, recordAudit } from "./audit";
 import { getIp } from "./clientIp";
+import { redactIp } from "../../shared/ip";
 import { getJwtSecret } from "./config";
 import { deliverBackChannelLogout } from "./backchannelLogout";
 import {
@@ -52,6 +53,8 @@ export async function issueSession(
     ttlSeconds,
   );
   const hash = await sha256Hex(token);
+  const ip = getIp(c);
+  const redactedIp = redactIp(ip);
   await db
     .prepare(
       "INSERT INTO sessions (id, user_id, token_hash, user_agent, ip_address, expires_at, created_at, amr) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -61,7 +64,7 @@ export async function issueSession(
       user.id,
       hash,
       c.req.header("User-Agent") ?? null,
-      getIp(c),
+      redactedIp,
       now + ttlSeconds,
       now,
       amr && amr.length ? JSON.stringify(amr) : null,
@@ -71,7 +74,7 @@ export async function issueSession(
   // security page has a location for a session the moment it is created,
   // rather than only after the next authenticated request.
   c.executionCtx.waitUntil(
-    recordSessionIp(c.env.DB, sessionId, getIp(c), geoJson(c), now).catch(
+    recordSessionIp(c.env.DB, sessionId, ip, geoJson(c), now).catch(
       () => undefined,
     ),
   );
