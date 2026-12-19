@@ -45,7 +45,10 @@ if (!existsSync(built)) {
 const config = JSON.parse(readFileSync(built, "utf8"));
 config.main = "dist/prism/index.js";
 if (config.assets) config.assets.directory = "./dist/client";
-for (const db of config.d1_databases ?? []) {
+for (const db of [
+  ...(config.d1_databases ?? []),
+  ...(config.previews?.d1_databases ?? []),
+]) {
   if (typeof db.migrations_dir === "string") {
     db.migrations_dir = db.migrations_dir.replace(/^(\.\.\/)+/, "");
   }

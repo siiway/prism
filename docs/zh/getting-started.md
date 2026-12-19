@@ -62,11 +62,12 @@ bun run deploy
 
 ### CI
 
-仓库的 GitHub Actions 会在每次推送到 `main` 时部署，并在拉取请求上运行检查。
-部署需要一个 `CLOUDFLARE_API_TOKEN` Secret，具有 **Workers Scripts:Edit**、
-**D1:Edit**、**Workers KV Storage:Edit** 和 **Secrets Store:Read** 权限；
-如果使用自定义域名，还需要 **Workers Routes:Edit** 和 **Zone:Read**。如果仓库还连接了
-Cloudflare Workers Builds，请断开连接，否则每次推送都会部署两次。
+仓库的 GitHub Actions 会在每次推送到 `main` 时部署生产环境，在拉取请求上运行检查，并将非 `main` 分支作为 Cloudflare Workers Preview 发布到 `https://<branch>.preview.prism.siiway.org`（分支删除时自动删除对应预览）。
+
+- 生产部署使用 `production` Environment 中的 `CLOUDFLARE_API_TOKEN` Secret，需要 **Workers Scripts:Edit**、**D1:Edit**、**Workers KV Storage:Edit** 和 **Secrets Store:Read** 权限；如果使用自定义域名，还需要 **Workers Routes:Edit** 和 **Zone:Read**。
+- 分支预览使用 `preview` Environment（仅限 `main`）中的 `CLOUDFLARE_API_TOKEN` Secret，需要 **Workers Scripts:Edit**、**D1:Edit** 和 **Workers KV Storage:Edit** 权限，部署到 `app/wrangler.jsonc` 中 `previews` 块定义的隔离存储，并按分支覆盖 `APP_URL`。预览自定义域名（`routes` 中的 `enabled: false`、`previews_enabled: true`）会在生产部署发布后生效。
+
+如果仓库还连接了 Cloudflare Workers Builds，请断开连接，否则每次推送都会部署两次。
 
 ## `app/wrangler.jsonc` 中的设置
 

@@ -271,6 +271,7 @@ These are set in `wrangler.jsonc`, not in the admin panel.
 | Variable            | Required | Description                                                                                                                                          |
 | ------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `APP_URL`           | Yes      | Full origin of the deployment, e.g. `https://auth.example.com`                                                                                       |
+| `NOINDEX`           | No       | `"true"` adds `X-Robots-Tag: noindex` to every response so search engines don't index preview deployments                                            |
 | `LOCKDOWN_USERS`    | No       | Usernames that nobody, admins included, can delete. Separate with commas, semicolons or spaces                                                       |
 | `LOCKDOWN_TEAMS`    | No       | Team names that nobody can delete. Same format                                                                                                       |
 | `ENABLE_RESET`      | No       | `"true"` shows the **Site reset** button in the Danger zone. Hidden otherwise                                                                        |

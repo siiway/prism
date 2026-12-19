@@ -17,6 +17,9 @@ interface Env {
   ASSETS?: Fetcher;
   // Vars
   APP_URL: string;
+  // When set to "true" / "1" / "yes" / "on", attach `X-Robots-Tag: noindex` to
+  // every response so search engines don't index preview deployments.
+  NOINDEX?: string;
   // Gate the Admin Panel "Reset everything" command. Disabled by default
   // (irreversibly destructive). Set to "true" / "1" / "yes" in
   // wrangler.jsonc vars to expose the button in the admin UI.

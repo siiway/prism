@@ -195,9 +195,14 @@ if (zone && zone.status !== "active") {
 }
 if (appUrl !== config.vars?.APP_URL)
   change(["vars", "APP_URL"], appUrl, "APP_URL");
+const previewRoutes = (config.routes ?? []).filter(
+  (r) => r.enabled === false && r.previews_enabled,
+);
 const routes = isWorkersDev
-  ? undefined
-  : [{ pattern: host, custom_domain: true }];
+  ? previewRoutes.length
+    ? previewRoutes
+    : undefined
+  : [{ pattern: host, custom_domain: true }, ...previewRoutes];
 if (JSON.stringify(routes) !== JSON.stringify(config.routes)) {
   change(
     ["routes"],
