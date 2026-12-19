@@ -419,7 +419,7 @@ describe("server-side IP redaction across routes, exports, webhooks, and notific
     ) => {
       const url = typeof input === "string" ? input : input.toString();
       // Let DNS-over-HTTPS in safeFetch resolve example webhook hosts cleanly.
-      if (url.includes("dns-query")) {
+      if (new URL(url).pathname === "/dns-query") {
         return new Response(
           JSON.stringify({
             Status: 0,
@@ -461,7 +461,9 @@ describe("server-side IP redaction across routes, exports, webhooks, and notific
       expect(delivery.body).not.toContain("203.0.113.7");
       expect(delivery.body).not.toContain("198.51.100.9");
     }
-    const general = sent.find((s) => s.url.includes("hooks.example.org"))!;
+    const general = sent.find(
+      (s) => s.url === "https://hooks.example.org/audit",
+    )!;
     expect(general.body).toContain("198.51.*");
   });
 
