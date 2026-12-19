@@ -159,14 +159,17 @@ Telegram 登录和 Telegram 通知使用同一个 bot。
 
 用户需要先通过 Telegram widget 登录 Prism，bot 才能向其发送消息。消息为纯文本，并带有返回 Prism 的链接。
 
-## Discord 配置
+## Discord 配置 {#discord-dm}
 
 Discord 登录和 Discord 通知使用同一个 Discord 应用中的两套不同凭据：OAuth client ID 和 secret（用于关联账号）以及 bot token（用于发送私信）。bot token 不是 OAuth client secret。
 
 1. 在 [Discord Developer Portal](https://discord.com/developers/applications) 中创建或打开该应用。在 **OAuth2 → General** 下，复制 **Client ID** 和 **Client Secret**，并添加重定向 URL `https://your-domain/api/connections/<slug>/callback`。
 2. 在 Prism 中，进入 **管理 → OAuth 来源 → 添加来源**，选择 **Discord**，设置一个 slug（例如 `discord`），然后粘贴 client ID 和 secret。
 3. 在 Developer Portal 中打开 **Bot**，如有需要则创建 bot，并复制其 token（如果看不到，请使用 **Reset Token**）。
-4. 在 Prism 中，进入 **管理 → 设置 → 邮件与通知 → 聊天通知**，选择 Discord 来源，粘贴 bot token，然后保存。
-5. 每个用户在 **关联账号** 下连接 Discord，然后在 **通知** 下开启 Discord 通道。
+4. 创建专用通知服务器。在 **Installation** 中启用 **Guild Install**，选择 `bot` scope，服务器权限设为 0。打开安装链接，将机器人添加到通知服务器。Discord 会随 `bot` 包含 `applications.commands`；Prism 无需斜杠命令、特权 Intent、管理员权限或查看审计日志权限。账号关联单独使用 `identify email`。仅启用 User Install 无法建立此通知渠道。
+5. 在 Discord 中为成员创建长期有效的邀请。在 **管理 → 设置 → 邮件与通知 → 聊天通知** 中选择已启用的 Discord 来源，填写 bot token、成员邀请链接（`https://discord.gg/code` 或 `https://discord.com/invite/code`）和可选的服务器显示名称，保存。登录用户可以在通知设置中看到邀请链接。未填写链接时，页面会提示用户联系管理员。
+6. 用户在 **关联账号** 中连接 Discord，在 **通知** 中选择该账号。使用同一账号加入服务器，在该服务器的隐私设置中允许服务器成员发送私信（DM）。为所需事件选择简要或完整通知并保存，或在当前生效规则集的发送规则中添加 Discord。仅加入服务器不会订阅通知。关闭事件或移除规则中的目标即可退订。
+
+机器人和收件人都需留在通知服务器。通知内容仅发送到收件人的私信。保存偏好时不会验证成员身份或私信设置。
 
 如果用户屏蔽了 bot 或关闭了来自共享服务器的私信，Discord 可能会拒绝发送私信。Prism 会静默跳过发送失败的私信。

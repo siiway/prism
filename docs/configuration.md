@@ -201,11 +201,13 @@ Users can sync their profile README from a GitHub repo.
 
 ## Third-party notifications
 
-| Key                          | Default | Description                                                                  |
-| ---------------------------- | ------- | ---------------------------------------------------------------------------- |
-| `tg_notify_source_slug`      | `""`    | Telegram OAuth source whose bot sends notifications. Empty disables Telegram |
-| `discord_notify_source_slug` | `""`    | Discord OAuth source used to find users for DMs. Empty disables Discord      |
-| `discord_bot_token`          | `""`    | Discord bot token used to send the DMs                                       |
+| Key                          | Default | Description                                                                      |
+| ---------------------------- | ------- | -------------------------------------------------------------------------------- |
+| `tg_notify_source_slug`      | `""`    | Telegram OAuth source whose bot sends notifications. Empty disables Telegram     |
+| `discord_notify_source_slug` | `""`    | Discord OAuth source used to find users for DMs. Empty disables Discord          |
+| `discord_bot_token`          | `""`    | Discord bot token used to send the DMs                                           |
+| `discord_guild_invite_url`   | `""`    | Member invite for the [Discord notification server](notifications.md#discord-dm) |
+| `discord_guild_name`         | `""`    | Optional server display name (up to 100 characters)                              |
 
 ## Social login
 

@@ -1246,7 +1246,10 @@ async function sendDiscordNotification(
       "Content-Type": "application/json",
     },
     // content is capped at 2000 chars by Discord; our messages stay well under.
-    body: JSON.stringify({ content: content.slice(0, 2000) }),
+    body: JSON.stringify({
+      content: content.slice(0, 2000),
+      allowed_mentions: { parse: [] },
+    }),
   });
 }
 

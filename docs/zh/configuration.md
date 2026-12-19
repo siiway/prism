@@ -172,11 +172,13 @@ Cloudflare 通过全球主机和中国大陆主机（`challenges.cloudflare-cn.c
 
 ## 第三方通知
 
-| 键                           | 默认值 | 说明                                                        |
-| ---------------------------- | ------ | ----------------------------------------------------------- |
-| `tg_notify_source_slug`      | `""`   | 其 bot 发送通知的 Telegram OAuth 来源。为空即禁用 Telegram  |
-| `discord_notify_source_slug` | `""`   | 用于查找可私信用户的 Discord OAuth 来源。为空即禁用 Discord |
-| `discord_bot_token`          | `""`   | 用于发送私信的 Discord bot 令牌                             |
+| 键                           | 默认值 | 说明                                                            |
+| ---------------------------- | ------ | --------------------------------------------------------------- |
+| `tg_notify_source_slug`      | `""`   | 其 bot 发送通知的 Telegram OAuth 来源。为空即禁用 Telegram      |
+| `discord_notify_source_slug` | `""`   | 用于查找可私信用户的 Discord OAuth 来源。为空即禁用 Discord     |
+| `discord_bot_token`          | `""`   | 用于发送私信的 Discord bot 令牌                                 |
+| `discord_guild_invite_url`   | `""`   | [Discord 通知服务器](notifications.md#discord-dm)的成员邀请链接 |
+| `discord_guild_name`         | `""`   | 可选的服务器显示名称（最多 100 个字符）                         |
 
 ## 社交登录
 
