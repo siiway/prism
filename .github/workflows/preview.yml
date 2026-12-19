@@ -178,7 +178,9 @@ jobs:
           fi
           rm -f "$BUILD/prism/wrangler.json" "$BUILD/prism/.dev.vars"
           rm -rf dist
-          mv "$BUILD" dist
+          mkdir -p dist
+          mv "$BUILD/prism" dist/prism
+          mv "$BUILD/client" dist/client
           printf '/*\n  X-Robots-Tag: noindex\n' > dist/client/_headers
           cat <<'EOF' > dist/prism/_preview_entry.js
           import worker from "./index.js";
@@ -221,13 +223,16 @@ jobs:
           NAME: ${{ steps.plan.outputs.name }}
         run: |
           out=$(GITHUB_SHA="$SHA" bunx wrangler preview --config wrangler.json --name "$NAME" \
-            --tag "${SHA::7}" --message "${BRANCH}@${SHA::7}" \
+            --tag "${SHA::7}" --message="${BRANCH}@${SHA::7}" \
             --var "APP_URL:https://${NAME}.preview.prism.siiway.org" --json)
           printf '%s\n' "$out"
           url=$(printf '%s\n' "$out" | sed -n '/^{/,$p' \
             | jq -r '(.preview.urls // []) | (map(select(endswith(".preview.prism.siiway.org"))) + .)[0] // empty')
           if [ -z "$url" ]; then
             echo "::warning::The Preview has no URL: is preview.prism.siiway.org enabled for Previews?"
+          elif [[ ! "$url" =~ ^https://[^[:space:]]+$ ]]; then
+            echo "::error::Unexpected Preview URL: $url"
+            exit 1
           fi
           echo "url=$url" >> "$GITHUB_OUTPUT"
 
