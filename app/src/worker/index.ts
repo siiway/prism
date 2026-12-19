@@ -59,6 +59,13 @@ app.use("/api/proxy/image/*", async (c, next) => {
 });
 
 app.use("*", secureHeaders());
+app.use("*", async (c, next) => {
+  await next();
+  const v = c.env.NOINDEX?.trim().toLowerCase();
+  if (v === "1" || v === "true" || v === "yes" || v === "on") {
+    c.res.headers.set("X-Robots-Tag", "noindex");
+  }
+});
 app.use(
   "/api/*",
   cors({

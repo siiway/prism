@@ -116,8 +116,12 @@ let pending: string[] = [];
 let applyMigrations = async () => {};
 if (migrate) {
   step("Pending migrations");
+  const allDatabases = [
+    ...(config.d1_databases ?? []),
+    ...(config.previews?.d1_databases ?? []),
+  ];
   const db =
-    config.d1_databases?.find(
+    allDatabases.find(
       (d) => d.database_name === database || d.binding === database,
     ) ?? fail(`${database} is not a D1 database in wrangler.jsonc`);
   if (!db.database_id)

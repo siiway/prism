@@ -1,0 +1,263 @@
+name: Preview
+
+# Deploys a non-main branch's build (preview-build.yml) as a Cloudflare Workers
+# Preview named after the branch, at <branch>.preview.prism.siiway.org, and
+# deletes it when the branch is deleted. Also applies main's D1 migrations to
+# the shared preview database (prism-preview-db) when migrations change on main.
+#
+# This file always runs from main, so a branch can change what its Preview
+# runs, not how it's deployed or which Cloudflare resources it binds to, and
+# the token stays with main.
+#
+# Setup: CLOUDFLARE_API_TOKEN (Workers Scripts:Edit, D1:Edit, Workers KV
+# Storage:Edit) in the `preview` Environment, for main only. Production deploy
+# (deploy.yml) registers the preview.prism.siiway.org custom domain route.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/src/worker/db/migrations/**"
+  # zizmor: ignore[dangerous-triggers] main's code; the build is only uploaded.
+  workflow_run:
+    workflows: [Preview Build]
+    types: [completed]
+  delete:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  # Keeps the shared preview D1 database in sync with main's schema. Runs only
+  # on main and is serialized under its own concurrency group so concurrent
+  # branch previews never race on migrations.
+  migrate:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    environment:
+      name: preview
+    concurrency:
+      group: preview-migrate
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      # No Bun cache: this job has the token.
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Apply preview D1 migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: bun run deploy --migrations-only --database prism-preview-db --yes
+
+  # Brings the branch's Preview in line with the branch as it is now, not as
+  # it was when the event happened: GitHub keeps only the newest of the runs
+  # queued for a branch, and whichever is kept does the right thing.
+  sync:
+    if: >-
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch != 'main') ||
+      (github.event_name == 'delete' && github.event.ref_type == 'branch' &&
+      github.event.ref != 'main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # the build artifact, and the branch's other builds
+      statuses: write # the Preview's link, on the branch's commit
+    environment:
+      name: preview
+      url: ${{ steps.deploy.outputs.url }}
+    # A branch's deploys and its delete take turns, never cancelled halfway.
+    concurrency:
+      group: preview-${{ github.event.workflow_run.head_branch || github.event.ref }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: app
+    env:
+      BRANCH: ${{ github.event.workflow_run.head_branch || github.event.ref }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+    steps:
+      # A deleted branch loses its Preview. Otherwise only the branch's newest
+      # build deploys: an older one, finished late or rerun, would roll it
+      # back, and a newer one deploys after this.
+      - name: Decide what to do
+        id: plan
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The branch as a hostname label, as Cloudflare names the Preview,
+          # so that the delete finds it.
+          name=$(printf '%s' "$BRANCH" | tr '[:upper:]' '[:lower:]' \
+            | sed -E 's/[^a-z0-9]+/-/g; s/^-//' | cut -c1-63 | sed -E 's/-+$//')
+          if [ -z "$name" ]; then
+            echo "::notice::$BRANCH makes no Preview name."
+            exit 0
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          branch=$(jq -rn --arg b "$BRANCH" '$b | @uri')
+          if ! out=$(gh api "repos/$GITHUB_REPOSITORY/branches/$branch" --jq .name 2>&1); then
+            if printf '%s\n' "$out" | grep -q 'HTTP 404'; then
+              echo "action=delete" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            printf '%s\n' "$out"
+            exit 1
+          fi
+          [ "$GITHUB_EVENT_NAME" = workflow_run ] || exit 0
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/preview-build.yml/runs?branch=$branch&per_page=1" \
+            --jq '.workflow_runs[0].id')
+          if [ "$newest" = "$RUN_ID" ]; then
+            echo "action=deploy" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::$BRANCH has a newer build, which deploys its Preview."
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.plan.outputs.action != ''
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: steps.plan.outputs.action != ''
+        with:
+          bun-version: 1.4.4
+
+      # No Bun cache: this job has the token.
+      - name: Install dependencies
+        if: steps.plan.outputs.action != ''
+        run: bun install --frozen-lockfile
+
+      - name: Download the build
+        if: steps.plan.outputs.action == 'deploy'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: preview-build
+          path: ${{ runner.temp }}/preview-build
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      # Only the compiled bundle and assets, no symbolic links, and wrangler.json
+      # generated from main's wrangler.jsonc so a branch cannot alter bindings.
+      # Wrap the Worker entrypoint here so every Worker response carries
+      # X-Robots-Tag: noindex even on branches without the NOINDEX middleware.
+      - name: Prepare the build
+        if: steps.plan.outputs.action == 'deploy'
+        env:
+          BUILD: ${{ runner.temp }}/preview-build
+        run: |
+          if [ -n "$(find "$BUILD" -type l -print -quit)" ]; then
+            echo "::error::The build has symbolic links."
+            exit 1
+          fi
+          if [ ! -f "$BUILD/prism/index.js" ] || [ ! -d "$BUILD/client" ]; then
+            echo "::error::The build artifact is missing dist/prism/index.js or dist/client."
+            exit 1
+          fi
+          rm -f "$BUILD/prism/wrangler.json" "$BUILD/prism/.dev.vars"
+          rm -rf dist
+          mkdir -p dist
+          mv "$BUILD/prism" dist/prism
+          mv "$BUILD/client" dist/client
+          printf '/*\n  X-Robots-Tag: noindex\n' > dist/client/_headers
+          cat <<'EOF' > dist/prism/_preview_entry.js
+          import worker from "./index.js";
+          export default {
+            ...worker,
+            async fetch(request, env, ctx) {
+              const response = await worker.fetch(request, env, ctx);
+              if (response.webSocket) return response;
+              const headers = new Headers(response.headers);
+              headers.set("X-Robots-Tag", "noindex");
+              return new Response(response.body, {
+                status: response.status,
+                statusText: response.statusText,
+                headers,
+              });
+            },
+          };
+          EOF
+          bun -e '
+            import { writeFileSync } from "node:fs";
+            import { readWranglerConfig } from "./scripts/lib.ts";
+            const config = readWranglerConfig() as Record<string, unknown>;
+            config.main = "dist/prism/_preview_entry.js";
+            config.no_bundle = true;
+            config.rules = [{ type: "ESModule", globs: ["**/*.js", "**/*.mjs"] }];
+            config.upload_source_maps = true;
+            if (config.assets && typeof config.assets === "object") {
+              (config.assets as Record<string, unknown>).directory = "./dist/client";
+            }
+            writeFileSync("wrangler.json", JSON.stringify(config));
+          '
+
+      # Wrangler labels the deployment with GITHUB_SHA, which here is main's,
+      # so pass the branch's commit SHA and branch-specific APP_URL.
+      - name: Deploy the preview
+        id: deploy
+        if: steps.plan.outputs.action == 'deploy'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          NAME: ${{ steps.plan.outputs.name }}
+        run: |
+          out=$(GITHUB_SHA="$SHA" bunx wrangler preview --config wrangler.json --name "$NAME" \
+            --tag "${SHA::7}" --message="${BRANCH}@${SHA::7}" \
+            --var "APP_URL:https://${NAME}.preview.prism.siiway.org" --json)
+          printf '%s\n' "$out"
+          url=$(printf '%s\n' "$out" | sed -n '/^{/,$p' \
+            | jq -r '(.preview.urls // []) | (map(select(endswith(".preview.prism.siiway.org"))) + .)[0] // empty')
+          if [ -z "$url" ]; then
+            echo "::warning::The Preview has no URL: is preview.prism.siiway.org enabled for Previews?"
+          elif [[ ! "$url" =~ ^https://[^[:space:]]+$ ]]; then
+            echo "::error::Unexpected Preview URL: $url"
+            exit 1
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Link the preview from the commit
+        if: steps.deploy.outputs.url != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=success \
+            -f context=Preview -f target_url="$URL" -f description="Preview deployment for this commit"
+
+      # A branch that never built a Preview has nothing to delete, which is
+      # fine; any other failure fails the job.
+      - name: Delete the preview
+        if: steps.plan.outputs.action == 'delete'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          NAME: ${{ steps.plan.outputs.name }}
+        run: |
+          if out=$(bunx wrangler preview delete --name "$NAME" --skip-confirmation 2>&1); then
+            printf '%s\n' "$out"
+          elif printf '%s\n' "$out" | grep -qi 'not found'; then
+            echo "::notice::$BRANCH had no Preview."
+          else
+            printf '%s\n' "$out"
+            exit 1
+          fi

@@ -1,0 +1,66 @@
+name: Preview Build
+
+# Builds non-main branches for Preview (preview.yml). This workflow references
+# no secrets and only compiles the app and Worker: preview.yml, which always
+# runs from main, downloads the compiled output and deploys it against main's
+# wrangler.jsonc (isolated preview D1/KV) at <branch>.preview.prism.siiway.org.
+
+on:
+  push:
+    # main deploys to production (deploy.yml); Dependabot branches don't get
+    # previews.
+    branches: ["**", "!main", "!dependabot/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # A newer push replaces a build still running for the same branch.
+    concurrency:
+      group: preview-build-${{ github.ref }}
+      cancel-in-progress: true
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Cache Bun install cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('app/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build
+        run: |
+          bun run build
+          # Keep only the compiled Worker and client assets: preview.yml builds
+          # wrangler.json from main's wrangler.jsonc so a branch cannot change
+          # bindings or routes.
+          rm -f dist/prism/wrangler.json dist/prism/.dev.vars
+
+      - name: Upload the build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: preview-build
+          path: app/dist
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1

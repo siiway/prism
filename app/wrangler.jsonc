@@ -102,9 +102,49 @@
       "pattern": "prism.siiway.org",
       "custom_domain": true,
     },
+    {
+      "pattern": "preview.prism.siiway.org",
+      "custom_domain": true,
+      "enabled": false,
+      "previews_enabled": true,
+    },
   ],
   // Re-verify domains every 6 hours
   "triggers": {
     "crons": ["0 */6 * * *"],
+  },
+  // ── Workers Previews ────────────────────────────────────────────────────────
+  // Branch previews (`wrangler preview --name <branch>`) are served at
+  // https://<branch>.preview.prism.siiway.org against isolated preview storage
+  // so testing never touches production D1 or KV. CI passes the branch URL via
+  // `--var APP_URL:https://<name>.preview.prism.siiway.org`. SECRETS_KEY is
+  // intentionally omitted so previews stay independent of production's key.
+  "previews": {
+    "d1_databases": [
+      {
+        "binding": "DB",
+        "database_name": "prism-preview-db",
+        "database_id": "a6f910a5-9684-4714-a0f5-1856ccbecb56",
+        "migrations_dir": "src/worker/db/migrations",
+      },
+    ],
+    "kv_namespaces": [
+      {
+        "binding": "KV_SESSIONS",
+        "id": "b2515262def740d2ba53e148539ada27",
+      },
+      {
+        "binding": "KV_CACHE",
+        "id": "ef80b1c590c8418dba62f3158bd4a4e9",
+      },
+    ],
+    "vars": {
+      "APP_URL": "https://preview.prism.siiway.org",
+      "NOINDEX": "true",
+      "LOCKDOWN_USERS": "",
+      "LOCKDOWN_TEAMS": "",
+      "D1_CONSOLE": "",
+      "KV_CONSOLE": "",
+    },
   },
 }

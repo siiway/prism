@@ -191,7 +191,12 @@ export type WranglerConfig = {
   name?: string;
   account_id?: string;
   vars?: Record<string, string>;
-  routes?: { pattern: string; custom_domain?: boolean }[];
+  routes?: {
+    pattern: string;
+    custom_domain?: boolean;
+    enabled?: boolean;
+    previews_enabled?: boolean;
+  }[];
   d1_databases?: {
     binding: string;
     database_name: string;
@@ -206,6 +211,13 @@ export type WranglerConfig = {
     store_id: string;
     secret_name: string;
   }[];
+  previews?: {
+    vars?: Record<string, string>;
+    d1_databases?: WranglerConfig["d1_databases"];
+    kv_namespaces?: WranglerConfig["kv_namespaces"];
+    r2_buckets?: WranglerConfig["r2_buckets"];
+    secrets_store_secrets?: WranglerConfig["secrets_store_secrets"];
+  };
 };
 
 export function readWranglerConfig(): WranglerConfig {
