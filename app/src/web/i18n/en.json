@@ -1815,7 +1815,13 @@
     "oauthClientId": "Client ID",
     "oauthClientSecret": "Client Secret",
     "oauthAddSource": "Add source",
-    "oauthNoSources": "No OAuth sources configured yet.",
+    "oauthGetStarted": {
+      "title": "Add your first OAuth source",
+      "desc": "Let people sign in with an account they already have, like GitHub, Google or any OpenID Connect provider, and link it to their account.",
+      "step1": "Choose a provider and register the callback URL shown on the form.",
+      "step2": "Paste its credentials and customize the sign-in button if you like.",
+      "step3": "Offer it on the sign-in page, or hide it any time from its settings."
+    },
     "oauthDeleteConfirm": "Delete this OAuth source?",
     "oauthLeaveBlankToKeep": "Saved. Fill in only to replace it.",
     "oauthAuthUrl": "Authorization URL",

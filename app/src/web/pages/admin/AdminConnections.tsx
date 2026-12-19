@@ -19,6 +19,7 @@ import {
   DataListRow,
   DataListSkeleton,
   EmptyState,
+  GetStartedPanel,
   ListSearch,
   Pagination,
   SettingsToast,
@@ -27,6 +28,7 @@ import {
   useToastMessage,
   ViewBanner,
 } from "@siiway/ui-react";
+import { OAuthSourceArt } from "../../components/Illustrations";
 import { SignInPreview } from "./sources/SignInPreview";
 import { providerLabel } from "./sources/sourceForm";
 
@@ -113,6 +115,20 @@ export function AdminConnections() {
     { label: t("admin.oauthOfferedColumn"), width: "90px", end: true },
   ];
 
+  const addButton = (
+    <Button
+      appearance="primary"
+      icon={<AddRegular />}
+      onClick={() => navigate("/admin/connections/new")}
+    >
+      {t("admin.oauthAddSource")}
+    </Button>
+  );
+
+  // Nothing configured yet (not just nothing matching a search): explain
+  // OAuth sources instead of showing an empty list and empty preview.
+  const listEmpty = !!data && total === 0 && !search && !query;
+
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1 }}>
       {message && (
@@ -139,76 +155,86 @@ export function AdminConnections() {
         </div>
       )}
 
-      <ListSearch
-        value={query}
-        onChange={setQuery}
-        placeholder={t("admin.searchSourcesPlaceholder")}
-      >
-        <Button
-          appearance="primary"
-          icon={<AddRegular />}
-          onClick={() => navigate("/admin/connections/new")}
-        >
-          {t("admin.oauthAddSource")}
-        </Button>
-      </ListSearch>
+      {listEmpty ? (
+        <GetStartedPanel
+          art={<OAuthSourceArt />}
+          title={t("admin.oauthGetStarted.title")}
+          description={t("admin.oauthGetStarted.desc")}
+          steps={[
+            t("admin.oauthGetStarted.step1"),
+            t("admin.oauthGetStarted.step2"),
+            t("admin.oauthGetStarted.step3"),
+          ]}
+          action={addButton}
+        />
+      ) : (
+        <>
+          <ListSearch
+            value={query}
+            onChange={setQuery}
+            placeholder={t("admin.searchSourcesPlaceholder")}
+          >
+            {addButton}
+          </ListSearch>
 
-      <div className={styles.layout}>
-        <div className={styles.main}>
-          {isFetching && !data ? (
-            <DataListSkeleton columns={columns} rows={3} />
-          ) : sources.length === 0 ? (
-            <EmptyState
-              icon={<PlugConnectedRegular />}
-              title={
-                search ? t("teams.noResultsMatch") : t("admin.oauthNoSources")
-              }
-            />
-          ) : (
-            <>
-              <DataList columns={columns}>
-                {sources.map((src) => {
-                  const path = `/admin/connections/${src.id}`;
-                  return (
-                    <DataListRow
-                      key={src.id}
-                      onClick={() => navigate(path)}
-                      cells={[
-                        <DataListName
-                          key="n"
-                          name={
-                            <DataListLink to={path}>{src.name}</DataListLink>
-                          }
-                          sub={src.slug}
-                        />,
-                        providerLabel(t, src.provider),
-                        src.trusted
-                          ? t("admin.oauthTrustedYes")
-                          : t("admin.oauthTrustedNo"),
-                        src.enabled === 1 ? (
-                          t("admin.oauthOfferedYes")
-                        ) : (
-                          <span key="o" className={styles.muted}>
-                            {t("admin.oauthOfferedNo")}
-                          </span>
-                        ),
-                      ]}
-                    />
-                  );
-                })}
-              </DataList>
-              <Pagination
-                page={page}
-                total={total}
-                pageSize={PAGE_SIZE}
-                onChange={setPage}
-                disabled={isFetching}
-              />
-            </>
-          )}
-        </div>
-        <SignInPreview className={styles.aside} />
-      </div>
+          <div className={styles.layout}>
+            <div className={styles.main}>
+              {isFetching && !data ? (
+                <DataListSkeleton columns={columns} rows={3} />
+              ) : sources.length === 0 ? (
+                <EmptyState
+                  icon={<PlugConnectedRegular />}
+                  title={t("teams.noResultsMatch")}
+                />
+              ) : (
+                <>
+                  <DataList columns={columns}>
+                    {sources.map((src) => {
+                      const path = `/admin/connections/${src.id}`;
+                      return (
+                        <DataListRow
+                          key={src.id}
+                          onClick={() => navigate(path)}
+                          cells={[
+                            <DataListName
+                              key="n"
+                              name={
+                                <DataListLink to={path}>
+                                  {src.name}
+                                </DataListLink>
+                              }
+                              sub={src.slug}
+                            />,
+                            providerLabel(t, src.provider),
+                            src.trusted
+                              ? t("admin.oauthTrustedYes")
+                              : t("admin.oauthTrustedNo"),
+                            src.enabled === 1 ? (
+                              t("admin.oauthOfferedYes")
+                            ) : (
+                              <span key="o" className={styles.muted}>
+                                {t("admin.oauthOfferedNo")}
+                              </span>
+                            ),
+                          ]}
+                        />
+                      );
+                    })}
+                  </DataList>
+                  <Pagination
+                    page={page}
+                    total={total}
+                    pageSize={PAGE_SIZE}
+                    onChange={setPage}
+                    disabled={isFetching}
+                  />
+                </>
+              )}
+            </div>
+            <SignInPreview className={styles.aside} />
+          </div>
+        </>
+      )}
     </div>
   );
 }
