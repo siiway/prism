@@ -733,9 +733,9 @@ describe("server-side IP redaction across routes, exports, webhooks, and notific
             ('s-v6', '2001:0db8:1::1', '{"country":"DE"}', 100, 150),
             ('s-v6', '2001:db8:2::2', NULL, 90, 200);
         INSERT INTO audit_events (id, scope, scope_id, action, ip, metadata, created_at)
-          VALUES ('a1', 'platform', NULL, 'admin.session.revoke', '203.0.113.7', '{"ip":"198.51.100.9"}', ${now});
+          VALUES ('a1', 'platform', NULL, 'admin.session.revoke', '203.0.113.7', '{"ip":"198.51.100.9","operator_ip":"2001:0db8::1"}', ${now});
         INSERT INTO audit_log (id, action, ip_address, metadata, created_at)
-          VALUES ('al1', 'legacy', '2001::1', '{}', ${now});
+          VALUES ('al1', 'legacy', '2001::1', '{"ip_address":"192.0.2.99"}', ${now});
         INSERT INTO login_errors (id, error_code, identifier, ip_address, metadata, created_at)
           VALUES ('le1', 'invalid_credentials', 'u1', '::1', '{"ip":"203.0.113.9"}', ${now});
       `);
@@ -814,11 +814,15 @@ describe("server-side IP redaction across routes, exports, webhooks, and notific
         .query("SELECT ip, metadata FROM audit_events WHERE id = 'a1'")
         .get() as { ip: string; metadata: string };
       expect(ae.ip).toBe("203.0.*");
-      expect(ae.metadata).toBe('{"ip":"198.51.*"}');
+      expect(JSON.parse(ae.metadata)).toEqual({
+        ip: "198.51.*",
+        operator_ip: "2001:db8:*",
+      });
       const al = db
-        .query("SELECT ip_address FROM audit_log WHERE id = 'al1'")
-        .get() as { ip_address: string };
+        .query("SELECT ip_address, metadata FROM audit_log WHERE id = 'al1'")
+        .get() as { ip_address: string; metadata: string };
       expect(al.ip_address).toBe("2001:0:*");
+      expect(JSON.parse(al.metadata)).toEqual({ ip_address: "192.0.*" });
       const le = db
         .query("SELECT ip_address, metadata FROM login_errors WHERE id = 'le1'")
         .get() as { ip_address: string; metadata: string };
