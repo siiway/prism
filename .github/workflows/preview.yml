@@ -2,24 +2,70 @@ name: Preview
 
 # Deploys a non-main branch's build (preview-build.yml) as a Cloudflare Workers
 # Preview named after the branch, at <branch>.preview.prism.siiway.org, and
-# deletes it when the branch is deleted. This file always runs from main, so a
-# branch can change what its Preview runs, not how it's deployed or which
-# Cloudflare resources it binds to, and the token stays with main.
+# deletes it when the branch is deleted. Also applies main's D1 migrations to
+# the shared preview database (prism-preview-db) when migrations change on main.
+#
+# This file always runs from main, so a branch can change what its Preview
+# runs, not how it's deployed or which Cloudflare resources it binds to, and
+# the token stays with main.
 #
 # Setup: CLOUDFLARE_API_TOKEN (Workers Scripts:Edit, D1:Edit, Workers KV
 # Storage:Edit) in the `preview` Environment, for main only. Production deploy
 # (deploy.yml) registers the preview.prism.siiway.org custom domain route.
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "app/src/worker/db/migrations/**"
   # zizmor: ignore[dangerous-triggers] main's code; the build is only uploaded.
   workflow_run:
     workflows: [Preview Build]
     types: [completed]
   delete:
+  workflow_dispatch:
 
 permissions: {}
 
 jobs:
+  # Keeps the shared preview D1 database in sync with main's schema. Runs only
+  # on main and is serialized under its own concurrency group so concurrent
+  # branch previews never race on migrations.
+  migrate:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    environment:
+      name: preview
+    concurrency:
+      group: preview-migrate
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      # No Bun cache: this job has the token.
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Apply preview D1 migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: bun run deploy --migrations-only --database prism-preview-db --yes
+
   # Brings the branch's Preview in line with the branch as it is now, not as
   # it was when the event happened: GitHub keeps only the newest of the runs
   # queued for a branch, and whichever is kept does the right thing.
@@ -115,6 +161,8 @@ jobs:
 
       # Only the compiled bundle and assets, no symbolic links, and wrangler.json
       # generated from main's wrangler.jsonc so a branch cannot alter bindings.
+      # Wrap the Worker entrypoint here so every Worker response carries
+      # X-Robots-Tag: noindex even on branches without the NOINDEX middleware.
       - name: Prepare the build
         if: steps.plan.outputs.action == 'deploy'
         env:
@@ -132,11 +180,28 @@ jobs:
           rm -rf dist
           mv "$BUILD" dist
           printf '/*\n  X-Robots-Tag: noindex\n' > dist/client/_headers
+          cat <<'EOF' > dist/prism/_preview_entry.js
+          import worker from "./index.js";
+          export default {
+            ...worker,
+            async fetch(request, env, ctx) {
+              const response = await worker.fetch(request, env, ctx);
+              if (response.webSocket) return response;
+              const headers = new Headers(response.headers);
+              headers.set("X-Robots-Tag", "noindex");
+              return new Response(response.body, {
+                status: response.status,
+                statusText: response.statusText,
+                headers,
+              });
+            },
+          };
+          EOF
           bun -e '
             import { writeFileSync } from "node:fs";
             import { readWranglerConfig } from "./scripts/lib.ts";
             const config = readWranglerConfig() as Record<string, unknown>;
-            config.main = "dist/prism/index.js";
+            config.main = "dist/prism/_preview_entry.js";
             config.no_bundle = true;
             config.rules = [{ type: "ESModule", globs: ["**/*.js", "**/*.mjs"] }];
             config.upload_source_maps = true;
@@ -145,12 +210,6 @@ jobs:
             }
             writeFileSync("wrangler.json", JSON.stringify(config));
           '
-
-      - name: Apply preview D1 migrations
-        if: steps.plan.outputs.action == 'deploy'
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: bun run deploy --migrations-only --database prism-preview-db --yes
 
       # Wrangler labels the deployment with GITHUB_SHA, which here is main's,
       # so pass the branch's commit SHA and branch-specific APP_URL.

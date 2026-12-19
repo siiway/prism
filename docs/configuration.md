@@ -268,16 +268,16 @@ These are set in `wrangler.jsonc`, not in the admin panel.
 
 ### Variables
 
-| Variable            | Required | Description                                                                                                                                          |
-| ------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `APP_URL`           | Yes      | Full origin of the deployment, e.g. `https://auth.example.com`                                                                                       |
-| `NOINDEX`           | No       | `"true"` adds `X-Robots-Tag: noindex` to every response so search engines don't index preview deployments                                            |
-| `LOCKDOWN_USERS`    | No       | Usernames that nobody, admins included, can delete. Separate with commas, semicolons or spaces                                                       |
-| `LOCKDOWN_TEAMS`    | No       | Team names that nobody can delete. Same format                                                                                                       |
-| `ENABLE_RESET`      | No       | `"true"` shows the **Site reset** button in the Danger zone. Hidden otherwise                                                                        |
-| `NO_RESET_COOLDOWN` | No       | `"true"` skips the 30-minute wait before a reset can be confirmed. 2FA is still required                                                             |
-| `D1_CONSOLE`        | No       | Availability of **Admin → Database**: unset/`off` (default), `read-only`, or `full`. See [Admin → Database](admin.md#database-and-key-value-browser) |
-| `KV_CONSOLE`        | No       | Same for the key–value browser. Follows `D1_CONSOLE` when unset                                                                                      |
+| Variable            | Required | Description                                                                                                                                                                                                             |
+| ------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `APP_URL`           | Yes      | Full origin of the deployment, e.g. `https://auth.example.com`                                                                                                                                                          |
+| `NOINDEX`           | No       | `"true"` adds `X-Robots-Tag: noindex` to Worker-handled responses (SSR pages and API endpoints). Static assets served directly by Workers Assets need a `_headers` rule (written automatically for preview deployments) |
+| `LOCKDOWN_USERS`    | No       | Usernames that nobody, admins included, can delete. Separate with commas, semicolons or spaces                                                                                                                          |
+| `LOCKDOWN_TEAMS`    | No       | Team names that nobody can delete. Same format                                                                                                                                                                          |
+| `ENABLE_RESET`      | No       | `"true"` shows the **Site reset** button in the Danger zone. Hidden otherwise                                                                                                                                           |
+| `NO_RESET_COOLDOWN` | No       | `"true"` skips the 30-minute wait before a reset can be confirmed. 2FA is still required                                                                                                                                |
+| `D1_CONSOLE`        | No       | Availability of **Admin → Database**: unset/`off` (default), `read-only`, or `full`. See [Admin → Database](admin.md#database-and-key-value-browser)                                                                    |
+| `KV_CONSOLE`        | No       | Same for the key–value browser. Follows `D1_CONSOLE` when unset                                                                                                                                                         |
 
 ### Bindings
 

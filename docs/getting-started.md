@@ -65,9 +65,10 @@ instead of `wrangler deploy`, which skips the migrations.
 ### CI
 
 The repository's GitHub Actions deploy production on every push to `main`, run
-checks on pull requests, and publish non-main branches as Cloudflare Workers
-Previews at `https://<branch>.preview.prism.siiway.org` (removing each preview
-when its branch is deleted).
+checks on pull requests, and publish non-`main` branches (excluding
+`dependabot/**`) as Cloudflare Workers Previews at
+`https://<branch>.preview.prism.siiway.org` (removing each preview when its
+branch is deleted).
 
 - Production deploys use `CLOUDFLARE_API_TOKEN` from the `production`
   Environment with **Workers Scripts:Edit**, **D1:Edit**, **Workers KV
@@ -77,8 +78,10 @@ when its branch is deleted).
   (restricted to `main`) with **Workers Scripts:Edit**, **D1:Edit** and
   **Workers KV Storage:Edit** permissions, deploying against the isolated
   `previews` bindings in `app/wrangler.jsonc` and overriding `APP_URL` per
-  branch. The preview custom domain (`enabled: false`, `previews_enabled: true`
-  in `routes`) takes effect after a production deploy publishes it.
+  branch. Pending D1 migrations on `main` are applied to the preview database
+  when migrations change on `main` (or via manual dispatch). The preview custom
+  domain (`enabled: false`, `previews_enabled: true` in `routes`) takes effect
+  after a production deploy publishes it.
 
 If the repository is also connected to Cloudflare Workers Builds, disconnect
 it, or every push deploys twice.

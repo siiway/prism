@@ -195,21 +195,13 @@ if (zone && zone.status !== "active") {
 }
 if (appUrl !== config.vars?.APP_URL)
   change(["vars", "APP_URL"], appUrl, "APP_URL");
-const previewRoutes = (config.routes ?? []).filter(
-  (r) => r.enabled === false && r.previews_enabled,
+// Preview-only custom domains on this account are kept if previews stay enabled.
+const existingPreviewRoutes = (config.routes ?? []).filter(
+  (r) =>
+    r.enabled === false &&
+    r.previews_enabled &&
+    (!zones || !!zoneOf(r.pattern)),
 );
-const routes = isWorkersDev
-  ? previewRoutes.length
-    ? previewRoutes
-    : undefined
-  : [{ pattern: host, custom_domain: true }, ...previewRoutes];
-if (JSON.stringify(routes) !== JSON.stringify(config.routes)) {
-  change(
-    ["routes"],
-    routes,
-    routes ? `custom domain ${host}` : "no custom domain",
-  );
-}
 
 // ── D1 ────────────────────────────────────────────────────────────────────────
 step("D1 database");
@@ -367,6 +359,127 @@ if (store && (await hasSecret(store))) {
   } else if (bound) {
     change(["secrets_store_secrets"], undefined, "no Secrets Store key");
   }
+}
+
+// ── Workers Previews (optional) ───────────────────────────────────────────────
+step("Workers Previews (optional)");
+let activePreviewRoutes = existingPreviewRoutes;
+const previewDb = config.previews?.d1_databases?.[0];
+const previewKvs = config.previews?.kv_namespaces ?? [];
+const previewDbExists = !!(
+  previewDb?.database_id &&
+  (await exists(`/d1/database/${previewDb.database_id}`))
+);
+const previewKvsExist =
+  previewKvs.length > 0 &&
+  previewKvs.every((kv) => kv.id && namespaces.some((n) => n.id === kv.id));
+
+if (previewDbExists && previewKvsExist) {
+  ok(
+    `${previewDb!.binding}: ${previewDb!.database_name} ${dim(previewDb!.database_id!)}`,
+  );
+  for (const kv of previewKvs) {
+    ok(`${kv.binding} ${dim(kv.id!)}`);
+  }
+} else {
+  info(
+    "Workers Previews run branch deployments against isolated D1 and KV storage.",
+  );
+  if (confirm("Set up isolated storage for Workers Previews?", false)) {
+    const previewDbName = `${name}-preview-db`;
+    const foundPreviewDb = (
+      await cf<{ uuid: string; name: string }[]>(
+        "GET",
+        `/d1/database?name=${encodeURIComponent(previewDbName)}`,
+      )
+    ).find((d) => d.name === previewDbName);
+    const previewDbId =
+      foundPreviewDb?.uuid ??
+      (await create(
+        "D1 database",
+        previewDbName,
+        async () =>
+          (
+            await cf<{ uuid: string }>("POST", "/d1/database", {
+              name: previewDbName,
+            })
+          ).uuid,
+      ));
+
+    const nextPreviewKvs: { binding: string; id: string }[] = [];
+    for (const kv of config.kv_namespaces ?? []) {
+      const title = `${name}-preview-${kv.binding}`;
+      const id =
+        namespaces.find((n) => n.title === title)?.id ??
+        (await create(
+          "KV namespace",
+          title,
+          async () =>
+            (
+              await cf<{ id: string }>("POST", "/storage/kv/namespaces", {
+                title,
+              })
+            ).id,
+        ));
+      nextPreviewKvs.push({ binding: kv.binding, id });
+    }
+
+    const previewHost = isWorkersDev ? undefined : `preview.${host}`;
+    activePreviewRoutes = previewHost
+      ? [
+          {
+            pattern: previewHost,
+            custom_domain: true,
+            enabled: false,
+            previews_enabled: true,
+          },
+        ]
+      : [];
+
+    change(
+      ["previews"],
+      {
+        d1_databases: [
+          {
+            binding: previewDb?.binding ?? "DB",
+            database_name: previewDbName,
+            database_id: previewDbId,
+            migrations_dir:
+              previewDb?.migrations_dir ?? "src/worker/db/migrations",
+          },
+        ],
+        kv_namespaces: nextPreviewKvs,
+        vars: {
+          APP_URL: previewHost ? `https://${previewHost}` : appUrl,
+          NOINDEX: "true",
+          LOCKDOWN_USERS: "",
+          LOCKDOWN_TEAMS: "",
+          D1_CONSOLE: "",
+          KV_CONSOLE: "",
+        },
+      },
+      "Workers Previews",
+    );
+  } else {
+    activePreviewRoutes = [];
+    if (config.previews !== undefined) {
+      change(["previews"], undefined, "no Workers Previews");
+    }
+    info("skipped; run setup again to add Workers Previews later");
+  }
+}
+
+const routes = isWorkersDev
+  ? activePreviewRoutes.length
+    ? activePreviewRoutes
+    : undefined
+  : [{ pattern: host, custom_domain: true }, ...activePreviewRoutes];
+if (JSON.stringify(routes) !== JSON.stringify(config.routes)) {
+  change(
+    ["routes"],
+    routes,
+    routes ? `custom domain ${host}` : "no custom domain",
+  );
 }
 
 // ── wrangler.jsonc ────────────────────────────────────────────────────────────
