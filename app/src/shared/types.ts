@@ -171,6 +171,8 @@ export interface SiteConfig {
   /** Discord bot token used for notification DMs. This is separate from the
    *  Discord OAuth source client secret. Empty disables Discord DM delivery. */
   discord_bot_token: string;
+  discord_guild_invite_url: string;
+  discord_guild_name: string;
   /** How long, in minutes, a successful 2FA step-up grants a sudo grace period
    *  during which subsequent challenges from the same app on the same session
    *  bypass TOTP/passkey re-prompting. 0 disables sudo mode entirely. */

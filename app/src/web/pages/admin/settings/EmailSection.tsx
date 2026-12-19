@@ -13,6 +13,7 @@ import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useApi } from "../../../lib/api-context";
+import { docsUrl } from "../../../lib/docsUrl";
 import {
   PasswordInput,
   Select,
@@ -129,7 +130,7 @@ function MailServerFields({
 export function EmailSection({ draft, showMsg }: SectionProps) {
   const api = useApi();
   const navigate = useNavigate();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const styles = useSettingsStyles();
   const { get, set } = draft;
   const fail = useFail(showMsg);
@@ -187,16 +188,30 @@ export function EmailSection({ draft, showMsg }: SectionProps) {
     <SettingsRow
       label={t(labelKey)}
       description={
-        sources.length === 0 ? (
-          <>
-            {t(noSourcesKey)}{" "}
-            <Link onClick={() => navigate("/admin/connections")}>
-              {t("admin.addOAuthSource")}
-            </Link>
-          </>
-        ) : (
-          t(descKey)
-        )
+        <>
+          {sources.length === 0 ? (
+            <>
+              {t(noSourcesKey)}{" "}
+              <Link onClick={() => navigate("/admin/connections")}>
+                {t("admin.addOAuthSource")}
+              </Link>
+            </>
+          ) : (
+            t(descKey)
+          )}
+          {key === "discord_notify_source_slug" && (
+            <>
+              {" "}
+              <Link
+                href={docsUrl(i18n.language, "notifications#discord-dm")}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t("admin.discordGuide")}
+              </Link>
+            </>
+          )}
+        </>
       }
     >
       {sources.length > 0 && (
@@ -358,6 +373,23 @@ export function EmailSection({ draft, showMsg }: SectionProps) {
                 value={get("discord_bot_token") ?? ""}
                 onChange={(e) => set("discord_bot_token", e.target.value)}
                 placeholder={t("admin.unchanged")}
+              />
+            </Field>
+            <Field
+              label={t("admin.discordInvite")}
+              hint={t("admin.discordInviteHint")}
+            >
+              <Input
+                type="url"
+                value={get("discord_guild_invite_url")}
+                onChange={(_, d) => set("discord_guild_invite_url", d.value)}
+              />
+            </Field>
+            <Field label={t("admin.discordGuildName")}>
+              <Input
+                maxLength={100}
+                value={get("discord_guild_name")}
+                onChange={(_, d) => set("discord_guild_name", d.value)}
               />
             </Field>
           </SettingsBody>

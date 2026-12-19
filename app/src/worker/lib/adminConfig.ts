@@ -65,6 +65,8 @@ export const ADMIN_CONFIG_KEYS: ReadonlySet<string> = new Set([
   "imap_password",
   "tg_notify_source_slug",
   "discord_notify_source_slug",
+  "discord_guild_invite_url",
+  "discord_guild_name",
   "email_api_key",
   "email_from",
   "smtp_host",
@@ -138,6 +140,23 @@ export const ADMIN_CONFIG_KEYS: ReadonlySet<string> = new Set([
   "restricted_dissolve_grace_hours",
 ]);
 
+function normalizeDiscordInvite(text: string): string | null {
+  if (!text) return "";
+  if (!/^https:\/\//i.test(text)) return null;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return null;
+  }
+  if (url.username || url.password || url.port) return null;
+  const valid =
+    (url.hostname === "discord.gg" && /^\/[\w-]+\/?$/.test(url.pathname)) ||
+    (url.hostname === "discord.com" &&
+      /^\/invite\/[\w-]+\/?$/.test(url.pathname));
+  return valid ? url.origin + url.pathname : null;
+}
+
 /** Keep the allowed keys of a request body, validate them, and normalise
  *  what needs it. `refused` is the API error to answer with (status 400)
  *  when a value is not accepted. */
@@ -148,6 +167,24 @@ export async function prepareConfigUpdates(
   const updates: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(body)) {
     if (allowed(k)) updates[k] = v;
+  }
+
+  for (const field of ["discord_guild_invite_url", "discord_guild_name"]) {
+    const value = updates[field];
+    if (value === undefined) continue;
+    if (typeof value !== "string")
+      return { refused: { error: "field_invalid", params: { field } } };
+    const text = value.trim();
+    const normalized =
+      field === "discord_guild_invite_url"
+        ? normalizeDiscordInvite(text)
+        : text;
+    if (
+      normalized === null ||
+      (field === "discord_guild_name" && text.length > 100)
+    )
+      return { refused: { error: "field_invalid", params: { field } } };
+    updates[field] = normalized;
   }
 
   if (

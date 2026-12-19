@@ -21,6 +21,7 @@ import { EventLevels } from "./EventLevels";
 import { JsonDialog } from "./JsonDialog";
 import { SaveBar } from "./SaveBar";
 import { destKey, type Destination } from "./destinations";
+import { DiscordNotice } from "./DiscordNotice";
 import { WIDE, useNotificationStyles } from "./styles";
 
 const useStyles = makeStyles({
@@ -123,6 +124,11 @@ export function EventsCard({
         </div>
       )}
 
+      {current?.kind === "discord" && (
+        <div className={shared.cardNotice}>
+          <DiscordNotice />
+        </div>
+      )}
       {current ? (
         <div className={styles.body}>
           <DestinationList

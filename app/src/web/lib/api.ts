@@ -1577,6 +1577,7 @@ const buildApi = (request: ApiRequest, getToken: () => string | undefined) => ({
       emails: NotifEmail[];
       tg_connections: NotifTgConnection[];
       discord_connections: NotifDiscordConnection[];
+      discord_guild: { invite_url: string; name: string } | null;
       available: string[];
     }>("GET", "/user/me/notifications", undefined, getToken()),
   updateNotificationPrefs: (rules: NotificationRules) =>
