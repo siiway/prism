@@ -50,6 +50,7 @@ import {
   geoDetailRows,
   parseIpGeo,
 } from "../lib/geo";
+import { maskIp } from "../lib/auditFormat";
 import { formatDate } from "../lib/datetime";
 import { useAuthStore } from "../store/auth";
 import {
@@ -957,8 +958,8 @@ export function Security() {
                       <>
                         {s.ip_address && (
                           <>
-                            <span className={styles.ip} title={s.ip_address}>
-                              {s.ip_address}
+                            <span className={styles.ip}>
+                              {maskIp(s.ip_address)}
                             </span>
                             {" · "}
                           </>
@@ -1428,7 +1429,7 @@ export function Security() {
                 </LabeledLine>
                 <LabeledLine label={t("security.ipLabel")}>
                   <span className={styles.mono}>
-                    {selectedSession?.ip_address ?? "—"}
+                    {maskIp(selectedSession?.ip_address)}
                   </span>
                 </LabeledLine>
                 <LabeledLine label={t("security.locationLabel")}>
@@ -1489,16 +1490,18 @@ export function Security() {
                   </Text>
                 ) : (
                   <div className={styles.ipHistoryList}>
-                    {sessionIpsData!.ips.map((ip: SessionIpInfo) => {
+                    {sessionIpsData!.ips.map((ip: SessionIpInfo, i: number) => {
                       const g = parseIpGeo(ip.geo);
                       const loc = formatIpGeo(ip.geo);
                       const net = formatNetwork(g?.asn, g?.org);
                       return (
                         <div
-                          key={ip.ip_address}
+                          key={`${ip.ip_address}-${ip.first_seen}-${i}`}
                           className={styles.ipHistoryItem}
                         >
-                          <span className={styles.mono}>{ip.ip_address}</span>
+                          <span className={styles.mono}>
+                            {maskIp(ip.ip_address)}
+                          </span>
                           <Text size={200}>
                             {loc || t("security.unknownLocation")}
                           </Text>

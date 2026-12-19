@@ -34,7 +34,7 @@ Prism 通过邮件、Telegram 和 Discord 向用户通知与安全相关的事�
 - **`brief`** — 事件、发生时间以及涉及对象（应用名、域名等）。
 - **`full`** — 增加链接，以及 IP、User-Agent 和相关详情（对于 `connection.login`，包括来源、提供方用户名以及是否为新设备）。
 
-`full` 会有意包含安全事件上的 IP 地址和 User-Agent，以便你发现无法识别的登录。如果你不希望收件箱或聊天中出现这些信息，请选择 `brief`。Telegram 消息会经过 Telegram 的服务器，因此对于任何你不愿放在 Telegram 聊天中的内容，请使用 `brief`。
+`full` 会有意包含安全事件上脱敏后的 IP 地址（IPv4 为 `203.0.*`，IPv6 为 `2001:db8:*`）和 User-Agent，以便你发现无法识别的登录。如果你不希望收件箱或聊天中出现这些信息，请选择 `brief`。Telegram 消息会经过 Telegram 的服务器，因此对于任何你不愿放在 Telegram 聊天中的内容，请使用 `brief`。（规则集的 `ip.src` 表达式仍会基于完整请求 IP 进行匹配。）
 
 ## 通道
 

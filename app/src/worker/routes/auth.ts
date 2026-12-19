@@ -13,7 +13,8 @@ import {
   newEmailVerifyToken,
 } from "../lib/emailVerifyToken";
 import { getIp } from "../lib/clientIp";
-import { geoJson } from "../lib/geo";
+import { redactIp } from "../../shared/ip";
+import { collapseSessionIps, geoJson } from "../lib/geo";
 import { hashPassword, randomId, verifyPassword } from "../lib/crypto";
 import {
   emailConfigFromSite,
@@ -1008,10 +1009,18 @@ app.get("/sessions", requireAuth, async (c) => {
       ORDER BY s.created_at DESC`,
   )
     .bind(user.id, now)
-    .all();
+    .all<{
+      id: string;
+      user_agent: string | null;
+      ip_address: string | null;
+      created_at: number;
+      expires_at: number;
+      ip_geo: string | null;
+    }>();
   return c.json({
     sessions: sessions.results.map((s) => ({
       ...s,
+      ip_address: redactIp(s.ip_address),
       is_current: s.id === currentSessionId,
     })),
   });
@@ -1037,8 +1046,13 @@ app.get("/sessions/:id/ips", requireAuth, async (c) => {
       ORDER BY last_seen DESC`,
   )
     .bind(id)
-    .all();
-  return c.json({ ips: ips.results });
+    .all<{
+      ip_address: string;
+      geo: string | null;
+      first_seen: number;
+      last_seen: number;
+    }>();
+  return c.json({ ips: collapseSessionIps(ips.results) });
 });
 
 // Revoke every session except the one making the request — the "sign out

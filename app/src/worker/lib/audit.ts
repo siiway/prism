@@ -18,6 +18,7 @@ import { geoJson } from "./geo";
 import { getConfigValue } from "./config";
 import type { Context } from "hono";
 import { getIp } from "./clientIp";
+import { redactIp, redactMetadataIps } from "../../shared/ip";
 import type { Variables, WaitUntilCtx } from "../types";
 
 export type AuditScope = "user" | "team" | "platform";
@@ -80,6 +81,8 @@ export async function recordAudit(
   try {
     for (const input of list) {
       const id = randomId();
+      const redactedIp = redactIp(input.ip);
+      const redactedMetadata = redactMetadataIps(input.metadata ?? {});
       await env.DB.prepare(
         `INSERT INTO audit_events
            (id, scope, scope_id, action, actor_id, actor_name, resource_type,
@@ -96,16 +99,18 @@ export async function recordAudit(
           input.resourceType ?? null,
           input.resourceId ?? null,
           input.resourceName ?? null,
-          input.ip ?? null,
+          redactedIp,
           input.userAgent ?? null,
           input.geo ?? null,
-          JSON.stringify(input.metadata ?? {}),
+          JSON.stringify(redactedMetadata),
           now,
         )
         .run();
 
       const delivery = deliverAuditWebhooks(env, {
         ...input,
+        ip: redactedIp,
+        metadata: redactedMetadata,
         id,
         created_at: now,
       }).catch(() => {});
@@ -357,6 +362,13 @@ async function deliverAuditWebhooks(
   });
   if (!matching.length) return;
 
+  // Redact request and metadata IPs before anything leaves the worker.
+  const outboundEvent: DeliveredEvent = {
+    ...event,
+    ip: redactIp(event.ip),
+    metadata: redactMetadataIps(event.metadata),
+  };
+
   // Discord and Telegram messages name the instance, not the software.
   const siteName = await getConfigValue(env.DB, "site_name").catch(
     () => "Prism",
@@ -374,10 +386,10 @@ async function deliverAuditWebhooks(
       let outcome: DeliveryOutcome;
       try {
         if (wh.kind === "discord")
-          outcome = await deliverDiscord(env, config, event, siteName);
+          outcome = await deliverDiscord(env, config, outboundEvent, siteName);
         else if (wh.kind === "telegram")
-          outcome = await deliverTelegram(env, config, event, siteName);
-        else outcome = await deliverGeneral(env, config, event);
+          outcome = await deliverTelegram(env, config, outboundEvent, siteName);
+        else outcome = await deliverGeneral(env, config, outboundEvent);
       } catch (err) {
         outcome = {
           success: false,

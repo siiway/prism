@@ -28,6 +28,7 @@ import { Hono, type Context } from "hono";
 import { auditRequestAction } from "../lib/audit";
 import { readPage } from "../lib/pagination";
 import { d1ConsoleMode, readOnlyRefusal } from "../lib/consoleMode";
+import { redactIp, redactMetadataJson } from "../../shared/ip";
 import type { Variables } from "../types";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
@@ -338,9 +339,16 @@ function auditDb(
 
 /** D1 hands back values as JS primitives, except BLOBs, which arrive as
  *  ArrayBuffer or number[]. Neither survives JSON usefully, so summarize. */
-function serializeCell(value: unknown): unknown {
+const IP_COLUMNS = new Set(["ip", "ip_address", "operator_ip"]);
+
+function serializeCell(column: string, value: unknown): unknown {
   if (value instanceof ArrayBuffer) return `<blob ${value.byteLength} bytes>`;
   if (Array.isArray(value)) return `<blob ${value.length} bytes>`;
+  if (typeof value === "string") {
+    const col = column.toLowerCase();
+    if (IP_COLUMNS.has(col)) return redactIp(value);
+    if (col === "metadata") return redactMetadataJson(value);
+  }
   return value;
 }
 
@@ -349,7 +357,7 @@ function serializeRows(
 ): Record<string, unknown>[] {
   return rows.map((row) => {
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(row)) out[k] = serializeCell(v);
+    for (const [k, v] of Object.entries(row)) out[k] = serializeCell(k, v);
     return out;
   });
 }
