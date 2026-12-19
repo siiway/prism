@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/siiway/prism/security/advisories/new
     about: Report security issues privately. Please don't open a public issue.
   - name: Documentation
-    url: https://prism.wss.moe
+    url: https://docs.siiway.org/prism/
     about: Setup, configuration, the admin guide and the API reference.

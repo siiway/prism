@@ -50,7 +50,7 @@ export default withMermaid(
     },
 
     sitemap: {
-      hostname: "https://prism.wss.moe",
+      hostname: "https://docs.siiway.org/prism/",
     },
 
     head: [
