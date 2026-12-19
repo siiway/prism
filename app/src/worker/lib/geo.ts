@@ -116,8 +116,13 @@ export async function recordSessionIp(
       `INSERT INTO session_ips (session_id, ip_address, geo, first_seen, last_seen)
        VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(session_id, ip_address) DO UPDATE SET
-         last_seen = excluded.last_seen,
-         geo = COALESCE(excluded.geo, session_ips.geo)`,
+         first_seen = MIN(session_ips.first_seen, excluded.first_seen),
+         last_seen = MAX(session_ips.last_seen, excluded.last_seen),
+         geo = CASE
+           WHEN excluded.geo IS NOT NULL AND excluded.last_seen >= session_ips.last_seen
+             THEN excluded.geo
+           ELSE COALESCE(session_ips.geo, excluded.geo)
+         END`,
     )
     .bind(sessionId, redacted, geo, now, now)
     .run();

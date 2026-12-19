@@ -1,16 +1,25 @@
 // Consistent IP redaction shared between the worker and the web UI.
 //
 // IPv4 keeps the first two octets (`203.0.*`); IPv6 keeps the first two
-// groups (`2001:db8:*`). Raw IPs are only used transiently at request time for
-// rate limiting, notification rule matching, and edge geolocation; every
-// persisted record, API response, export, webhook, notification, D1 console
-// view, and UI surface uses only the redacted form.
+// canonical groups (`2001:db8:*`); IPv4-mapped IPv6 keeps `::ffff:a.b.*`.
+// Raw IPs are only used transiently at request time for rate limiting,
+// notification rule matching, and edge geolocation; every persisted record,
+// API response, export, webhook, notification, D1 console view, and UI surface
+// uses only the redacted form.
 
 const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?::\d+)?$/;
 const IPV4_MAPPED_RE =
-  /^((?:0{1,4}:){0,5}:?ffff:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/i;
+  /^(?:(?:0{1,4}:){1,5}:?|::)ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/i;
+const IPV4_MAPPED_REDACTED_RE =
+  /^(?:(?:0{1,4}:){1,5}:?|::)ffff:(\d{1,3})\.(\d{1,3})\.\*$/i;
+const IPV4_MAPPED_FILTER_RE = /^(?:(?:0{1,4}:){1,5}:?|::)ffff:([^:]*\.[^:]*)$/i;
+const HEX_GROUP_RE = /^[0-9a-f]{1,4}$/i;
 
 const IP_METADATA_KEYS = new Set(["ip", "ip_address", "operator_ip"]);
+
+const MALFORMED_JSON_IP_FIELD_RE =
+  /("(?:ip|ip_address|operator_ip)"\s*:\s*")([^"\\,}\r\n]+)/gi;
+const BARE_IPV4_RE = /\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/g;
 
 function stripBracketsAndZone(raw: string): string {
   let s = raw.trim();
@@ -31,29 +40,42 @@ function stripBracketsAndZone(raw: string): string {
   return s;
 }
 
+function canonicalHexGroup(group: string): string {
+  if (!HEX_GROUP_RE.test(group)) return group.toLowerCase();
+  const stripped = group.toLowerCase().replace(/^0+/, "");
+  return stripped || "0";
+}
+
+function ipv6FirstTwoGroups(addr: string): [string, string] {
+  const doubleColon = addr.indexOf("::");
+  if (doubleColon === 0) return ["0", "0"];
+  const left = (doubleColon === -1 ? addr : addr.slice(0, doubleColon)).split(
+    ":",
+  );
+  if (left.length === 1) return [canonicalHexGroup(left[0]), "0"];
+  return [canonicalHexGroup(left[0]), canonicalHexGroup(left[1])];
+}
+
 function redactSingleIp(raw: string): string {
   const s = stripBracketsAndZone(raw);
   if (!s) return "";
 
-  // IPv4-mapped IPv6 (e.g. `::ffff:203.0.113.7` -> `::ffff:203.0.*`).
+  // IPv4-mapped IPv6 (e.g. `::ffff:203.0.113.7` or `0:0:0:0:0:ffff:203.0.113.7`).
   const mapped = s.match(IPV4_MAPPED_RE);
-  if (mapped) return `${mapped[1]}${mapped[2]}.${mapped[3]}.*`;
+  if (mapped) return `::ffff:${mapped[1]}.${mapped[2]}.*`;
+  const mappedRedacted = s.match(IPV4_MAPPED_REDACTED_RE);
+  if (mappedRedacted)
+    return `::ffff:${mappedRedacted[1]}.${mappedRedacted[2]}.*`;
 
   // Plain IPv4 (with optional `:port`).
   const v4 = s.match(IPV4_RE);
   if (v4) return `${v4[1]}.${v4[2]}.*`;
 
-  // IPv6 (contains `:` and no `.`).
-  if (s.includes(":") && !s.includes(".")) {
-    const groups = s.split(":");
-    const head = groups.slice(0, 2).join(":");
-    return `${head}:*`;
-  }
-
-  // Fallback for other dotted four-part addresses (e.g. NAT64 `64:ff9b::203.0.113.7`).
-  if (s.includes(".")) {
-    const octets = s.split(".");
-    if (octets.length === 4) return `${octets[0]}.${octets[1]}.*`;
+  // Any other IPv6 address (including non-mapped embedded-IPv4 tails like
+  // NAT64 `64:ff9b::203.0.113.7` or `2001:db8:1:2:3:4:203.0.113.7`).
+  if (s.includes(":")) {
+    const [g1, g2] = ipv6FirstTwoGroups(s);
+    return `${g1}:${g2}:*`;
   }
 
   return s;
@@ -61,9 +83,10 @@ function redactSingleIp(raw: string): string {
 
 /**
  * Redact an IP address (or comma-separated `X-Forwarded-For` list) to its
- * non-identifying prefix: IPv4 keeps the first two octets (`203.0.*`), IPv6
- * keeps the first two groups (`2001:db8:*`). Idempotent on already-redacted
- * values. Returns `null` for empty/nullish input.
+ * canonical non-identifying prefix: IPv4 keeps the first two octets (`203.0.*`),
+ * IPv6 keeps the first two canonical groups (`2001:db8:*`), and IPv4-mapped IPv6
+ * keeps `::ffff:203.0.*`. Idempotent on already-redacted values. Returns `null`
+ * for empty/nullish input.
  */
 export function redactIp(ip: string | null | undefined): string | null {
   if (!ip) return null;
@@ -91,18 +114,29 @@ export function ipFilterPrefix(query: string): string {
   s = s.replace(/\*+$/, "");
   if (!s) return "";
 
-  // Only treat `::ffff:...` as IPv4-mapped when the tail is dotted IPv4; pure
-  // hex IPv6 forms like `::ffff:cb00:7107` fall through to the IPv6 clamp.
-  const mapped = s.match(/^((?:0{1,4}:){0,5}:?ffff:)([^:]*\.[^:]*)$/i);
+  // IPv4-mapped IPv6 with dotted IPv4 tail; pure hex forms like
+  // `::ffff:cb00:7107` fall through to the standard two-group IPv6 clamp.
+  const mapped = s.match(IPV4_MAPPED_FILTER_RE);
   if (mapped) {
-    const v4Parts = mapped[2].split(".");
-    if (v4Parts.length > 2) return `${mapped[1]}${v4Parts[0]}.${v4Parts[1]}.`;
-    return s;
+    const v4Parts = mapped[1].split(".");
+    if (v4Parts.length > 2) return `::ffff:${v4Parts[0]}.${v4Parts[1]}.`;
+    return `::ffff:${mapped[1]}`;
   }
 
-  if (s.includes(":") && !s.includes(".")) {
+  if (s.includes(":")) {
+    const hasTrailingColon = s.endsWith(":");
+    const doubleColon = s.indexOf("::");
+    if (doubleColon !== -1 || s.split(":").length > 2) {
+      const [g1, g2] = ipv6FirstTwoGroups(s);
+      return `${g1}:${g2}:`;
+    }
     const groups = s.split(":");
-    if (groups.length > 2) return `${groups[0]}:${groups[1]}:`;
+    if (groups.length === 2 && !hasTrailingColon) {
+      return `${canonicalHexGroup(groups[0])}:${HEX_GROUP_RE.test(groups[1]) ? canonicalHexGroup(groups[1]) : groups[1]}`;
+    }
+    if (groups.length === 2 && hasTrailingColon) {
+      return `${canonicalHexGroup(groups[0])}:`;
+    }
     return s;
   }
 
@@ -114,8 +148,35 @@ export function ipFilterPrefix(query: string): string {
   return s;
 }
 
+function hasIpMetadataKey(raw: string): boolean {
+  return (
+    raw.includes('"ip"') ||
+    raw.includes('"ip_address"') ||
+    raw.includes('"operator_ip"')
+  );
+}
+
+function redactIpsInText(raw: string): string {
+  return raw
+    .replace(
+      MALFORMED_JSON_IP_FIELD_RE,
+      (_m, pre: string, val: string) => `${pre}${redactIp(val) ?? ""}`,
+    )
+    .replace(BARE_IPV4_RE, "$1.$2.*");
+}
+
 /** Recursively redact string values under IP keys in a metadata object. */
 export function redactMetadataIps<T>(value: T): T {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (
+      (trimmed.startsWith("{") || trimmed.startsWith("[")) &&
+      hasIpMetadataKey(trimmed)
+    ) {
+      return redactMetadataJson(value) as T;
+    }
+    return value;
+  }
   if (Array.isArray(value)) {
     let changed = false;
     const next = value.map((item) => {
@@ -145,20 +206,18 @@ export function redactMetadataIps<T>(value: T): T {
   return value;
 }
 
-/** Redact IP fields inside a JSON-serialized metadata blob. */
+/**
+ * Redact IP fields inside a JSON-serialized metadata blob. Falls back to
+ * text-level IP redaction when the stored JSON is malformed so raw IPs are
+ * never returned.
+ */
 export function redactMetadataJson(raw: string): string {
-  if (
-    !raw.includes('"ip"') &&
-    !raw.includes('"ip_address"') &&
-    !raw.includes('"operator_ip"')
-  ) {
-    return raw;
-  }
+  if (!hasIpMetadataKey(raw)) return raw;
   try {
     const parsed: unknown = JSON.parse(raw);
     const redacted = redactMetadataIps(parsed);
     return redacted === parsed ? raw : JSON.stringify(redacted);
   } catch {
-    return raw;
+    return redactIpsInText(raw);
   }
 }

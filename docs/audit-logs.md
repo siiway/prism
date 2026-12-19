@@ -31,7 +31,7 @@ Every scope can be exported, in CSV or JSON, with the same filters as the table 
 - **Resource** — what it affected, by name. Hover for the type and ID.
 - **Request IP** — redacted to the first two IPv4 octets (`203.0.*`) or IPv6 groups (`2001:db8:*`) everywhere (table, inspect dialog, exports, and webhooks).
 - **Client** — the client type; hover for the full User-Agent.
-- **Inspect** — opens the full event, including its raw metadata.
+- **Inspect** — opens the full event, including its metadata (with IP fields redacted).
 
 ## Filtering
 

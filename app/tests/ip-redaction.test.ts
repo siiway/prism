@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { readdirSync, readFileSync } from "fs";
+import { join } from "path";
 import { Hono } from "hono";
 import {
   ipFilterPrefix,
@@ -28,24 +30,34 @@ describe("redactIp & maskIp", () => {
     expect(maskIp("203.0.113.7")).toBe("203.0.*");
   });
 
-  test("redacts IPv6 to first two groups and is idempotent", () => {
+  test("redacts IPv6 to first two canonical groups and is idempotent", () => {
     expect(redactIp("2001:db8:85a3::8a2e:370:7334")).toBe("2001:db8:*");
+    expect(redactIp("2001:0db8::1")).toBe("2001:db8:*");
+    expect(redactIp("2001:DB8::1")).toBe("2001:db8:*");
     expect(redactIp("2001:db8:*")).toBe("2001:db8:*");
     expect(redactIp("[2001:db8:85a3::1]:443")).toBe("2001:db8:*");
-    expect(redactIp("2001::1")).toBe("2001::*");
-    expect(redactIp("2001::*")).toBe("2001::*");
-    expect(redactIp("::1")).toBe("::*");
-    expect(redactIp("::*")).toBe("::*");
-    expect(redactIp("fe80::1%eth0")).toBe("fe80::*");
-    expect(redactIp("fe80::1%eth0.10")).toBe("fe80::*");
+    expect(redactIp("2001::1")).toBe("2001:0:*");
+    expect(redactIp("2001::*")).toBe("2001:0:*");
+    expect(redactIp("2001:0:*")).toBe("2001:0:*");
+    expect(redactIp("::1")).toBe("0:0:*");
+    expect(redactIp("::*")).toBe("0:0:*");
+    expect(redactIp("0:0:*")).toBe("0:0:*");
+    expect(redactIp("0000:0000::1")).toBe("0:0:*");
+    expect(redactIp("fe80::1%eth0")).toBe("fe80:0:*");
+    expect(redactIp("fe80::1%eth0.10")).toBe("fe80:0:*");
     expect(redactIp("2001:db8:85a3::1%eth0.10")).toBe("2001:db8:*");
-    expect(redactIp("::ffff:cb00:7107")).toBe("::*");
+    expect(redactIp("::ffff:cb00:7107")).toBe("0:0:*");
     expect(redactIp("0:0:0:0:0:ffff:cb00:7107")).toBe("0:0:*");
+    // Non-mapped IPv6 with dotted IPv4 tails keeps only first two IPv6 groups.
+    expect(redactIp("64:ff9b::203.0.113.7")).toBe("64:ff9b:*");
+    expect(redactIp("2001:db8:1:2:3:4:203.0.113.7")).toBe("2001:db8:*");
   });
 
   test("handles IPv4-mapped IPv6 and comma-separated lists", () => {
     expect(redactIp("::ffff:203.0.113.7")).toBe("::ffff:203.0.*");
-    expect(redactIp("::FfFf:203.0.113.7")).toBe("::FfFf:203.0.*");
+    expect(redactIp("::FfFf:203.0.113.7")).toBe("::ffff:203.0.*");
+    expect(redactIp("0:0:0:0:0:ffff:203.0.113.7")).toBe("::ffff:203.0.*");
+    expect(redactIp("0::ffff:203.0.113.7")).toBe("::ffff:203.0.*");
     expect(redactIp("::ffff:203.0.113.7%eth0.10")).toBe("::ffff:203.0.*");
     expect(redactIp("::ffff:203.0.*")).toBe("::ffff:203.0.*");
     expect(redactIp("203.0.113.7, 198.51.100.2")).toBe("203.0.*, 198.51.*");
@@ -68,19 +80,23 @@ describe("ipFilterPrefix", () => {
     expect(ipFilterPrefix("203.0.113")).toBe("203.0.");
     expect(ipFilterPrefix("203.0.113.7")).toBe("203.0.");
     expect(ipFilterPrefix("2001:db8:*")).toBe("2001:db8:");
+    expect(ipFilterPrefix("2001:0db8:85a3::1")).toBe("2001:db8:");
     expect(ipFilterPrefix("2001:db8:85a3::1")).toBe("2001:db8:");
     expect(ipFilterPrefix("[2001:db8:85a3::1]:443")).toBe("2001:db8:");
     expect(ipFilterPrefix("2001:db8:85a3::1%eth0.10")).toBe("2001:db8:");
-    expect(ipFilterPrefix("fe80::1%eth0.10")).toBe("fe80::");
+    expect(ipFilterPrefix("fe80::1%eth0.10")).toBe("fe80:0:");
     expect(ipFilterPrefix("::ffff:203.0.113.7")).toBe("::ffff:203.0.");
-    expect(ipFilterPrefix("::FfFf:203.0.113.7%eth0.10")).toBe("::FfFf:203.0.");
-    expect(ipFilterPrefix("::ffff:cb00:7107")).toBe("::");
+    expect(ipFilterPrefix("0:0:0:0:0:ffff:203.0.113.7")).toBe("::ffff:203.0.");
+    expect(ipFilterPrefix("::FfFf:203.0.113.7%eth0.10")).toBe("::ffff:203.0.");
+    expect(ipFilterPrefix("::ffff:cb00:7107")).toBe("0:0:");
     expect(ipFilterPrefix("0:0:0:0:0:ffff:cb00:7107")).toBe("0:0:");
+    expect(ipFilterPrefix("64:ff9b::203.0.113.7")).toBe("64:ff9b:");
+    expect(ipFilterPrefix("2001:db8:1:2:3:4:203.0.113.7")).toBe("2001:db8:");
   });
 });
 
 describe("metadata IP redaction", () => {
-  test("redacts IP keys inside objects and JSON strings", () => {
+  test("redacts IP keys inside objects, JSON strings, and malformed JSON", () => {
     expect(
       redactMetadataIps({
         session_id: "s1",
@@ -93,11 +109,21 @@ describe("metadata IP redaction", () => {
       nested: [{ ip_address: "2001:db8:*", other: "keep" }],
     });
 
+    expect(redactMetadataIps('{"ip":"203.0.113.7"}')).toBe('{"ip":"203.0.*"}');
+
     expect(
       redactMetadataJson(
         JSON.stringify({ session_id: "s1", ip: "198.51.100.42" }),
       ),
     ).toBe(JSON.stringify({ session_id: "s1", ip: "198.51.*" }));
+
+    const malformed = redactMetadataJson(
+      '{"ip":"2001:db8:85a3::1","x":203.0.113.7',
+    );
+    expect(malformed).toContain("2001:db8:*");
+    expect(malformed).toContain("203.0.*");
+    expect(malformed).not.toContain("2001:db8:85a3::1");
+    expect(malformed).not.toContain("203.0.113.7");
 
     expect(redactMetadataJson("not-json")).toBe("not-json");
   });
@@ -627,12 +653,13 @@ describe("server-side IP redaction across routes, exports, webhooks, and notific
     expect(browseText).not.toContain("203.0.113.7");
     expect(browseText).not.toContain("198.51.100.9");
 
+    // Aliased SQL queries still redact raw IP and metadata values.
     const queryRes = await app.fetch(
       new Request("https://prism.example/api/admin/db/query", {
         method: "POST",
         headers: { Cookie: cookie, "Content-Type": "application/json" },
         body: JSON.stringify({
-          sql: "SELECT ip_address FROM sessions WHERE id = 's1'",
+          sql: "SELECT s.ip_address AS addr, a.metadata AS blob FROM sessions s JOIN audit_events a ON a.id = 'ae1' WHERE s.id = 's1'",
         }),
       }),
       env,
@@ -641,6 +668,164 @@ describe("server-side IP redaction across routes, exports, webhooks, and notific
     expect(queryRes.status).toBe(200);
     const queryText = await queryRes.text();
     expect(queryText).toContain("203.0.*");
+    expect(queryText).toContain("198.51.*");
     expect(queryText).not.toContain("203.0.113.7");
+    expect(queryText).not.toContain("198.51.100.9");
+
+    // String metadata passed to recordAudit is parsed and redacted too.
+    await recordAudit(
+      env,
+      executionCtx,
+      {
+        scope: "platform",
+        scopeId: null,
+        action: "test.string_meta",
+        ip: "198.51.100.55",
+        metadata: '{"ip":"198.51.100.56"}',
+      },
+      { awaitDelivery: true },
+    );
+    const stringMetaRow = sqlite
+      .query(
+        "SELECT metadata FROM audit_events WHERE action = 'test.string_meta'",
+      )
+      .get() as { metadata: string };
+    expect(stringMetaRow.metadata).toContain("198.51.*");
+    expect(stringMetaRow.metadata).not.toContain("198.51.100.56");
+
+    // Out-of-order recordSessionIp writes preserve min(first_seen) and max(last_seen).
+    await recordSessionIp(env.DB, "s1", "192.0.2.10", '{"country":"JP"}', 500);
+    await recordSessionIp(env.DB, "s1", "192.0.2.20", '{"country":"KR"}', 400);
+    const rangeRow = sqlite
+      .query(
+        "SELECT geo, first_seen, last_seen FROM session_ips WHERE session_id = 's1' AND ip_address = '192.0.*'",
+      )
+      .get() as { geo: string; first_seen: number; last_seen: number };
+    expect(rangeRow).toEqual({
+      geo: '{"country":"JP"}',
+      first_seen: 400,
+      last_seen: 500,
+    });
+  });
+
+  test("legacy sessions keep geo when history row uses redacted prefix, and migration 0096 redacts existing rows", async () => {
+    const migrationsDir = join(import.meta.dir, "../src/worker/db/migrations");
+    const db = new Database(":memory:");
+    try {
+      const files = readdirSync(migrationsDir)
+        .filter((f) => f.endsWith(".sql"))
+        .sort();
+      for (const file of files) {
+        if (file === "0096_redact_stored_ips.sql") break;
+        db.exec(readFileSync(join(migrationsDir, file), "utf8"));
+      }
+      const now = Math.floor(Date.now() / 1000);
+      db.exec(`
+        INSERT INTO users (id, username, email, display_name, role, email_verified, created_at, updated_at)
+          VALUES ('u1', 'u1', 'u1@example.com', 'U1', 'user', 1, ${now}, ${now});
+        INSERT INTO sessions (id, user_id, token_hash, user_agent, ip_address, expires_at, created_at)
+          VALUES
+            ('s-v4', 'u1', 't1', 'Chrome', '203.0.113.7', 9999999999, ${now}),
+            ('s-v6', 'u1', 't2', 'Chrome', '2001:0DB8:85a3::1', 9999999999, ${now}),
+            ('s-mapped', 'u1', 't3', 'Chrome', '::ffff:198.51.100.8', 9999999999, ${now});
+        INSERT INTO session_ips (session_id, ip_address, geo, first_seen, last_seen)
+          VALUES
+            ('s-v6', '2001:0db8:1::1', '{"country":"DE"}', 100, 150),
+            ('s-v6', '2001:db8:2::2', NULL, 90, 200);
+        INSERT INTO audit_events (id, scope, scope_id, action, ip, metadata, created_at)
+          VALUES ('a1', 'platform', NULL, 'admin.session.revoke', '203.0.113.7', '{"ip":"198.51.100.9"}', ${now});
+        INSERT INTO audit_log (id, action, ip_address, metadata, created_at)
+          VALUES ('al1', 'legacy', '2001::1', '{}', ${now});
+        INSERT INTO login_errors (id, error_code, identifier, ip_address, metadata, created_at)
+          VALUES ('le1', 'invalid_credentials', 'u1', '::1', '{"ip":"203.0.113.9"}', ${now});
+      `);
+
+      // Before migration, a legacy session with raw sessions.ip_address and
+      // redacted session_ips row still resolves geo on GET /api/auth/sessions.
+      await recordSessionIp(
+        d1(db),
+        "s-v4",
+        "203.0.113.7",
+        '{"country":"US"}',
+        now + 10,
+      );
+      const app = new Hono();
+      app.route("/api/auth", authRoutes);
+      const jwt = await signJWT(
+        {
+          sub: "u1",
+          role: "user",
+          sessionId: "s-v4",
+          email: "u1@example.com",
+          username: "u1",
+          display_name: "U1",
+          avatar_url: null,
+        },
+        jwtSecret,
+        3600,
+      );
+      const preRes = await app.fetch(
+        new Request("https://prism.example/api/auth/sessions", {
+          headers: { Cookie: `${SESSION_COOKIE}=${jwt}` },
+        }),
+        {
+          DB: d1(db),
+          APP_URL: "https://prism.example",
+          KV_CACHE: new MemoryKv() as unknown as KVNamespace,
+          KV_SESSIONS: new MemoryKv({
+            "system:jwt_secret": jwtSecret,
+          }) as unknown as KVNamespace,
+        } as unknown as Env,
+        executionCtx,
+      );
+      const preBody = (await preRes.json()) as {
+        sessions: Array<{ id: string; ip_geo: string | null }>;
+      };
+      expect(preBody.sessions.find((s) => s.id === "s-v4")?.ip_geo).toBe(
+        '{"country":"US"}',
+      );
+
+      // Run migration 0096 and verify every table is redacted and collapsed.
+      db.exec(
+        readFileSync(join(migrationsDir, "0096_redact_stored_ips.sql"), "utf8"),
+      );
+      const sessions = db
+        .query("SELECT id, ip_address FROM sessions ORDER BY id")
+        .all() as Array<{ id: string; ip_address: string }>;
+      expect(sessions).toEqual([
+        { id: "s-mapped", ip_address: "::ffff:198.51.*" },
+        { id: "s-v4", ip_address: "203.0.*" },
+        { id: "s-v6", ip_address: "2001:db8:*" },
+      ]);
+      const v6Hist = db
+        .query(
+          "SELECT ip_address, geo, first_seen, last_seen FROM session_ips WHERE session_id = 's-v6'",
+        )
+        .all();
+      expect(v6Hist).toEqual([
+        {
+          ip_address: "2001:db8:*",
+          geo: '{"country":"DE"}',
+          first_seen: 90,
+          last_seen: 200,
+        },
+      ]);
+      const ae = db
+        .query("SELECT ip, metadata FROM audit_events WHERE id = 'a1'")
+        .get() as { ip: string; metadata: string };
+      expect(ae.ip).toBe("203.0.*");
+      expect(ae.metadata).toBe('{"ip":"198.51.*"}');
+      const al = db
+        .query("SELECT ip_address FROM audit_log WHERE id = 'al1'")
+        .get() as { ip_address: string };
+      expect(al.ip_address).toBe("2001:0:*");
+      const le = db
+        .query("SELECT ip_address, metadata FROM login_errors WHERE id = 'le1'")
+        .get() as { ip_address: string; metadata: string };
+      expect(le.ip_address).toBe("0:0:*");
+      expect(le.metadata).toBe('{"ip":"203.0.*"}');
+    } finally {
+      db.close();
+    }
   });
 });
