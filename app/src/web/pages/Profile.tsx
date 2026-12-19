@@ -26,7 +26,7 @@ import {
   PeopleTeamRegular,
 } from "@fluentui/react-icons";
 import { useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLinkClickHandler, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../lib/apiError";
@@ -126,6 +126,8 @@ export function Profile() {
   const api = useApi();
   const styles = useStyles();
   const navigate = useNavigate();
+  const handleConnectionsClick =
+    useLinkClickHandler<HTMLAnchorElement>("/connections");
   const qc = useQueryClient();
   const { user, setAuth } = useAuthStore();
   const { t } = useTranslation();
@@ -808,7 +810,7 @@ export function Profile() {
             description={
               connectionsData &&
               githubConnections.length === 0 && (
-                <Link onClick={() => navigate("/connections")}>
+                <Link href="/connections" onClick={handleConnectionsClick}>
                   {t("profile.readmeLinkGithub")}
                 </Link>
               )

@@ -9,7 +9,7 @@ import {
   Spinner,
 } from "@fluentui/react-components";
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLinkClickHandler } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useApi } from "../../../lib/api-context";
@@ -128,7 +128,8 @@ function MailServerFields({
 
 export function EmailSection({ draft, showMsg }: SectionProps) {
   const api = useApi();
-  const navigate = useNavigate();
+  const handleConnectionsClick =
+    useLinkClickHandler<HTMLAnchorElement>("/admin/connections");
   const { t } = useTranslation();
   const styles = useSettingsStyles();
   const { get, set } = draft;
@@ -190,7 +191,7 @@ export function EmailSection({ draft, showMsg }: SectionProps) {
         sources.length === 0 ? (
           <>
             {t(noSourcesKey)}{" "}
-            <Link onClick={() => navigate("/admin/connections")}>
+            <Link href="/admin/connections" onClick={handleConnectionsClick}>
               {t("admin.addOAuthSource")}
             </Link>
           </>
