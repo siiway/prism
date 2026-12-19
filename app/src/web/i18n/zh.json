@@ -1815,7 +1815,13 @@
     "oauthClientId": "Client ID",
     "oauthClientSecret": "Client Secret",
     "oauthAddSource": "添加来源",
-    "oauthNoSources": "暂未配置任何 OAuth 来源。",
+    "oauthGetStarted": {
+      "title": "添加第一个 OAuth 来源",
+      "desc": "让用户使用已有账号（如 GitHub、Google 或任意 OpenID Connect 提供方）登录，并关联到其账号。",
+      "step1": "选择提供方，并在对方平台填写表单中显示的回调地址。",
+      "step2": "粘贴其凭据，也可按需自定义登录按钮。",
+      "step3": "在登录页显示它，或随时在设置中将其隐藏。"
+    },
     "oauthDeleteConfirm": "删除此 OAuth 来源？",
     "oauthLeaveBlankToKeep": "已保存。仅在需要替换时填写。",
     "oauthAuthUrl": "授权 URL",

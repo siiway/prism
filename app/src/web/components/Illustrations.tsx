@@ -386,3 +386,88 @@ export function SamlProfileArt() {
     </svg>
   );
 }
+
+function OAuthProviderTile({
+  y,
+  labelWidth,
+  state,
+}: {
+  y: number;
+  labelWidth: number;
+  state: "active" | "idle" | "empty";
+}) {
+  return (
+    <g>
+      <rect
+        x="26"
+        y={y}
+        width="58"
+        height="28"
+        rx="6"
+        style={
+          state === "active"
+            ? {
+                ...panel,
+                stroke: "var(--colorBrandBackground)",
+                strokeDasharray: "4 3",
+              }
+            : state === "empty"
+              ? dashed
+              : panel
+        }
+      />
+      <rect
+        x="34"
+        y={y + 8}
+        width="12"
+        height="12"
+        rx="3.5"
+        style={state === "active" ? accent : bar}
+      />
+      <rect
+        x="52"
+        y={y + 11.5}
+        width={labelWidth}
+        height="5"
+        rx="2.5"
+        style={bar}
+      />
+    </g>
+  );
+}
+
+/** External sign-in providers feeding into the sign-in page's buttons:
+ *  admin OAuth sources. */
+export function OAuthSourceArt() {
+  return (
+    <svg viewBox="0 0 240 150" aria-hidden>
+      <path d="M84 38 h19 M84 75 h38 M84 112 h19 M103 38 v74" style={dashed} />
+      <OAuthProviderTile y={24} labelWidth={24} state="active" />
+      <OAuthProviderTile y={61} labelWidth={22} state="idle" />
+      <OAuthProviderTile y={98} labelWidth={18} state="empty" />
+      {/* The sign-in card with buttons offered by those sources. */}
+      <rect x="122" y="16" width="92" height="118" rx="8" style={panel} />
+      <circle cx="168" cy="34" r="7" style={bar} />
+      <rect x="148" y="46" width="40" height="4.5" rx="2.25" style={bar} />
+      <path d="M134 60 h24 M178 60 h24" style={line} />
+      <rect x="162" y="58.5" width="12" height="3" rx="1.5" style={bar} />
+      {/* Active source button, a second button, and a slot for the next. */}
+      <rect x="134" y="69" width="68" height="15" rx="4" style={accent} />
+      <circle cx="144" cy="76.5" r="3" style={onAccentFill} />
+      <rect
+        x="152"
+        y="74.5"
+        width="34"
+        height="4"
+        rx="2"
+        style={onAccentFill}
+      />
+      <rect x="134" y="89" width="68" height="15" rx="4" style={line} />
+      <circle cx="144" cy="96.5" r="3" style={bar} />
+      <rect x="152" y="94.5" width="30" height="4" rx="2" style={bar} />
+      <rect x="134" y="109" width="68" height="15" rx="4" style={dashed} />
+      <circle cx="144" cy="116.5" r="3" style={bar} />
+      <rect x="152" y="114.5" width="24" height="4" rx="2" style={bar} />
+    </svg>
+  );
+}
