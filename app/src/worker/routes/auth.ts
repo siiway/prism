@@ -1001,7 +1001,12 @@ app.get("/sessions", requireAuth, async (c) => {
   // list can show an "IP location" column without a second round trip.
   const sessions = await c.env.DB.prepare(
     `SELECT s.id, s.user_agent, s.ip_address, s.created_at, s.expires_at,
-            si.geo AS ip_geo
+            COALESCE(
+              si.geo,
+              (SELECT geo FROM session_ips
+                WHERE session_id = s.id AND geo IS NOT NULL
+                ORDER BY last_seen DESC LIMIT 1)
+            ) AS ip_geo
        FROM sessions s
        LEFT JOIN session_ips si
          ON si.session_id = s.id AND si.ip_address = s.ip_address
