@@ -152,6 +152,7 @@ If the owner's own profile is private, `owner.username` and `owner.avatar_url` a
 - Every `404` has the same body (`{"error":"not_found"}`).
 - Image URLs go through Prism's avatar proxy. The original is also returned as `unproxied_avatar_url`.
 - Profiles list only GPG key metadata. The full public keys are at `/users/:username.gpg`, which is always public and not affected by these settings.
+- Opted-in public user and team profiles are listed in `/sitemap.xml` and include per-page Open Graph, Twitter Card, and `ProfilePage` JSON-LD metadata derived strictly from the fields the user or team chose to share. Private or missing profiles return HTTP `404`.
 
 ## SDK
 

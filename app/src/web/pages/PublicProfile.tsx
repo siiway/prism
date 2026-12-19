@@ -21,12 +21,19 @@ import {
   PeopleRegular,
   PlugConnectedRegular,
 } from "@fluentui/react-icons";
-import { useParams } from "react-router-dom";
+import { useLoaderData, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ApiError } from "../lib/api";
 import { useApi } from "../lib/api-context";
+import { setDocumentPageTitle } from "../lib/documentTitle";
 import { renderMarkdown } from "../lib/markdown";
+import {
+  formatProfileTitle,
+  loaderErrorFromResult,
+  type PublicLoaderResult,
+} from "../lib/seo";
 import { CopyButton } from "@siiway/ui-react";
 import {
   PublicAppRow,
@@ -117,15 +124,33 @@ export function PublicProfile() {
   const api = useApi();
   const styles = useStyles();
   const { username = "" } = useParams<{ username: string }>();
+  const loaderData = useLoaderData() as PublicLoaderResult | undefined;
+  const loaderError = loaderErrorFromResult(loaderData);
   const { t, i18n } = useTranslation();
 
   const { data, error } = useQuery({
     queryKey: ["public-profile", username],
     queryFn: () => api.getPublicProfile(username),
+    enabled: !!username && !loaderError,
     retry: false,
   });
 
-  if (!data) return <PublicPageFallback error={error} ns="publicProfile" />;
+  const effectiveError = error ?? loaderError;
+  const pageTitle = data
+    ? formatProfileTitle(data.profile.display_name, data.profile.username)
+    : effectiveError
+      ? effectiveError instanceof ApiError && effectiveError.status === 404
+        ? t("publicProfile.notFoundTitle")
+        : t("publicProfile.errorTitle")
+      : null;
+
+  useEffect(() => {
+    setDocumentPageTitle(pageTitle);
+    return () => setDocumentPageTitle(null);
+  }, [pageTitle]);
+
+  if (!data)
+    return <PublicPageFallback error={effectiveError} ns="publicProfile" />;
 
   const p = data.profile;
   const hasAnyAdditionalSection =
@@ -145,14 +170,20 @@ export function PublicProfile() {
           size={96}
         />
         <div style={{ textAlign: "center" }}>
-          {p.display_name && (
-            <Title2 block style={{ marginBottom: 4 }}>
-              {p.display_name}
-            </Title2>
+          {p.display_name ? (
+            <>
+              <Title2 as="h1" block style={{ marginBottom: 4 }}>
+                {p.display_name}
+              </Title2>
+              <Text size={300} className={styles.muted}>
+                @{p.username}
+              </Text>
+            </>
+          ) : (
+            <Text as="h1" size={300} className={styles.muted}>
+              @{p.username}
+            </Text>
           )}
-          <Text size={300} className={styles.muted}>
-            @{p.username}
-          </Text>
         </div>
         <Badge appearance="tint" color="informative" icon={<GlobeRegular />}>
           {t("publicProfile.publicProfileBadge")}
@@ -169,11 +200,13 @@ export function PublicProfile() {
           {p.joined_at && (
             <PublicField icon={<CalendarRegular />}>
               <Text>
-                {t("publicProfile.joinedOn", {
-                  date: new Date(p.joined_at * 1000).toLocaleDateString(
-                    i18n.resolvedLanguage,
-                  ),
-                })}
+                <time dateTime={new Date(p.joined_at * 1000).toISOString()}>
+                  {t("publicProfile.joinedOn", {
+                    date: new Date(p.joined_at * 1000).toLocaleDateString(
+                      i18n.resolvedLanguage,
+                    ),
+                  })}
+                </time>
               </Text>
             </PublicField>
           )}

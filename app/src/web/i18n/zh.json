@@ -3433,5 +3433,14 @@
     "saml_profile_per_app": "为单个应用创建的身份随该应用存在。转为共享身份后才能重命名。",
     "saml_profile_already_shared": "该身份已是共享身份。",
     "saml_profile_in_use": "有应用通过此身份识别你，因此无法删除。"
+  },
+  "seo": {
+    "loginDesc": "登录你的 {{siteName}} 账号。",
+    "registerDesc": "创建 {{siteName}} 账号。",
+    "userProfileDesc": "在 {{siteName}} 上查看 @{{username}} 的公开资料。",
+    "userProfileDescWithName": "在 {{siteName}} 上查看 {{name}}（@{{username}}）的公开资料。",
+    "teamProfileDesc": "在 {{siteName}} 上查看 {{name}} 的公开团队资料。",
+    "privacyDesc": "{{siteName}} 的隐私政策。",
+    "termsDesc": "{{siteName}} 的服务条款。"
   }
 }

@@ -11,11 +11,12 @@ import {
   makeStyles,
   tokens,
 } from "@fluentui/react-components";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../lib/apiError";
 import { useApi } from "../lib/api-context";
+import { setDocumentPageTitle } from "../lib/documentTitle";
 import { AuthShell } from "../components/AuthShell";
 import { PasswordInput } from "@siiway/ui-react";
 import { useAuthStore } from "../store/auth";
@@ -50,6 +51,11 @@ export function Init() {
   const navigate = useNavigate();
   const { setAuth } = useAuthStore();
   const { t } = useTranslation();
+
+  useEffect(() => {
+    setDocumentPageTitle(t("init.firstRunSetup"));
+    return () => setDocumentPageTitle(null);
+  }, [t]);
 
   const [form, setForm] = useState({
     site_name: "Prism",
@@ -90,7 +96,7 @@ export function Init() {
       <>
         <div className={styles.header}>
           <Text className={styles.badge}>{t("init.firstRunSetup")}</Text>
-          <Title1>{t("init.welcomeToPrism")}</Title1>
+          <Title1 as="h1">{t("init.welcomeToPrism")}</Title1>
           <Text style={{ color: tokens.colorNeutralForeground3 }}>
             {t("init.createAdminDesc")}
           </Text>

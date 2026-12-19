@@ -23,6 +23,7 @@ import type { SamlLogoutStep } from "../lib/api";
 import { apiErrorText } from "../lib/apiError";
 import { useApi } from "../lib/api-context";
 import { postForm } from "../lib/postForm";
+import { setDocumentPageTitle } from "../lib/documentTitle";
 import { useSiteName } from "../lib/useSiteName";
 import { AuthShell } from "../components/AuthShell";
 import { AuthFailure, AuthWaiting } from "../components/AuthStatus";
@@ -48,6 +49,11 @@ export function Logout() {
   const [params] = useSearchParams();
   const { t } = useTranslation();
   const siteName = useSiteName();
+
+  useEffect(() => {
+    setDocumentPageTitle(t("logout.signOut"));
+    return () => setDocumentPageTitle(null);
+  }, [t]);
 
   // A logout another site asked for; without one, the logout this browser
   // began (the API knows it by cookie).
@@ -92,7 +98,7 @@ export function Logout() {
   if (confirm && !busy)
     return (
       <AuthShell maxWidth={440} gap={24}>
-        <Title2>{t("logout.confirmTitle", { siteName })}</Title2>
+        <Title2 as="h1">{t("logout.confirmTitle", { siteName })}</Title2>
         <div className={styles.text}>
           <Text>
             {confirm.app

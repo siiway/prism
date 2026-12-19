@@ -17,6 +17,8 @@ import { sweepOrphanedImageProxyMappings } from "./lib/proxyImage";
 import { handleEmailWorker } from "./handlers/email";
 
 import siteRoutes from "./routes/site";
+import seoRoutes from "./routes/seo";
+import { isNoIndex, shouldNoIndexPath } from "./lib/seo";
 import assetsRoutes from "./routes/assets";
 import wellknownRoutes from "./routes/wellknown";
 import publicRoutes from "./routes/public";
@@ -61,8 +63,7 @@ app.use("/api/proxy/image/*", async (c, next) => {
 app.use("*", secureHeaders());
 app.use("*", async (c, next) => {
   await next();
-  const v = c.env.NOINDEX?.trim().toLowerCase();
-  if (v === "1" || v === "true" || v === "yes" || v === "on") {
+  if (isNoIndex(c.env) || shouldNoIndexPath(c.req.path)) {
     c.res.headers.set("X-Robots-Tag", "noindex");
   }
 });
@@ -113,6 +114,7 @@ app.route("/.well-known", wellknownRoutes);
 // SAML protocol endpoints (metadata, SSO). Other /saml/* paths, such as the
 // /saml/authorize page, fall through to the SPA.
 app.route("/saml", samlProtocolRoutes);
+app.route("/", seoRoutes);
 app.route("/", publicRoutes);
 
 app.notFound(async (c) => {

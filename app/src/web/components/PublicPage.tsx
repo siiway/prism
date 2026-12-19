@@ -99,9 +99,9 @@ const useStyles = makeStyles({
 export function PublicPage({ children }: { children: ReactNode }) {
   const styles = useStyles();
   return (
-    <div className={styles.page}>
-      <div className={styles.card}>{children}</div>
-    </div>
+    <main className={styles.page}>
+      <article className={styles.card}>{children}</article>
+    </main>
   );
 }
 
@@ -120,7 +120,7 @@ export function PublicPageFallback({
   const notFound = error instanceof ApiError && error.status === 404;
   return (
     <PublicPage>
-      <Title2>
+      <Title2 as="h1">
         {notFound ? t(`${ns}.notFoundTitle`) : t(`${ns}.errorTitle`)}
       </Title2>
       <Text className={styles.muted}>
@@ -133,7 +133,7 @@ export function PublicPageFallback({
 }
 
 export function PublicHeader({ children }: { children: ReactNode }) {
-  return <div className={useStyles().header}>{children}</div>;
+  return <header className={useStyles().header}>{children}</header>;
 }
 
 /** An icon and a line of text: a join date, an owner, a count. */
@@ -170,13 +170,13 @@ export function PublicSection({
 }) {
   const styles = useStyles();
   return (
-    <div className={styles.section}>
-      <div className={styles.sectionTitle}>
+    <section className={styles.section}>
+      <h2 className={styles.sectionTitle}>
         {icon}
         {title}
-      </div>
+      </h2>
       {wrap ? <div className={styles.wrap}>{children}</div> : children}
-    </div>
+    </section>
   );
 }
 

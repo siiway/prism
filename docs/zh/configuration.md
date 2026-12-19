@@ -14,7 +14,7 @@ description: 运行时配置键，以及 Wrangler 绑定、环境变量和密钥
 | 键                           | 类型    | 默认值                          | 说明                                                           |
 | ---------------------------- | ------- | ------------------------------- | -------------------------------------------------------------- |
 | `site_name`                  | string  | `"Prism"`                       | 显示在浏览器标题和邮件中                                       |
-| `site_description`           | string  | `"Federated identity platform"` | 显示在登录页面                                                 |
+| `site_description`           | string  | `"Federated identity platform"` | 用于页面元数据、搜索摘要与链接预览                             |
 | `site_icon_url`              | string? | `null`                          | 网站图标 / Logo 的 URL                                         |
 | `allow_registration`         | boolean | `true`                          | 允许自助注册                                                   |
 | `invite_only`                | boolean | `false`                         | 注册时需要邀请令牌                                             |
@@ -236,16 +236,16 @@ Cloudflare 通过全球主机和中国大陆主机（`challenges.cloudflare-cn.c
 
 ### 变量
 
-| 变量                | 必填 | 说明                                                                                                                                                               |
-| ------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `APP_URL`           | 是   | 部署的完整 origin，例如 `https://auth.example.com`                                                                                                                 |
-| `NOINDEX`           | 否   | `"true"` 会为 Worker 处理的响应（SSR 页面和 API 端点）添加 `X-Robots-Tag: noindex`。由 Workers Assets 直接提供的静态资源需要 `_headers` 规则（预览部署会自动写入） |
-| `LOCKDOWN_USERS`    | 否   | 任何人（包括管理员）都不能删除的用户名。用逗号、分号或空格分隔                                                                                                     |
-| `LOCKDOWN_TEAMS`    | 否   | 任何人都不能删除的团队名称。格式相同                                                                                                                               |
-| `ENABLE_RESET`      | 否   | `"true"` 会在危险区域显示 **站点重置** 按钮。否则隐藏                                                                                                              |
-| `NO_RESET_COOLDOWN` | 否   | `"true"` 会跳过确认重置前的 30 分钟等待。仍然需要 2FA                                                                                                              |
-| `D1_CONSOLE`        | 否   | **管理 → 数据库** 的可用性：未设置 / `off`（默认）、`read-only` 或 `full`。参见[管理 → 数据库](admin.md#数据库与键值浏览器)                                        |
-| `KV_CONSOLE`        | 否   | 键值浏览器同上。未设置时跟随 `D1_CONSOLE`                                                                                                                          |
+| 变量                | 必填 | 说明                                                                                                                                                                                                                                                     |
+| ------------------- | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `APP_URL`           | 是   | 部署的完整 origin，例如 `https://auth.example.com`                                                                                                                                                                                                       |
+| `NOINDEX`           | 否   | `"true"` 会告知爬虫不要索引该部署：添加 `X-Robots-Tag: noindex`，使 `/robots.txt` 返回 `Disallow: /`，隐藏 `/sitemap.xml`（404），并将渲染页面标记为 `noindex, nofollow`。由 Workers Assets 直接提供的静态资源需要 `_headers` 规则（预览部署会自动写入） |
+| `LOCKDOWN_USERS`    | 否   | 任何人（包括管理员）都不能删除的用户名。用逗号、分号或空格分隔                                                                                                                                                                                           |
+| `LOCKDOWN_TEAMS`    | 否   | 任何人都不能删除的团队名称。格式相同                                                                                                                                                                                                                     |
+| `ENABLE_RESET`      | 否   | `"true"` 会在危险区域显示 **站点重置** 按钮。否则隐藏                                                                                                                                                                                                    |
+| `NO_RESET_COOLDOWN` | 否   | `"true"` 会跳过确认重置前的 30 分钟等待。仍然需要 2FA                                                                                                                                                                                                    |
+| `D1_CONSOLE`        | 否   | **管理 → 数据库** 的可用性：未设置 / `off`（默认）、`read-only` 或 `full`。参见[管理 → 数据库](admin.md#数据库与键值浏览器)                                                                                                                              |
+| `KV_CONSOLE`        | 否   | 键值浏览器同上。未设置时跟随 `D1_CONSOLE`                                                                                                                                                                                                                |
 
 ### 绑定
 
@@ -280,3 +280,11 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 ### 删除锁定
 
 绝不能删除的用户和团队（服务账号、bot 身份、关键团队）可以列入 `LOCKDOWN_USERS` 和 `LOCKDOWN_TEAMS`。通过 API 删除它们的尝试会返回 403。
+
+### 搜索引擎索引与链接预览
+
+Prism 会根据 `APP_URL` 与站点设置自动提供 `/robots.txt`、`/sitemap.xml` 以及按页面生成的元数据（Open Graph、Twitter Cards、canonical URL 与 JSON-LD）：
+
+- `/sitemap.xml` 会列出 `/login`、`/register`（开放注册且非仅邀请时）、已发布的 `/privacy` 与 `/terms` 页面，以及在 `enable_public_profiles` 开启时主动公开的用户和团队资料页。
+- 登录后页面、OAuth/SAML 协议端点、邀请链接、未发布的法律页面以及错误或不存在的页面会标记为 `noindex`（并在 `/robots.txt` 中禁止抓取）。
+- 在预发布或预览部署中设置 `NOINDEX="true"` 即可全局阻止索引。

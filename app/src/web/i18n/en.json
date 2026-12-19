@@ -3433,5 +3433,14 @@
     "saml_profile_per_app": "A profile made for one app goes with that app. Make it a shared profile to rename it.",
     "saml_profile_already_shared": "This profile is already shared.",
     "saml_profile_in_use": "Apps know you by this profile, so it can't be deleted."
+  },
+  "seo": {
+    "loginDesc": "Sign in to your {{siteName}} account.",
+    "registerDesc": "Create a {{siteName}} account.",
+    "userProfileDesc": "View @{{username}}'s public profile on {{siteName}}.",
+    "userProfileDescWithName": "View {{name}} (@{{username}})'s public profile on {{siteName}}.",
+    "teamProfileDesc": "View {{name}}'s public team profile on {{siteName}}.",
+    "privacyDesc": "Privacy Policy for {{siteName}}.",
+    "termsDesc": "Terms of Service for {{siteName}}."
   }
 }

@@ -13,12 +13,13 @@ import {
   makeStyles,
   tokens,
 } from "@fluentui/react-components";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../lib/apiError";
 import { useApi } from "../lib/api-context";
+import { setDocumentPageTitle } from "../lib/documentTitle";
 import { inviteCodeFrom } from "../lib/inviteCode";
 import { AuthShell } from "../components/AuthShell";
 import { Captcha } from "../components/Captcha";
@@ -45,6 +46,14 @@ export function Register() {
     queryFn: api.site,
     staleTime: 60_000,
   });
+
+  const canRegister = !!site?.allow_registration;
+  useEffect(() => {
+    setDocumentPageTitle(
+      canRegister ? t("auth.createAccount") : t("auth.registrationDisabled"),
+    );
+    return () => setDocumentPageTitle(null);
+  }, [canRegister, t]);
 
   const [form, setForm] = useState({
     email: "",
@@ -100,7 +109,7 @@ export function Register() {
   if (!site?.allow_registration) {
     return (
       <AuthShell maxWidth={420}>
-        <Title2>{t("auth.registrationDisabled")}</Title2>
+        <Title2 as="h1">{t("auth.registrationDisabled")}</Title2>
         <Text>{t("auth.registrationDisabledText")}</Text>
         <Link href="/login">{t("auth.backToSignIn")}</Link>
       </AuthShell>
@@ -113,7 +122,7 @@ export function Register() {
   return (
     <AuthShell maxWidth={420}>
       <>
-        <Title2>{t("auth.createAccount")}</Title2>
+        <Title2 as="h1">{t("auth.createAccount")}</Title2>
         <Text style={{ color: tokens.colorNeutralForeground3 }}>
           {t("auth.join", { siteName: site?.site_name ?? "Prism" })}
         </Text>

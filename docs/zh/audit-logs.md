@@ -1,3 +1,8 @@
+---
+title: 审核日志
+description: 按用户、团队与平台三个作用域拆分的只追加安全审核日志，支持 CSV/JSON 导出与实时 Webhook。
+---
+
 # 审核日志（Transparent Control）
 
 > 本文档由 AI 撰写并经过人工审核。

@@ -20,6 +20,7 @@ import { THEME_OPTIONS } from "../web/lib/theme";
 import { readSessionCookie } from "./lib/cookies";
 import { verifyJWT } from "./lib/jwt";
 import { getConfigValue, getJwtSecret } from "./lib/config";
+import { canonicalOrigin, isNoIndex } from "./lib/seo";
 import { toSessionUser, type SessionUser } from "./lib/sessionUser";
 import siteRoutes from "./routes/site";
 import type { UserRow, Variables } from "./types";
@@ -29,6 +30,8 @@ interface RenderOptions {
   auth?: { user: SessionUser | null } | null;
   locale?: string | null;
   colorScheme?: "dark" | "light";
+  canonicalOrigin?: string;
+  noIndex?: boolean;
   prefetched?: Array<{ queryKey: unknown[]; data: unknown }>;
   fetcher?: (input: string, init?: RequestInit) => Promise<Response>;
 }
@@ -206,6 +209,8 @@ export async function ssrHandler(
       auth: auth ?? undefined,
       locale,
       colorScheme,
+      canonicalOrigin: canonicalOrigin(c.env.APP_URL, c.req.url),
+      noIndex: isNoIndex(c.env),
       prefetched,
       fetcher,
     });

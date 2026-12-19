@@ -196,8 +196,8 @@ function LegalPage({ doc }: { doc: LegalDocType }) {
       : site?.has_terms_of_service;
 
   return (
-    <div className={styles.page}>
-      <div className={styles.container}>
+    <main className={styles.page}>
+      <article className={styles.container}>
         <Link to="/" className={styles.brand}>
           {site?.site_icon_url && (
             <Image
@@ -214,14 +214,16 @@ function LegalPage({ doc }: { doc: LegalDocType }) {
           </Text>
         </Link>
 
-        <div className={styles.header}>
-          <Title1>{title}</Title1>
-          {updatedLabel && (
+        <header className={styles.header}>
+          <Title1 as="h1">{title}</Title1>
+          {updatedLabel && data?.updated_at != null && (
             <Text size={200} className={styles.updated}>
-              {t("legal.lastUpdated", { date: updatedLabel })}
+              <time dateTime={new Date(data.updated_at * 1000).toISOString()}>
+                {t("legal.lastUpdated", { date: updatedLabel })}
+              </time>
             </Text>
           )}
-        </div>
+        </header>
 
         {isLoading ? (
           <Spinner />
@@ -235,7 +237,7 @@ function LegalPage({ doc }: { doc: LegalDocType }) {
           <Text className={styles.empty}>{t("legal.notPublished")}</Text>
         )}
 
-        <div className={styles.footer}>
+        <footer className={styles.footer}>
           <Link to="/" className={styles.footerLink}>
             {t("legal.backHome")}
           </Link>
@@ -258,9 +260,9 @@ function LegalPage({ doc }: { doc: LegalDocType }) {
           >
             {t("legal.goBack")}
           </button>
-        </div>
-      </div>
-    </div>
+        </footer>
+      </article>
+    </main>
   );
 }
 

@@ -152,6 +152,7 @@ curl https://your-prism-domain/api/public/teams/team_abc123
 - 每个 `404` 响应都具有相同的响应体（`{"error":"not_found"}`）。
 - 图片 URL 会经过 Prism 的头像代理。原始图片 URL 也会以 `unproxied_avatar_url` 返回。
 - 公开资料仅列出 GPG 密钥元数据。完整公钥位于 `/users/:username.gpg`，该端点始终公开，且不受这些设置影响。
+- 主动启用的公开用户和团队资料会出现在 `/sitemap.xml` 中，并附带仅基于用户或团队选择分享的字段生成的 Open Graph、Twitter Card 与 `ProfilePage` JSON-LD 元数据。私密或不存在的资料页面返回 HTTP `404`。
 
 ## SDK
 

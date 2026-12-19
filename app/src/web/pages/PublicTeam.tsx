@@ -16,10 +16,14 @@ import {
   PeopleRegular,
   PersonRegular,
 } from "@fluentui/react-icons";
-import { Link as RouterLink, useParams } from "react-router-dom";
+import { Link as RouterLink, useLoaderData, useParams } from "react-router-dom";
+import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { ApiError } from "../lib/api";
 import { useApi } from "../lib/api-context";
+import { setDocumentPageTitle } from "../lib/documentTitle";
+import { loaderErrorFromResult, type PublicLoaderResult } from "../lib/seo";
 import {
   PublicAppRow,
   PublicChip,
@@ -97,15 +101,33 @@ export function PublicTeam() {
   const api = useApi();
   const styles = useStyles();
   const { id = "" } = useParams<{ id: string }>();
+  const loaderData = useLoaderData() as PublicLoaderResult | undefined;
+  const loaderError = loaderErrorFromResult(loaderData);
   const { t, i18n } = useTranslation();
 
   const { data, error } = useQuery({
     queryKey: ["public-team", id],
     queryFn: () => api.getPublicTeamProfile(id),
+    enabled: !!id && !loaderError,
     retry: false,
   });
 
-  if (!data) return <PublicPageFallback error={error} ns="publicTeam" />;
+  const effectiveError = error ?? loaderError;
+  const pageTitle = data
+    ? data.team.name
+    : effectiveError
+      ? effectiveError instanceof ApiError && effectiveError.status === 404
+        ? t("publicTeam.notFoundTitle")
+        : t("publicTeam.errorTitle")
+      : null;
+
+  useEffect(() => {
+    setDocumentPageTitle(pageTitle);
+    return () => setDocumentPageTitle(null);
+  }, [pageTitle]);
+
+  if (!data)
+    return <PublicPageFallback error={effectiveError} ns="publicTeam" />;
 
   const team = data.team;
   const hasAnyAdditionalSection =
@@ -126,7 +148,7 @@ export function PublicTeam() {
           size={96}
           shape="square"
         />
-        <Title2 block style={{ textAlign: "center", marginBottom: 0 }}>
+        <Title2 as="h1" block style={{ textAlign: "center", marginBottom: 0 }}>
           {team.name}
         </Title2>
         <Badge appearance="tint" color="informative" icon={<GlobeRegular />}>
@@ -169,11 +191,13 @@ export function PublicTeam() {
 
       <PublicField icon={<CalendarRegular />}>
         <Text>
-          {t("publicTeam.createdOn", {
-            date: new Date(team.created_at * 1000).toLocaleDateString(
-              i18n.resolvedLanguage,
-            ),
-          })}
+          <time dateTime={new Date(team.created_at * 1000).toISOString()}>
+            {t("publicTeam.createdOn", {
+              date: new Date(team.created_at * 1000).toLocaleDateString(
+                i18n.resolvedLanguage,
+              ),
+            })}
+          </time>
         </Text>
       </PublicField>
 

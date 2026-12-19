@@ -54,6 +54,8 @@ export function ThemeProvider({
         link.rel = "icon";
         document.head.appendChild(link);
       }
+      // Drop any default image/svg+xml type so raster site icons render.
+      link.removeAttribute("type");
       link.href = siteConfig.site_icon_url;
     }
 

@@ -33,13 +33,14 @@ function loadOpenPGP(): Promise<OpenPGP> {
   if (!openpgpPromise) openpgpPromise = import("openpgp");
   return openpgpPromise;
 }
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { startAuthentication } from "@simplewebauthn/browser";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../lib/apiError";
 import { useApi } from "../lib/api-context";
+import { setDocumentPageTitle } from "../lib/documentTitle";
 import { AuthShell } from "../components/AuthShell";
 import { Captcha } from "../components/Captcha";
 import { PasswordInput, CopyButton } from "@siiway/ui-react";
@@ -71,6 +72,11 @@ export function Login() {
     queryFn: api.site,
     staleTime: 60_000,
   });
+
+  useEffect(() => {
+    setDocumentPageTitle(t("auth.signIn"));
+    return () => setDocumentPageTitle(null);
+  }, [t]);
 
   const [identifier, setIdentifier] = useState("");
   // Shown on the identifier field itself (not the form-level error) when
@@ -324,7 +330,7 @@ export function Login() {
   return (
     <AuthShell>
       <>
-        <Title2>
+        <Title2 as="h1">
           {t("auth.signInTo", { siteName: site?.site_name ?? "Prism" })}
         </Title2>
 

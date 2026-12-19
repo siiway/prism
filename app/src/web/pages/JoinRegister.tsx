@@ -23,13 +23,20 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import { CheckmarkCircleFilled, CircleRegular } from "@fluentui/react-icons";
-import { useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import {
+  useLoaderData,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useSiteName } from "../lib/useSiteName";
 import { apiErrorText } from "../lib/apiError";
 import { useApi } from "../lib/api-context";
+import { setDocumentPageTitle } from "../lib/documentTitle";
+import { loaderErrorFromResult, type PublicLoaderResult } from "../lib/seo";
 import { AuthShell } from "../components/AuthShell";
 import { Captcha, type CaptchaValue } from "../components/Captcha";
 import { PasswordInput } from "@siiway/ui-react";
@@ -59,6 +66,8 @@ export function JoinRegister() {
   const { t } = useTranslation();
   const siteName = useSiteName();
   const { teamId } = useParams<{ teamId: string }>();
+  const loaderData = useLoaderData() as PublicLoaderResult | undefined;
+  const loaderError = loaderErrorFromResult(loaderData);
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const setAuth = useAuthStore((s) => s.setAuth);
@@ -66,13 +75,24 @@ export function JoinRegister() {
   const {
     data: info,
     isLoading,
-    error: loadError,
+    error: queryError,
   } = useQuery({
     queryKey: ["join-page", teamId],
     queryFn: () => api.joinPageInfo(teamId!),
-    enabled: !!teamId,
+    enabled: !!teamId && !loaderError,
     retry: false,
   });
+  const loadError = queryError ?? loaderError;
+
+  const pageTitle = info
+    ? info.team.name
+    : loadError
+      ? t("join.unavailableTitle")
+      : null;
+  useEffect(() => {
+    setDocumentPageTitle(pageTitle);
+    return () => setDocumentPageTitle(null);
+  }, [pageTitle]);
 
   const [phase, setPhase] = useState<Phase>("form");
   const [form, setForm] = useState({
@@ -171,7 +191,7 @@ export function JoinRegister() {
   if (loadError || !info)
     return (
       <AuthShell>
-        <Title2>{t("join.unavailableTitle")}</Title2>
+        <Title2 as="h1">{t("join.unavailableTitle")}</Title2>
         <Text className={styles.notice} style={{ marginTop: 8 }}>
           {t("join.unavailableDesc")}
         </Text>
@@ -189,7 +209,7 @@ export function JoinRegister() {
           size={40}
         />
         <div>
-          <Title2>{info.team.name}</Title2>
+          <Title2 as="h1">{info.team.name}</Title2>
           {info.team.description && (
             <Text className={styles.notice} block>
               {info.team.description}
