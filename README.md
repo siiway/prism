@@ -46,7 +46,7 @@ bun install
 bun run setup
 ```
 
-Setup signs you in to Cloudflare, asks for your URL, creates the database and storage, and deploys. Open your URL to create the admin account. See [Getting Started](https://prism.wss.moe/getting-started) for details.
+Setup signs you in to Cloudflare, asks for your URL, creates the database and storage, and deploys. Open your URL to create the admin account. See [Getting Started](https://docs.siiway.org/prism/getting-started) for details.
 
 To update, in `app/`: `git pull`, `bun install`, `bun run deploy`.
 
@@ -54,17 +54,17 @@ To work on Prism itself, see [CONTRIBUTING.md](./.github/CONTRIBUTING.md).
 
 ## Documentation
 
-- [Getting Started](https://prism.wss.moe/getting-started) — full setup walkthrough
-- [Configuration](https://prism.wss.moe/configuration) — all site config keys + Wrangler bindings
-- [Admin Guide](https://prism.wss.moe/admin) — managing users, apps, teams, and settings
-- [API Reference](https://prism.wss.moe/api) — REST API documentation
-- [OAuth / OIDC Guide](https://prism.wss.moe/oauth) — integrating Prism as an identity provider
-- [SAML Guide](https://prism.wss.moe/saml) — signing in to apps that use SAML 2.0
-- [Teams](https://prism.wss.moe/teams) — shared ownership of apps and domains
-- [Notifications](https://prism.wss.moe/notifications) — email and Telegram notification rules
-- [Audit Logs](https://prism.wss.moe/audit-logs) and [App Notifications](https://prism.wss.moe/app-notifications) — audit webhooks and app event streams
-- [Cross-App Permissions](https://prism.wss.moe/app-permissions) — exposing scopes to other apps
-- [Personal Access Tokens](https://prism.wss.moe/personal-access-tokens) and [Public Profiles](https://prism.wss.moe/public-profile)
+- [Getting Started](https://docs.siiway.org/prism/getting-started) — full setup walkthrough
+- [Configuration](https://docs.siiway.org/prism/configuration) — all site config keys + Wrangler bindings
+- [Admin Guide](https://docs.siiway.org/prism/admin) — managing users, apps, teams, and settings
+- [API Reference](https://docs.siiway.org/prism/api) — REST API documentation
+- [OAuth / OIDC Guide](https://docs.siiway.org/prism/oauth) — integrating Prism as an identity provider
+- [SAML Guide](https://docs.siiway.org/prism/saml) — signing in to apps that use SAML 2.0
+- [Teams](https://docs.siiway.org/prism/teams) — shared ownership of apps and domains
+- [Notifications](https://docs.siiway.org/prism/notifications) — email and Telegram notification rules
+- [Audit Logs](https://docs.siiway.org/prism/audit-logs) and [App Notifications](https://docs.siiway.org/prism/app-notifications) — audit webhooks and app event streams
+- [Cross-App Permissions](https://docs.siiway.org/prism/app-permissions) — exposing scopes to other apps
+- [Personal Access Tokens](https://docs.siiway.org/prism/personal-access-tokens) and [Public Profiles](https://docs.siiway.org/prism/public-profile)
 
 ## License
 

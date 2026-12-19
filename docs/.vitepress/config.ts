@@ -49,10 +49,6 @@ export default withMermaid(
       ],
     },
 
-    sitemap: {
-      hostname: "https://prism.wss.moe",
-    },
-
     head: [
       ["meta", { name: "theme-color", content: "#0078d4" }],
       [

@@ -46,7 +46,7 @@ bun install
 bun run setup
 ```
 
-setup 会登录你的 Cloudflare 账号、询问你的 URL、创建数据库和存储，然后部署。打开你的 URL 创建管理员账号。详见[快速开始](https://prism.wss.moe/zh/getting-started)。
+setup 会登录你的 Cloudflare 账号、询问你的 URL、创建数据库和存储，然后部署。打开你的 URL 创建管理员账号。详见[快速开始](https://docs.siiway.org/zh-CN/prism/getting-started)。
 
 更新：在 `app/` 中运行 `git pull`、`bun install`、`bun run deploy`。
 
@@ -54,17 +54,17 @@ setup 会登录你的 Cloudflare 账号、询问你的 URL、创建数据库和�
 
 ## 文档
 
-- [快速开始](https://prism.wss.moe/zh/getting-started) — 完整配置流程
-- [配置说明](https://prism.wss.moe/zh/configuration) — 所有站点配置项 + Wrangler 绑定
-- [管理员指南](https://prism.wss.moe/zh/admin) — 用户、应用、团队与配置管理
-- [API 参考](https://prism.wss.moe/zh/api) — REST API 文档
-- [OAuth / OIDC 指南](https://prism.wss.moe/zh/oauth) — 将 Prism 作为身份提供商集成
-- [SAML 指南](https://prism.wss.moe/zh/saml) — 登录使用 SAML 2.0 的应用
-- [团队](https://prism.wss.moe/zh/teams) — 共享应用与域名的所有权
-- [通知](https://prism.wss.moe/zh/notifications) — 邮件与 Telegram 通知规则
-- [审计日志](https://prism.wss.moe/zh/audit-logs) 与 [应用通知](https://prism.wss.moe/zh/app-notifications) — 审计 Webhook 与应用事件流
-- [跨应用权限](https://prism.wss.moe/zh/app-permissions) — 把 scope 暴露给其他应用
-- [个人访问令牌](https://prism.wss.moe/zh/personal-access-tokens) 与 [公开资料](https://prism.wss.moe/zh/public-profile)
+- [快速开始](https://docs.siiway.org/zh-CN/prism/getting-started) — 完整配置流程
+- [配置说明](https://docs.siiway.org/zh-CN/prism/configuration) — 所有站点配置项 + Wrangler 绑定
+- [管理员指南](https://docs.siiway.org/zh-CN/prism/admin) — 用户、应用、团队与配置管理
+- [API 参考](https://docs.siiway.org/zh-CN/prism/api) — REST API 文档
+- [OAuth / OIDC 指南](https://docs.siiway.org/zh-CN/prism/oauth) — 将 Prism 作为身份提供商集成
+- [SAML 指南](https://docs.siiway.org/zh-CN/prism/saml) — 登录使用 SAML 2.0 的应用
+- [团队](https://docs.siiway.org/zh-CN/prism/teams) — 共享应用与域名的所有权
+- [通知](https://docs.siiway.org/zh-CN/prism/notifications) — 邮件与 Telegram 通知规则
+- [审计日志](https://docs.siiway.org/zh-CN/prism/audit-logs) 与 [应用通知](https://docs.siiway.org/zh-CN/prism/app-notifications) — 审计 Webhook 与应用事件流
+- [跨应用权限](https://docs.siiway.org/zh-CN/prism/app-permissions) — 把 scope 暴露给其他应用
+- [个人访问令牌](https://docs.siiway.org/zh-CN/prism/personal-access-tokens) 与 [公开资料](https://docs.siiway.org/zh-CN/prism/public-profile)
 
 ## 许可证
 
