@@ -3,7 +3,14 @@
 // sign-in and opens its page, where that is changed; Add source opens
 // /admin/connections/new.
 
-import { Button, makeStyles, tokens } from "@fluentui/react-components";
+import {
+  Button,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
+  makeStyles,
+  tokens,
+} from "@fluentui/react-components";
 import { AddRegular, PlugConnectedRegular } from "@fluentui/react-icons";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -65,7 +72,7 @@ export function AdminConnections() {
   const [page, setPage] = useState(1);
   const { query, setQuery, search } = useDebouncedSearch(() => setPage(1));
 
-  const { data, isFetching } = useQuery({
+  const { data, isFetching, isError, error, refetch } = useQuery({
     queryKey: ["admin-oauth-sources", page, search],
     queryFn: () =>
       api.adminListOAuthSources({
@@ -127,7 +134,7 @@ export function AdminConnections() {
 
   // Nothing configured yet (not just nothing matching a search): explain
   // OAuth sources instead of showing an empty list and empty preview.
-  const listEmpty = !!data && total === 0 && !search && !query;
+  const listEmpty = !!data && total === 0 && !search && !query.trim();
 
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1 }}>
@@ -135,6 +142,25 @@ export function AdminConnections() {
         <div className={styles.toast}>
           <SettingsToast message={message} />
         </div>
+      )}
+
+      {isError && (
+        <MessageBar intent="error" className={styles.banner}>
+          <MessageBarBody>
+            {apiErrorText(error, t("common.error"))}
+          </MessageBarBody>
+          <MessageBarActions
+            containerAction={
+              <Button
+                size="small"
+                disabled={isFetching}
+                onClick={() => void refetch()}
+              >
+                {t("common.retry")}
+              </Button>
+            }
+          />
+        </MessageBar>
       )}
 
       {data && data.legacy_providers.length > 0 && (
@@ -181,7 +207,7 @@ export function AdminConnections() {
             <div className={styles.main}>
               {isFetching && !data ? (
                 <DataListSkeleton columns={columns} rows={3} />
-              ) : sources.length === 0 ? (
+              ) : !data ? null : sources.length === 0 ? (
                 <EmptyState
                   icon={<PlugConnectedRegular />}
                   title={t("teams.noResultsMatch")}
