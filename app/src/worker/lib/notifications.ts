@@ -6,6 +6,7 @@ import { decryptSecret } from "./secretCrypto";
 import type { NotificationRules } from "../types";
 import { evaluateRuleset, type NotificationRule } from "./notificationRules";
 import { buildRuleContext } from "../../shared/ruleExpression";
+import { redactIp } from "../../shared/ip";
 
 // ─── Event catalogue ─────────────────────────────────────────────────────────
 
@@ -115,7 +116,9 @@ function normalizeMetaValue(value: unknown, maxLen = 512): string | null {
 
 function getOperatorMeta(data: Record<string, unknown>): OperatorMeta {
   return {
-    ip: normalizeMetaValue(data.operator_ip ?? data.ip_address ?? data.ip),
+    ip: redactIp(
+      normalizeMetaValue(data.operator_ip ?? data.ip_address ?? data.ip),
+    ),
     userAgent: normalizeMetaValue(
       data.operator_user_agent ?? data.user_agent ?? data.userAgent,
     ),

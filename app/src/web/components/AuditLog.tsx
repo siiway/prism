@@ -559,8 +559,10 @@ export function AuditLog({ base }: { base: string }) {
                       )}
                       title={
                         location
-                          ? `${ev.ip ?? "—"} · ${location}`
-                          : (ev.ip ?? undefined)
+                          ? `${maskIp(ev.ip)} · ${location}`
+                          : ev.ip
+                            ? maskIp(ev.ip)
+                            : undefined
                       }
                     >
                       <span className={styles.truncate}>
@@ -643,7 +645,7 @@ function InspectBody({
           })`
         : "—",
     ],
-    [t("audit.colIp"), event.ip ?? "—"],
+    [t("audit.colIp"), maskIp(event.ip)],
     [t("audit.colLocation"), formatIpGeo(event.ip_geo) || "—"],
     [t("audit.colClient"), event.user_agent ?? "—"],
   ];

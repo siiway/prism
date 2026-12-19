@@ -13,6 +13,7 @@ import { validateOutboundUrl } from "../lib/safeFetch";
 import { getEffectiveMember } from "../lib/teams";
 import { recordAudit, auditRequestMeta } from "../lib/audit";
 import type { AuditScope, AuditEventRow } from "../lib/audit";
+import { redactIp, redactMetadataJson } from "../../shared/ip";
 import type { Variables } from "../types";
 import type { CodedError } from "../lib/apiError";
 
@@ -85,6 +86,14 @@ function eventWhere(
   return { clause: where.join(" AND "), args };
 }
 
+function redactAuditRow(row: AuditEventRow): AuditEventRow {
+  return {
+    ...row,
+    ip: redactIp(row.ip),
+    metadata: redactMetadataJson(row.metadata),
+  };
+}
+
 async function queryEvents(
   env: Env,
   scope: AuditScope,
@@ -105,7 +114,7 @@ async function queryEvents(
       .first<{ n: number }>(),
   ]);
 
-  return { events: results, total: countRow?.n ?? 0 };
+  return { events: results.map(redactAuditRow), total: countRow?.n ?? 0 };
 }
 
 /** Hard cap on an export. Large enough to be a real record, small enough that
@@ -132,7 +141,7 @@ async function exportEvents(
   )
     .bind(...args, EXPORT_LIMIT)
     .all<AuditEventRow>();
-  return results;
+  return results.map(redactAuditRow);
 }
 
 /** RFC 4180 quoting: wrap every field, double any embedded quote. Metadata is

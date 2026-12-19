@@ -31,3 +31,8 @@ export function readPage(
 export function likePattern(term: string): string {
   return `%${term.replace(/[\\%_]/g, "\\$&")}%`;
 }
+
+/** Prefix-anchored `LIKE ... ESCAPE '\'` pattern. */
+export function likePrefixPattern(term: string): string {
+  return `${term.replace(/[\\%_]/g, "\\$&")}%`;
+}

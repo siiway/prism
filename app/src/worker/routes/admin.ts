@@ -18,7 +18,8 @@ import { sendEmail } from "../lib/email";
 import { hashBackupCodes } from "../lib/totp";
 import { requireAdmin } from "../middleware/auth";
 import { imageUrlFieldError } from "../lib/imageValidation";
-import { readPage, likePattern } from "../lib/pagination";
+import { readPage, likePattern, likePrefixPattern } from "../lib/pagination";
+import { ipFilterPrefix, redactIp, redactMetadataJson } from "../../shared/ip";
 import {
   collectReferencedImageUrls,
   forgetImageProxyMapping,
@@ -222,7 +223,13 @@ app.get("/users/:id", async (c) => {
       "SELECT id, user_agent, ip_address, created_at, expires_at FROM sessions WHERE user_id = ? AND expires_at > ?",
     )
       .bind(id, Math.floor(Date.now() / 1000))
-      .all(),
+      .all<{
+        id: string;
+        user_agent: string | null;
+        ip_address: string | null;
+        created_at: number;
+        expires_at: number;
+      }>(),
   ]);
 
   return c.json({
@@ -246,7 +253,10 @@ app.get("/users/:id", async (c) => {
     },
     apps: apps.results,
     connections: connections.results,
-    sessions: sessions.results,
+    sessions: sessions.results.map((s) => ({
+      ...s,
+      ip_address: redactIp(s.ip_address),
+    })),
   });
 });
 
@@ -1641,8 +1651,11 @@ app.get("/login-errors", async (c) => {
     params.push(likePattern(qIdentifier));
   }
   if (qIp) {
-    conditions.push("ip_address LIKE ? ESCAPE '\\'");
-    params.push(likePattern(qIp));
+    const prefix = ipFilterPrefix(qIp);
+    if (prefix) {
+      conditions.push("ip_address LIKE ? ESCAPE '\\'");
+      params.push(likePrefixPattern(prefix));
+    }
   }
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
 
@@ -1657,7 +1670,16 @@ app.get("/login-errors", async (c) => {
       .first<{ n: number }>(),
   ]);
 
-  return c.json({ errors: rows.results, total: count?.n ?? 0, page, limit });
+  return c.json({
+    errors: rows.results.map((row) => ({
+      ...row,
+      ip_address: redactIp(row.ip_address),
+      metadata: row.metadata ? redactMetadataJson(row.metadata) : row.metadata,
+    })),
+    total: count?.n ?? 0,
+    page,
+    limit,
+  });
 });
 
 app.route("/", adminInviteRoutes);

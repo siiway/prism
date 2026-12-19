@@ -196,8 +196,8 @@ EdDSA 和 ML-DSA 密钥。包含多个密钥的 `public_key`（多个块拼接�
 
 | 端点                             | 用途                                                      |
 | -------------------------------- | --------------------------------------------------------- |
-| `GET /api/auth/sessions`         | 用户的活动会话，含 IP 及其地理位置                        |
-| `GET /api/auth/sessions/:id/ips` | 该会话登录过的每个 IP，含首次/最后出现时间                |
+| `GET /api/auth/sessions`         | 用户的活动会话，含脱敏 IP 及其地理位置                    |
+| `GET /api/auth/sessions/:id/ips` | 该会话登录过的每个脱敏 IP，含首次/最后出现时间            |
 | `DELETE /api/auth/sessions/:id`  | 撤销一个会话                                              |
 | `DELETE /api/auth/sessions`      | 撤销除当前会话外的所有会话。返回 `{ "revoked": <count> }` |
 
