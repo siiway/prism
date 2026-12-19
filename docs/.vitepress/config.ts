@@ -49,10 +49,6 @@ export default withMermaid(
       ],
     },
 
-    sitemap: {
-      hostname: "https://docs.siiway.org/prism/",
-    },
-
     head: [
       ["meta", { name: "theme-color", content: "#0078d4" }],
       [
