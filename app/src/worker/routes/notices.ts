@@ -16,6 +16,10 @@ import { auditRequestAction } from "../lib/audit";
 import { likePattern, readPage } from "../lib/pagination";
 import { optionalAuth } from "../middleware/auth";
 import { MIGRATIONS_PENDING, readWithFallback } from "../lib/schema";
+import {
+  registerMarkdownImageMappings,
+  sweepOrphanedImageProxyMappings,
+} from "../lib/proxyImage";
 import type { NoticeRow, Variables } from "../types";
 import type { CodedError } from "../lib/apiError";
 import {
@@ -350,6 +354,8 @@ adminRoutes.post("/", async (c) => {
     )
     .run();
 
+  await registerMarkdownImageMappings(c.env.DB, body.body, admin.id);
+
   auditNotice(
     c,
     body.is_published ? "admin.notice.publish" : "admin.notice.create",
@@ -438,6 +444,18 @@ adminRoutes.patch("/:id", async (c) => {
     )
       .bind(...(values as never[]), id)
       .run();
+    // A public notice is rendered by signed-out readers, who can't register
+    // an image themselves — and an edit can drop an image nothing else uses.
+    if (body.body !== undefined) {
+      await registerMarkdownImageMappings(
+        c.env.DB,
+        body.body,
+        c.get("user").id,
+      );
+      c.executionCtx.waitUntil(
+        sweepOrphanedImageProxyMappings(c.env.DB).catch(() => {}),
+      );
+    }
   }
 
   // Editing a notice does not un-dismiss it — someone who dismissed a typo
