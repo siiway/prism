@@ -164,9 +164,12 @@ describe("SSR SEO metadata and HTTP statuses", () => {
       "@context": "https://schema.org",
       "@type": "WebSite",
       name: "Acme Identity",
-      url: "https://prism.example",
+      alternateName: "prism.example",
+      url: "https://prism.example/",
       description: "Single sign-on for Acme services",
     });
+    // Form labels and OAuth provider buttons are excluded from search snippets.
+    expect(res.body).toContain('data-nosnippet=""');
   });
 
   test("/login with redirect/error query is noindex with canonical pointing to /login", async () => {
@@ -189,7 +192,24 @@ describe("SSR SEO metadata and HTTP statuses", () => {
     expect(extractJsonLd(res.body)).toBeNull();
   });
 
-  test("/register is noindex when invite-only or carrying an invite token", async () => {
+  test("/register has distinct description, data-nosnippet on form controls, and is noindex when invite-only or carrying an invite token", async () => {
+    const openRegister = await render(
+      new Request("https://prism.example/register"),
+      {
+        template: TEMPLATE,
+        canonicalOrigin: "https://prism.example",
+        prefetched: [{ queryKey: ["site"], data: BASE_SITE }],
+        fetcher: makeFetcher({}),
+      },
+    );
+    expect(openRegister.body).toContain(
+      "<title>Create account · Acme Identity</title>",
+    );
+    expect(openRegister.body).toContain(
+      '<meta name="description" content="Create an account on Acme Identity. Single sign-on for Acme services" />',
+    );
+    expect(openRegister.body).toContain('data-nosnippet=""');
+
     const withInvite = await render(
       new Request("https://prism.example/register?invite=secret-token"),
       {

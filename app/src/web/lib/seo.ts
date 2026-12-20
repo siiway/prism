@@ -276,11 +276,15 @@ export function resolveSsrSeo(input: SsrSeoInput): SsrSeoResult {
         requestUrl.searchParams.has("reauth");
       robots = hasTransientQuery ? "noindex, follow" : "index, follow";
       if (origin && !hasTransientQuery) {
+        const host = new URL(origin).hostname;
         jsonLd = {
           "@context": "https://schema.org",
           "@type": "WebSite",
           name: siteName,
-          url: origin,
+          ...(host && host.toLowerCase() !== siteName.toLowerCase()
+            ? { alternateName: host }
+            : {}),
+          url: `${origin}/`,
           ...(siteDescription ? { description: siteDescription } : {}),
         };
       }
@@ -294,9 +298,17 @@ export function resolveSsrSeo(input: SsrSeoInput): SsrSeoResult {
       pageTitle = canRegister
         ? t("auth.createAccount")
         : t("auth.registrationDisabled");
-      description = canRegister
-        ? siteDescription || t("seo.registerDesc", { siteName })
-        : t("auth.registrationDisabledText");
+      if (canRegister) {
+        const registerBase = t("seo.registerDesc", { siteName });
+        description = siteDescription
+          ? truncateText(
+              `${registerBase} ${siteDescription}`,
+              DEFAULT_EXCERPT_LEN,
+            )
+          : registerBase;
+      } else {
+        description = t("auth.registrationDisabledText");
+      }
       if (canRegister && !inviteOnly) {
         canonical = origin ? `${origin}/register` : null;
         ogUrl = canonical;
@@ -498,7 +510,7 @@ export function resolveSsrSeo(input: SsrSeoInput): SsrSeoResult {
             isPartOf: {
               "@type": "WebSite",
               name: siteName,
-              url: origin,
+              url: `${origin}/`,
             },
           };
         }

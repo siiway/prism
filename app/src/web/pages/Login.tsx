@@ -54,6 +54,7 @@ import {
 } from "../../shared/limits";
 
 const useStyles = makeStyles({
+  controls: { display: "flex", flexDirection: "column", gap: "20px" },
   form: { display: "flex", flexDirection: "column", gap: "12px" },
   providers: { display: "flex", flexDirection: "column", gap: "8px" },
   footer: { textAlign: "center" },
@@ -334,332 +335,349 @@ export function Login() {
           {t("auth.signInTo", { siteName: site?.site_name ?? "Prism" })}
         </Title2>
 
-        {errorParamMessage && (
-          <MessageBar intent="error">
-            <MessageBarBody>{errorParamMessage}</MessageBarBody>
-          </MessageBar>
-        )}
-
-        <form onSubmit={handleLogin} className={styles.form}>
-          {!totpRequired ? (
-            <>
-              <Field
-                label={t("auth.emailOrUsername")}
-                validationMessage={identifierError || undefined}
-              >
-                <Input
-                  ref={identifierRef}
-                  value={identifier}
-                  onChange={(e) => {
-                    setIdentifier(e.target.value);
-                    if (identifierError) setIdentifierError("");
-                  }}
-                  placeholder={t("auth.emailPlaceholder")}
-                  autoComplete="username"
-                  autoFocus
-                />
-              </Field>
-              <Field label={t("auth.password")}>
-                <PasswordInput
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete="current-password"
-                />
-              </Field>
-            </>
-          ) : (
-            <Field
-              label={t("auth.twoFactorCode")}
-              validationMessage={totpCodeError || undefined}
-            >
-              <Input
-                value={totpCode}
-                onChange={(e) => {
-                  setTotpCode(e.target.value);
-                  if (totpCodeError) setTotpCodeError("");
-                }}
-                placeholder={t("auth.twoFactorPlaceholder")}
-                maxLength={TWO_FACTOR_CODE_MAX_LENGTH}
-                autoFocus
-                autoComplete="one-time-code"
-              />
-            </Field>
-          )}
-
-          {site && site.captcha.captcha_providers.length > 0 && (
-            <Captcha
-              key={captchaKey}
-              captcha={site.captcha}
-              onVerified={setCaptcha}
-              onError={setError}
-            />
-          )}
-
-          {error && (
+        {/* Keep form labels, captcha prompts, and OAuth button text out of
+            search-engine snippets so Google uses the page's meta description. */}
+        <div data-nosnippet="" className={styles.controls}>
+          {errorParamMessage && (
             <MessageBar intent="error">
-              <MessageBarBody>{error}</MessageBarBody>
+              <MessageBarBody>{errorParamMessage}</MessageBarBody>
             </MessageBar>
           )}
 
-          <Button
-            appearance="primary"
-            type="submit"
-            disabled={loading}
-            icon={loading ? <Spinner size="tiny" /> : undefined}
-          >
-            {loading
-              ? t("auth.signingIn")
-              : totpRequired
-                ? t("common.verify")
-                : t("auth.signIn")}
-          </Button>
-
-          {totpRequired && (
-            <Button
-              appearance="subtle"
-              onClick={() => {
-                setTotpRequired(false);
-                setTotpFlow("password");
-                setTotpCodeError("");
-                setCaptcha({});
-                setCaptchaKey((v) => v + 1);
-              }}
-            >
-              {t("common.back")}
-            </Button>
-          )}
-        </form>
-
-        {!totpRequired && gpgStep === "idle" && (
-          <>
-            <div className={styles.providers}>
-              <Button
-                appearance="outline"
-                icon={<KeyMultipleRegular />}
-                onClick={handlePasskeyLogin}
-                disabled={passkeyLoading}
-              >
-                {passkeyLoading
-                  ? t("auth.authenticating")
-                  : t("auth.signInWithPasskey")}
-              </Button>
-
-              <Button
-                appearance="outline"
-                icon={<LockClosedRegular />}
-                onClick={handleGpgBegin}
-                disabled={gpgLoading}
-              >
-                {gpgLoading ? (
-                  <Spinner size="tiny" />
-                ) : (
-                  t("security.signInWithGpg")
-                )}
-              </Button>
-            </div>
-
-            {(site?.enabled_providers?.length ?? 0) > 0 && (
+          <form onSubmit={handleLogin} className={styles.form}>
+            {!totpRequired ? (
               <>
-                <Divider>{t("auth.orContinueWith")}</Divider>
-                <div className={styles.providers}>
-                  {site!.enabled_providers.map((p) => (
-                    <ProviderButton
-                      key={p.slug}
-                      provider={p}
-                      onClick={() => handleSocialLogin(p.slug)}
-                    />
-                  ))}
-                </div>
-              </>
-            )}
-          </>
-        )}
-
-        {!totpRequired && gpgStep === "challenge" && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            <Text weight="semibold">{t("security.gpgLoginTitle")}</Text>
-            <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-              {t("security.gpgChallengePrompt")}
-            </Text>
-            <RadioGroup
-              value={gpgSignMode}
-              onChange={(_, d) =>
-                setGpgSignMode(d.value as "clearsign" | "sign")
-              }
-              layout="horizontal"
-            >
-              <Radio value="clearsign" label={t("security.gpgModeClearsign")} />
-              <Radio value="sign" label={t("security.gpgModeSign")} />
-            </RadioGroup>
-
-            {/* Challenge text with copy buttons */}
-            <div style={{ position: "relative" }}>
-              <pre
-                style={{
-                  margin: 0,
-                  padding: "8px 76px 8px 8px",
-                  background: tokens.colorNeutralBackground3,
-                  borderRadius: 4,
-                  fontSize: 12,
-                  fontFamily: "monospace",
-                  whiteSpace: "pre-wrap",
-                  wordBreak: "break-all",
-                }}
-              >
-                {gpgChallengeText}
-              </pre>
-              <div
-                style={{
-                  position: "absolute",
-                  top: 4,
-                  right: 4,
-                  display: "flex",
-                  gap: 2,
-                }}
-              >
-                <CopyButton text={gpgChallengeText} appearance="transparent" />
-                <CopyButton
-                  text={getGpgCommand}
-                  label={t("security.gpgCopyCommand")}
-                  icon={<CodeRegular />}
-                  appearance="transparent"
-                />
-              </div>
-            </div>
-
-            {/* In-browser signing — collapsed behind a toggle */}
-            <input
-              ref={gpgFileRef}
-              type="file"
-              accept=".asc,.gpg,.pgp,application/pgp-keys"
-              style={{ display: "none" }}
-              onChange={handleGpgFileUpload}
-            />
-            <Button
-              appearance="subtle"
-              size="small"
-              onClick={() => setGpgShowAutoSign((v) => !v)}
-              style={{ alignSelf: "flex-start" }}
-            >
-              {gpgShowAutoSign
-                ? t("security.gpgAutoSignHide")
-                : t("security.gpgAutoSignTitle")}
-            </Button>
-
-            {gpgShowAutoSign && (
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 10,
-                  padding: "12px 14px",
-                  background: tokens.colorNeutralBackground3,
-                  borderRadius: 6,
-                }}
-              >
-                <Field label={t("security.gpgPrivateKey")}>
-                  <div
-                    style={{
-                      display: "flex",
-                      gap: 6,
-                      alignItems: "flex-start",
+                <Field
+                  label={t("auth.emailOrUsername")}
+                  validationMessage={identifierError || undefined}
+                >
+                  <Input
+                    ref={identifierRef}
+                    value={identifier}
+                    onChange={(e) => {
+                      setIdentifier(e.target.value);
+                      if (identifierError) setIdentifierError("");
                     }}
-                  >
-                    <Textarea
-                      value={gpgPrivateKey}
-                      onChange={(e) => setGpgPrivateKey(e.target.value)}
-                      placeholder={t("security.gpgPrivateKeyPlaceholder")}
-                      rows={3}
-                      style={{ fontFamily: "monospace", fontSize: 11, flex: 1 }}
-                    />
-                    <Tooltip
-                      content={t("security.gpgUploadKey")}
-                      relationship="label"
-                    >
-                      <Button
-                        appearance="subtle"
-                        icon={<ArrowUploadRegular />}
-                        size="small"
-                        style={{ marginTop: 2, flexShrink: 0 }}
-                        onClick={() => gpgFileRef.current?.click()}
-                      />
-                    </Tooltip>
-                  </div>
-                </Field>
-                <Field label={t("security.gpgPassphrase")}>
-                  <PasswordInput
-                    value={gpgPassphrase}
-                    onChange={(e) => setGpgPassphrase(e.target.value)}
-                    placeholder={t("security.gpgPassphrasePlaceholder")}
+                    placeholder={t("auth.emailPlaceholder")}
+                    autoComplete="username"
+                    autoFocus
                   />
                 </Field>
-                <Button
-                  appearance="secondary"
-                  icon={
-                    gpgAutoSigning ? (
-                      <Spinner size="tiny" />
-                    ) : (
-                      <KeyMultipleRegular />
-                    )
-                  }
-                  disabled={gpgAutoSigning || !gpgPrivateKey.trim()}
-                  onClick={handleGpgAutoSign}
-                >
-                  {gpgAutoSigning
-                    ? t("security.gpgAutoSigning")
-                    : t("security.gpgAutoSign")}
-                </Button>
-                <Text
-                  size={100}
-                  style={{ color: tokens.colorNeutralForeground3 }}
-                >
-                  {t("security.gpgPrivacyNote")}
-                </Text>
-              </div>
+                <Field label={t("auth.password")}>
+                  <PasswordInput
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="current-password"
+                  />
+                </Field>
+              </>
+            ) : (
+              <Field
+                label={t("auth.twoFactorCode")}
+                validationMessage={totpCodeError || undefined}
+              >
+                <Input
+                  value={totpCode}
+                  onChange={(e) => {
+                    setTotpCode(e.target.value);
+                    if (totpCodeError) setTotpCodeError("");
+                  }}
+                  placeholder={t("auth.twoFactorPlaceholder")}
+                  maxLength={TWO_FACTOR_CODE_MAX_LENGTH}
+                  autoFocus
+                  autoComplete="one-time-code"
+                />
+              </Field>
             )}
 
-            <Divider />
-
-            <Field label={t("security.gpgSignedMessage")}>
-              <Textarea
-                value={gpgSignedMessage}
-                onChange={(e) => setGpgSignedMessage(e.target.value)}
-                placeholder={t("security.gpgSignedMessagePlaceholder")}
-                rows={6}
-                style={{ fontFamily: "monospace", fontSize: 12 }}
+            {site && site.captcha.captcha_providers.length > 0 && (
+              <Captcha
+                key={captchaKey}
+                captcha={site.captcha}
+                onVerified={setCaptcha}
+                onError={setError}
               />
-            </Field>
-            <div style={{ display: "flex", gap: 8 }}>
-              <Button
-                appearance="primary"
-                icon={gpgLoading ? <Spinner size="tiny" /> : undefined}
-                disabled={gpgLoading || !gpgSignedMessage.trim()}
-                onClick={handleGpgVerify}
-                style={{ flex: 1 }}
-              >
-                {t("security.gpgVerify")}
-              </Button>
+            )}
+
+            {error && (
+              <MessageBar intent="error">
+                <MessageBarBody>{error}</MessageBarBody>
+              </MessageBar>
+            )}
+
+            <Button
+              appearance="primary"
+              type="submit"
+              disabled={loading}
+              icon={loading ? <Spinner size="tiny" /> : undefined}
+            >
+              {loading
+                ? t("auth.signingIn")
+                : totpRequired
+                  ? t("common.verify")
+                  : t("auth.signIn")}
+            </Button>
+
+            {totpRequired && (
               <Button
                 appearance="subtle"
                 onClick={() => {
-                  setGpgStep("idle");
-                  setError("");
-                  setGpgPrivateKey("");
-                  setGpgPassphrase("");
+                  setTotpRequired(false);
+                  setTotpFlow("password");
+                  setTotpCodeError("");
+                  setCaptcha({});
+                  setCaptchaKey((v) => v + 1);
                 }}
               >
                 {t("common.back")}
               </Button>
-            </div>
-          </div>
-        )}
+            )}
+          </form>
 
-        {site?.allow_registration && !totpRequired && (
-          <div className={styles.footer}>
-            <Text>{t("auth.dontHaveAccount")} </Text>
-            <Link href="/register">{t("auth.signUp")}</Link>
-          </div>
-        )}
+          {!totpRequired && gpgStep === "idle" && (
+            <>
+              <div className={styles.providers}>
+                <Button
+                  appearance="outline"
+                  icon={<KeyMultipleRegular />}
+                  onClick={handlePasskeyLogin}
+                  disabled={passkeyLoading}
+                >
+                  {passkeyLoading
+                    ? t("auth.authenticating")
+                    : t("auth.signInWithPasskey")}
+                </Button>
+
+                <Button
+                  appearance="outline"
+                  icon={<LockClosedRegular />}
+                  onClick={handleGpgBegin}
+                  disabled={gpgLoading}
+                >
+                  {gpgLoading ? (
+                    <Spinner size="tiny" />
+                  ) : (
+                    t("security.signInWithGpg")
+                  )}
+                </Button>
+              </div>
+
+              {(site?.enabled_providers?.length ?? 0) > 0 && (
+                <>
+                  <Divider>{t("auth.orContinueWith")}</Divider>
+                  <div className={styles.providers}>
+                    {site!.enabled_providers.map((p) => (
+                      <ProviderButton
+                        key={p.slug}
+                        provider={p}
+                        onClick={() => handleSocialLogin(p.slug)}
+                      />
+                    ))}
+                  </div>
+                </>
+              )}
+            </>
+          )}
+
+          {!totpRequired && gpgStep === "challenge" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <Text weight="semibold">{t("security.gpgLoginTitle")}</Text>
+              <Text
+                size={200}
+                style={{ color: tokens.colorNeutralForeground3 }}
+              >
+                {t("security.gpgChallengePrompt")}
+              </Text>
+              <RadioGroup
+                value={gpgSignMode}
+                onChange={(_, d) =>
+                  setGpgSignMode(d.value as "clearsign" | "sign")
+                }
+                layout="horizontal"
+              >
+                <Radio
+                  value="clearsign"
+                  label={t("security.gpgModeClearsign")}
+                />
+                <Radio value="sign" label={t("security.gpgModeSign")} />
+              </RadioGroup>
+
+              {/* Challenge text with copy buttons */}
+              <div style={{ position: "relative" }}>
+                <pre
+                  style={{
+                    margin: 0,
+                    padding: "8px 76px 8px 8px",
+                    background: tokens.colorNeutralBackground3,
+                    borderRadius: 4,
+                    fontSize: 12,
+                    fontFamily: "monospace",
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-all",
+                  }}
+                >
+                  {gpgChallengeText}
+                </pre>
+                <div
+                  style={{
+                    position: "absolute",
+                    top: 4,
+                    right: 4,
+                    display: "flex",
+                    gap: 2,
+                  }}
+                >
+                  <CopyButton
+                    text={gpgChallengeText}
+                    appearance="transparent"
+                  />
+                  <CopyButton
+                    text={getGpgCommand}
+                    label={t("security.gpgCopyCommand")}
+                    icon={<CodeRegular />}
+                    appearance="transparent"
+                  />
+                </div>
+              </div>
+
+              {/* In-browser signing — collapsed behind a toggle */}
+              <input
+                ref={gpgFileRef}
+                type="file"
+                accept=".asc,.gpg,.pgp,application/pgp-keys"
+                style={{ display: "none" }}
+                onChange={handleGpgFileUpload}
+              />
+              <Button
+                appearance="subtle"
+                size="small"
+                onClick={() => setGpgShowAutoSign((v) => !v)}
+                style={{ alignSelf: "flex-start" }}
+              >
+                {gpgShowAutoSign
+                  ? t("security.gpgAutoSignHide")
+                  : t("security.gpgAutoSignTitle")}
+              </Button>
+
+              {gpgShowAutoSign && (
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 10,
+                    padding: "12px 14px",
+                    background: tokens.colorNeutralBackground3,
+                    borderRadius: 6,
+                  }}
+                >
+                  <Field label={t("security.gpgPrivateKey")}>
+                    <div
+                      style={{
+                        display: "flex",
+                        gap: 6,
+                        alignItems: "flex-start",
+                      }}
+                    >
+                      <Textarea
+                        value={gpgPrivateKey}
+                        onChange={(e) => setGpgPrivateKey(e.target.value)}
+                        placeholder={t("security.gpgPrivateKeyPlaceholder")}
+                        rows={3}
+                        style={{
+                          fontFamily: "monospace",
+                          fontSize: 11,
+                          flex: 1,
+                        }}
+                      />
+                      <Tooltip
+                        content={t("security.gpgUploadKey")}
+                        relationship="label"
+                      >
+                        <Button
+                          appearance="subtle"
+                          icon={<ArrowUploadRegular />}
+                          size="small"
+                          style={{ marginTop: 2, flexShrink: 0 }}
+                          onClick={() => gpgFileRef.current?.click()}
+                        />
+                      </Tooltip>
+                    </div>
+                  </Field>
+                  <Field label={t("security.gpgPassphrase")}>
+                    <PasswordInput
+                      value={gpgPassphrase}
+                      onChange={(e) => setGpgPassphrase(e.target.value)}
+                      placeholder={t("security.gpgPassphrasePlaceholder")}
+                    />
+                  </Field>
+                  <Button
+                    appearance="secondary"
+                    icon={
+                      gpgAutoSigning ? (
+                        <Spinner size="tiny" />
+                      ) : (
+                        <KeyMultipleRegular />
+                      )
+                    }
+                    disabled={gpgAutoSigning || !gpgPrivateKey.trim()}
+                    onClick={handleGpgAutoSign}
+                  >
+                    {gpgAutoSigning
+                      ? t("security.gpgAutoSigning")
+                      : t("security.gpgAutoSign")}
+                  </Button>
+                  <Text
+                    size={100}
+                    style={{ color: tokens.colorNeutralForeground3 }}
+                  >
+                    {t("security.gpgPrivacyNote")}
+                  </Text>
+                </div>
+              )}
+
+              <Divider />
+
+              <Field label={t("security.gpgSignedMessage")}>
+                <Textarea
+                  value={gpgSignedMessage}
+                  onChange={(e) => setGpgSignedMessage(e.target.value)}
+                  placeholder={t("security.gpgSignedMessagePlaceholder")}
+                  rows={6}
+                  style={{ fontFamily: "monospace", fontSize: 12 }}
+                />
+              </Field>
+              <div style={{ display: "flex", gap: 8 }}>
+                <Button
+                  appearance="primary"
+                  icon={gpgLoading ? <Spinner size="tiny" /> : undefined}
+                  disabled={gpgLoading || !gpgSignedMessage.trim()}
+                  onClick={handleGpgVerify}
+                  style={{ flex: 1 }}
+                >
+                  {t("security.gpgVerify")}
+                </Button>
+                <Button
+                  appearance="subtle"
+                  onClick={() => {
+                    setGpgStep("idle");
+                    setError("");
+                    setGpgPrivateKey("");
+                    setGpgPassphrase("");
+                  }}
+                >
+                  {t("common.back")}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {site?.allow_registration && !totpRequired && (
+            <div className={styles.footer}>
+              <Text>{t("auth.dontHaveAccount")} </Text>
+              <Link href="/register">{t("auth.signUp")}</Link>
+            </div>
+          )}
+        </div>
       </>
     </AuthShell>
   );

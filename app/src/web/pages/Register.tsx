@@ -29,6 +29,7 @@ import { ProviderButton } from "../components/ProviderButton";
 import { useAuthStore } from "../store/auth";
 
 const useStyles = makeStyles({
+  controls: { display: "flex", flexDirection: "column", gap: "20px" },
   form: { display: "flex", flexDirection: "column", gap: "12px" },
 
   footer: { textAlign: "center" },
@@ -123,117 +124,123 @@ export function Register() {
     <AuthShell maxWidth={420}>
       <>
         <Title2 as="h1">{t("auth.createAccount")}</Title2>
-        <Text style={{ color: tokens.colorNeutralForeground3 }}>
+        <Text as="p" style={{ color: tokens.colorNeutralForeground3 }}>
           {t("auth.join", { siteName: site?.site_name ?? "Prism" })}
         </Text>
 
-        {success ? (
-          <MessageBar intent="success">{success}</MessageBar>
-        ) : (
-          <form onSubmit={handleSubmit} className={styles.form}>
-            {/* First: without it nothing else on the form matters. */}
-            {inviteOnly && (
-              <Field
-                label={t("auth.inviteToken")}
-                required
-                hint={t("auth.inviteTokenHint")}
-              >
+        {/* Exclude form labels, captcha widget text, and OAuth buttons from
+            search-engine snippets. */}
+        <div data-nosnippet="" className={styles.controls}>
+          {success ? (
+            <MessageBar intent="success">{success}</MessageBar>
+          ) : (
+            <form onSubmit={handleSubmit} className={styles.form}>
+              {/* First: without it nothing else on the form matters. */}
+              {inviteOnly && (
+                <Field
+                  label={t("auth.inviteToken")}
+                  required
+                  hint={t("auth.inviteTokenHint")}
+                >
+                  <Input
+                    value={form.invite_token}
+                    onChange={update("invite_token")}
+                    placeholder={t("auth.inviteTokenPlaceholder")}
+                    autoComplete="off"
+                  />
+                </Field>
+              )}
+
+              <Field label={t("auth.email")} required>
                 <Input
-                  value={form.invite_token}
-                  onChange={update("invite_token")}
-                  placeholder={t("auth.inviteTokenPlaceholder")}
-                  autoComplete="off"
+                  type="email"
+                  value={form.email}
+                  onChange={update("email")}
+                  placeholder={t("auth.emailPlaceholder")}
                 />
               </Field>
-            )}
 
-            <Field label={t("auth.email")} required>
-              <Input
-                type="email"
-                value={form.email}
-                onChange={update("email")}
-                placeholder={t("auth.emailPlaceholder")}
-              />
-            </Field>
-
-            <Field label={t("auth.username")} required>
-              <Input
-                value={form.username}
-                onChange={update("username")}
-                placeholder={t("auth.usernamePlaceholder")}
-              />
-            </Field>
-            <Field label={t("auth.displayName")}>
-              <Input
-                value={form.display_name}
-                onChange={update("display_name")}
-                placeholder={t("auth.displayNamePlaceholder")}
-              />
-            </Field>
-
-            <Field label={t("auth.password")} required>
-              <PasswordInput
-                value={form.password}
-                onChange={update("password")}
-                placeholder={t("init.passwordPlaceholder")}
-                autoComplete="new-password"
-              />
-            </Field>
-
-            {site.captcha.captcha_providers.length > 0 && (
-              <Captcha
-                key={captchaKey}
-                captcha={site.captcha}
-                onVerified={setCaptcha}
-                onError={setError}
-              />
-            )}
-
-            {error && <MessageBar intent="error">{error}</MessageBar>}
-
-            <Button
-              appearance="primary"
-              type="submit"
-              disabled={loading}
-              icon={loading ? <Spinner size="tiny" /> : undefined}
-            >
-              {loading
-                ? t("auth.creatingAccount")
-                : t("auth.createAccountAction")}
-            </Button>
-          </form>
-        )}
-
-        {(site?.enabled_providers?.length ?? 0) > 0 && !success && (
-          <>
-            <Divider>{t("auth.orSignUpWith")}</Divider>
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {site!.enabled_providers.map((p) => (
-                <ProviderButton
-                  key={p.slug}
-                  provider={p}
-                  onClick={() =>
-                    api
-                      .connectionBegin(p.slug, {
-                        mode: "login",
-                        // Carry the invite token through the OAuth round-trip so
-                        // invite-only mode is enforced when a social login
-                        // creates a new account.
-                        ...(inviteOnly && form.invite_token.trim()
-                          ? { invite: inviteCodeFrom(form.invite_token) }
-                          : {}),
-                      })
-                      .then(({ redirect }) => (window.location.href = redirect))
-                  }
+              <Field label={t("auth.username")} required>
+                <Input
+                  value={form.username}
+                  onChange={update("username")}
+                  placeholder={t("auth.usernamePlaceholder")}
                 />
-              ))}
-            </div>
-          </>
-        )}
+              </Field>
+              <Field label={t("auth.displayName")}>
+                <Input
+                  value={form.display_name}
+                  onChange={update("display_name")}
+                  placeholder={t("auth.displayNamePlaceholder")}
+                />
+              </Field>
 
-        <div className={styles.footer}>
-          <Text>{t("auth.alreadyHaveAccount")} </Text>
-          <Link href="/login">{t("auth.signIn")}</Link>
+              <Field label={t("auth.password")} required>
+                <PasswordInput
+                  value={form.password}
+                  onChange={update("password")}
+                  placeholder={t("init.passwordPlaceholder")}
+                  autoComplete="new-password"
+                />
+              </Field>
+
+              {site.captcha.captcha_providers.length > 0 && (
+                <Captcha
+                  key={captchaKey}
+                  captcha={site.captcha}
+                  onVerified={setCaptcha}
+                  onError={setError}
+                />
+              )}
+
+              {error && <MessageBar intent="error">{error}</MessageBar>}
+
+              <Button
+                appearance="primary"
+                type="submit"
+                disabled={loading}
+                icon={loading ? <Spinner size="tiny" /> : undefined}
+              >
+                {loading
+                  ? t("auth.creatingAccount")
+                  : t("auth.createAccountAction")}
+              </Button>
+            </form>
+          )}
+
+          {(site?.enabled_providers?.length ?? 0) > 0 && !success && (
+            <>
+              <Divider>{t("auth.orSignUpWith")}</Divider>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {site!.enabled_providers.map((p) => (
+                  <ProviderButton
+                    key={p.slug}
+                    provider={p}
+                    onClick={() =>
+                      api
+                        .connectionBegin(p.slug, {
+                          mode: "login",
+                          // Carry the invite token through the OAuth round-trip so
+                          // invite-only mode is enforced when a social login
+                          // creates a new account.
+                          ...(inviteOnly && form.invite_token.trim()
+                            ? { invite: inviteCodeFrom(form.invite_token) }
+                            : {}),
+                        })
+                        .then(
+                          ({ redirect }) => (window.location.href = redirect),
+                        )
+                    }
+                  />
+                ))}
+              </div>
+            </>
+          )}
+
+          <div className={styles.footer}>
+            <Text>{t("auth.alreadyHaveAccount")} </Text>
+            <Link href="/login">{t("auth.signIn")}</Link>
+          </div>
         </div>
       </>
     </AuthShell>
