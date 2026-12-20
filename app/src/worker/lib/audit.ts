@@ -18,6 +18,11 @@ import { geoJson } from "./geo";
 import { getConfigValue } from "./config";
 import type { Context } from "hono";
 import { getIp } from "./clientIp";
+import {
+  redactIp,
+  redactMetadataIps,
+  redactMetadataJson,
+} from "../../shared/ip";
 import type { Variables, WaitUntilCtx } from "../types";
 
 export type AuditScope = "user" | "team" | "platform";
@@ -69,6 +74,22 @@ const DELIVERY_TIMEOUT_MS = 10_000;
  * newly-created / edited hook actually receives its own event (a live test)
  * and, for deletions, so delivery completes before the row is removed.
  */
+function normalizeAuditMetadata(metadata: unknown): unknown {
+  if (metadata === undefined || metadata === null) return {};
+  if (typeof metadata === "string") {
+    const trimmed = metadata.trim();
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      try {
+        return redactMetadataIps(JSON.parse(trimmed) as unknown);
+      } catch {
+        return redactMetadataJson(metadata);
+      }
+    }
+    return redactMetadataJson(metadata);
+  }
+  return redactMetadataIps(metadata);
+}
+
 export async function recordAudit(
   env: Env,
   ctx: WaitUntilCtx,
@@ -80,6 +101,8 @@ export async function recordAudit(
   try {
     for (const input of list) {
       const id = randomId();
+      const redactedIp = redactIp(input.ip);
+      const redactedMetadata = normalizeAuditMetadata(input.metadata);
       await env.DB.prepare(
         `INSERT INTO audit_events
            (id, scope, scope_id, action, actor_id, actor_name, resource_type,
@@ -96,16 +119,18 @@ export async function recordAudit(
           input.resourceType ?? null,
           input.resourceId ?? null,
           input.resourceName ?? null,
-          input.ip ?? null,
+          redactedIp,
           input.userAgent ?? null,
           input.geo ?? null,
-          JSON.stringify(input.metadata ?? {}),
+          JSON.stringify(redactedMetadata),
           now,
         )
         .run();
 
       const delivery = deliverAuditWebhooks(env, {
         ...input,
+        ip: redactedIp,
+        metadata: redactedMetadata,
         id,
         created_at: now,
       }).catch(() => {});
@@ -357,6 +382,13 @@ async function deliverAuditWebhooks(
   });
   if (!matching.length) return;
 
+  // Redact request and metadata IPs before anything leaves the worker.
+  const outboundEvent: DeliveredEvent = {
+    ...event,
+    ip: redactIp(event.ip),
+    metadata: normalizeAuditMetadata(event.metadata),
+  };
+
   // Discord and Telegram messages name the instance, not the software.
   const siteName = await getConfigValue(env.DB, "site_name").catch(
     () => "Prism",
@@ -374,10 +406,10 @@ async function deliverAuditWebhooks(
       let outcome: DeliveryOutcome;
       try {
         if (wh.kind === "discord")
-          outcome = await deliverDiscord(env, config, event, siteName);
+          outcome = await deliverDiscord(env, config, outboundEvent, siteName);
         else if (wh.kind === "telegram")
-          outcome = await deliverTelegram(env, config, event, siteName);
-        else outcome = await deliverGeneral(env, config, event);
+          outcome = await deliverTelegram(env, config, outboundEvent, siteName);
+        else outcome = await deliverGeneral(env, config, outboundEvent);
       } catch (err) {
         outcome = {
           success: false,

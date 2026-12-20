@@ -221,12 +221,12 @@ way; its response also carries the first added key's fields at the top level.
 
 ## Sessions
 
-| Endpoint                         | Purpose                                                          |
-| -------------------------------- | ---------------------------------------------------------------- |
-| `GET /api/auth/sessions`         | The user's active sessions, with the IP and its geolocation      |
-| `GET /api/auth/sessions/:id/ips` | Every IP a session has signed in from, with first/last seen      |
-| `DELETE /api/auth/sessions/:id`  | Revoke one session                                               |
-| `DELETE /api/auth/sessions`      | Revoke all but the current one. Returns `{ "revoked": <count> }` |
+| Endpoint                         | Purpose                                                              |
+| -------------------------------- | -------------------------------------------------------------------- |
+| `GET /api/auth/sessions`         | The user's active sessions, with the redacted IP and its geolocation |
+| `GET /api/auth/sessions/:id/ips` | Every redacted IP a session has signed in from, with first/last seen |
+| `DELETE /api/auth/sessions/:id`  | Revoke one session                                                   |
+| `DELETE /api/auth/sessions`      | Revoke all but the current one. Returns `{ "revoked": <count> }`     |
 
 ## User
 

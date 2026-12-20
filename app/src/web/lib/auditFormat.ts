@@ -1,25 +1,15 @@
-// Display helpers for audit-log rows: IP masking and User-Agent parsing.
+// Display helpers for audit-log and session rows: IP masking and User-Agent
+// parsing.
 //
-// The full IP / UA is stored server-side and shown on hover, but the table
-// only renders a privacy-preserving summary: a truncated IP prefix and a
-// coarse client label.
+// IPs are already redacted server-side, and `maskIp` applies the same
+// idempotent rule on the client so every IP renders consistently everywhere.
+
+import { redactIp } from "../../shared/ip";
 
 /** Mask an IP for display: IPv4 keeps the first two octets, IPv6 the first
- *  two groups (eight hex digits). Returns "—" for empty input. */
+ *  two groups. Returns "—" for empty input. */
 export function maskIp(ip: string | null | undefined): string {
-  if (!ip) return "—";
-  const trimmed = ip.trim();
-  if (trimmed.includes(":") && !trimmed.includes(".")) {
-    // IPv6 — first two groups
-    const groups = trimmed.split(":");
-    const head = groups.slice(0, 2).join(":");
-    return `${head}:*`;
-  }
-  if (trimmed.includes(".")) {
-    const octets = trimmed.split(".");
-    if (octets.length === 4) return `${octets[0]}.${octets[1]}.*`;
-  }
-  return trimmed;
+  return redactIp(ip) ?? "—";
 }
 
 /** Parse a coarse client label out of a User-Agent string. */

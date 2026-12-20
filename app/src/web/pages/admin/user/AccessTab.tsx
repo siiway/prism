@@ -129,7 +129,7 @@ function SessionsCard({ userId, showMsg, confirm }: UserTabProps) {
                       <Tooltip
                         relationship="description"
                         withArrow
-                        content={`${ip.ip_address ?? "—"} · ${formatDateTime(ip.last_seen)}`}
+                        content={`${maskIp(ip.ip_address)} · ${formatDateTime(ip.last_seen)}`}
                       >
                         <span className={styles.ip}>
                           {maskIp(ip.ip_address)}

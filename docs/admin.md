@@ -314,4 +314,4 @@ and teams have their own scoped logs. See [Audit Logs](audit-logs.md) for
 filtering, export and webhooks.
 
 **Admin → Login Errors** lists failed sign-in attempts with error code, identifier
-and IP.
+and redacted IP (filtered by redacted prefix).

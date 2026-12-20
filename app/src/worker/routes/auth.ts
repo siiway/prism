@@ -13,7 +13,8 @@ import {
   newEmailVerifyToken,
 } from "../lib/emailVerifyToken";
 import { getIp } from "../lib/clientIp";
-import { geoJson } from "../lib/geo";
+import { redactIp } from "../../shared/ip";
+import { collapseSessionIps, geoJson } from "../lib/geo";
 import { hashPassword, randomId, verifyPassword } from "../lib/crypto";
 import {
   emailConfigFromSite,
@@ -1000,7 +1001,12 @@ app.get("/sessions", requireAuth, async (c) => {
   // list can show an "IP location" column without a second round trip.
   const sessions = await c.env.DB.prepare(
     `SELECT s.id, s.user_agent, s.ip_address, s.created_at, s.expires_at,
-            si.geo AS ip_geo
+            COALESCE(
+              si.geo,
+              (SELECT geo FROM session_ips
+                WHERE session_id = s.id AND geo IS NOT NULL
+                ORDER BY last_seen DESC LIMIT 1)
+            ) AS ip_geo
        FROM sessions s
        LEFT JOIN session_ips si
          ON si.session_id = s.id AND si.ip_address = s.ip_address
@@ -1008,10 +1014,18 @@ app.get("/sessions", requireAuth, async (c) => {
       ORDER BY s.created_at DESC`,
   )
     .bind(user.id, now)
-    .all();
+    .all<{
+      id: string;
+      user_agent: string | null;
+      ip_address: string | null;
+      created_at: number;
+      expires_at: number;
+      ip_geo: string | null;
+    }>();
   return c.json({
     sessions: sessions.results.map((s) => ({
       ...s,
+      ip_address: redactIp(s.ip_address),
       is_current: s.id === currentSessionId,
     })),
   });
@@ -1037,8 +1051,13 @@ app.get("/sessions/:id/ips", requireAuth, async (c) => {
       ORDER BY last_seen DESC`,
   )
     .bind(id)
-    .all();
-  return c.json({ ips: ips.results });
+    .all<{
+      ip_address: string;
+      geo: string | null;
+      first_seen: number;
+      last_seen: number;
+    }>();
+  return c.json({ ips: collapseSessionIps(ips.results) });
 });
 
 // Revoke every session except the one making the request — the "sign out

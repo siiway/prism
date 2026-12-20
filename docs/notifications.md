@@ -43,10 +43,12 @@ While a ruleset is active it replaces the preferences.
   `connection.login`, the source, the provider username and whether it's a new
   device).
 
-`full` deliberately includes the IP address and user agent on security events so
-you can spot sign-ins you don't recognise. Choose `brief` if you'd rather not
-have that in your inbox or chat. Telegram messages pass through Telegram's
-servers, so use `brief` for anything you wouldn't put in a Telegram chat.
+`full` deliberately includes the redacted IP address (`203.0.*` for IPv4,
+`2001:db8:*` for IPv6) and user agent on security events so you can spot
+sign-ins you don't recognise. Choose `brief` if you'd rather not have that in
+your inbox or chat. Telegram messages pass through Telegram's servers, so use
+`brief` for anything you wouldn't put in a Telegram chat. (Ruleset `ip.src`
+expressions still evaluate against the full request IP.)
 
 ## Channels
 
