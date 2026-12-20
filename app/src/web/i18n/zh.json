@@ -1726,7 +1726,7 @@
     "discordNotifyDesc": "将机器人安装到通知服务器，填写机器人令牌和服务器邀请链接。用户需加入服务器并允许成员私信。",
     "discordGuide": "Discord 配置流程与授权范围",
     "discordInvite": "通知服务器邀请链接",
-    "discordInviteHint": "使用长期有效的 https://discord.gg/邀请码 或 https://discord.com/invite/邀请码。登录用户可在通知设置中看到此链接。",
+    "discordInviteHint": "填写长期有效的 HTTPS 邀请链接，支持自定义短链接。登录用户可在通知设置中看到此链接。",
     "discordGuildName": "服务器显示名称（可选）",
     "discordNotifySource": "Discord",
     "discordBotToken": "Discord bot token",

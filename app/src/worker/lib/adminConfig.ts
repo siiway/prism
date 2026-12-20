@@ -140,21 +140,13 @@ export const ADMIN_CONFIG_KEYS: ReadonlySet<string> = new Set([
   "restricted_dissolve_grace_hours",
 ]);
 
-function normalizeDiscordInvite(text: string): string | null {
-  if (!text) return "";
-  if (!/^https:\/\//i.test(text)) return null;
-  let url: URL;
+function isValidDiscordInvite(text: string): boolean {
   try {
-    url = new URL(text);
+    const url = new URL(text);
+    return url.protocol === "https:" && !url.username && !url.password;
   } catch {
-    return null;
+    return false;
   }
-  if (url.username || url.password || url.port) return null;
-  const valid =
-    (url.hostname === "discord.gg" && /^\/[\w-]+\/?$/.test(url.pathname)) ||
-    (url.hostname === "discord.com" &&
-      /^\/invite\/[\w-]+\/?$/.test(url.pathname));
-  return valid ? url.origin + url.pathname : null;
 }
 
 /** Keep the allowed keys of a request body, validate them, and normalise
@@ -175,16 +167,13 @@ export async function prepareConfigUpdates(
     if (typeof value !== "string")
       return { refused: { error: "field_invalid", params: { field } } };
     const text = value.trim();
-    const normalized =
-      field === "discord_guild_invite_url"
-        ? normalizeDiscordInvite(text)
-        : text;
     if (
-      normalized === null ||
-      (field === "discord_guild_name" && text.length > 100)
+      field === "discord_guild_name"
+        ? text.length > 100
+        : text && !isValidDiscordInvite(text)
     )
       return { refused: { error: "field_invalid", params: { field } } };
-    updates[field] = normalized;
+    updates[field] = text;
   }
 
   if (

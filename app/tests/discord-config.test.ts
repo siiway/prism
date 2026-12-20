@@ -28,16 +28,17 @@ test("normalizes Discord invites and allows clearing guild settings", async () =
   }
 });
 
-test("strips query parameters and fragments from Discord invites", async () => {
+test("preserves query parameters and fragments on invites and custom short links", async () => {
   for (const invite of [
     "https://discord.gg/Ab-c",
     "https://discord.com/invite/Ab_c/",
+    "https://go.example.org/join/discord",
+    "https://links.example.org:8443/",
   ]) {
-    expect(
-      await prepare({
-        discord_guild_invite_url: `${invite}?utm_source=test#join`,
-      }),
-    ).toEqual({ updates: { discord_guild_invite_url: invite } });
+    const url = `${invite}?target=discord#join`;
+    expect(await prepare({ discord_guild_invite_url: url })).toEqual({
+      updates: { discord_guild_invite_url: url },
+    });
   }
 });
 
@@ -69,15 +70,11 @@ test("Discord guidance and delivery require the selected enabled Discord source"
 
 test("rejects invalid Discord guild settings before saving", async () => {
   for (const body of [
-    { discord_guild_invite_url: "https://discord.gg.example/code" },
+    { discord_guild_invite_url: "javascript:alert(1)" },
     { discord_guild_invite_url: "https://user@discord.gg/code" },
-    { discord_guild_invite_url: "https://discord.gg:8080/code" },
-    {
-      discord_guild_invite_url: "https://discord.com/channels/code?invite=yes",
-    },
+    { discord_guild_invite_url: "/join" },
     { discord_guild_invite_url: "https://" },
     { discord_guild_invite_url: "http://discord.gg/code" },
-    { discord_guild_invite_url: "https://discord.com/invite/" },
     { discord_guild_invite_url: 42 },
     { discord_guild_name: "a".repeat(101) },
   ]) {

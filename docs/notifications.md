@@ -216,7 +216,7 @@ a bot token (to send DMs). The bot token is not the OAuth client secret.
 5. In Discord, create a permanent invite for members. In **Admin → Settings → Email & notifications → Chat notifications**, select the enabled Discord source, enter the bot token, the member invite (`https://discord.gg/code` or `https://discord.com/invite/code`) and an optional server display name. Save. Signed-in users can see the invite in notification settings. Without a link, they are prompted to ask the administrator.
 6. Users link Discord under **Linked Accounts**, then select that account in **Notifications**. Join the server with the same account and allow direct messages from server members in the server's privacy settings. Select Brief or Full for the desired events and save, or add Discord to a Send rule in the active ruleset. Joining alone subscribes to nothing. Turn events off or remove the rule destination to opt out.
 
-Prism removes query parameters and fragments when saving the invite. The Discord destination and join instructions are available only while the selected source is enabled and uses the Discord provider.
+You can also use a custom HTTPS short link. Prism preserves query parameters and fragments. The Discord destination and join instructions are available only while the selected source is enabled and uses the Discord provider.
 
 Keep the bot and recipient in the server. Notifications go only to the recipient's DM. Saving preferences does not check membership or DM settings.
 

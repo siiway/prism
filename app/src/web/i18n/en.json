@@ -1726,7 +1726,7 @@
     "discordNotifyDesc": "Install the bot on the notification server and enter the bot token and server invite link. Users must join and allow DMs from server members.",
     "discordGuide": "Discord setup and OAuth scopes",
     "discordInvite": "Notification server invite link",
-    "discordInviteHint": "Use a permanent https://discord.gg/code or https://discord.com/invite/code link. Signed-in users can see it in notification settings.",
+    "discordInviteHint": "Use a permanent HTTPS invite URL or a custom short link. Signed-in users can see it in notification settings.",
     "discordGuildName": "Server display name (optional)",
     "discordNotifySource": "Discord",
     "discordBotToken": "Discord bot token",
