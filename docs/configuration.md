@@ -19,7 +19,7 @@ the config API.
 | Key                          | Type    | Default                         | Description                                                                |
 | ---------------------------- | ------- | ------------------------------- | -------------------------------------------------------------------------- |
 | `site_name`                  | string  | `"Prism"`                       | Shown in the browser title and emails                                      |
-| `site_description`           | string  | `"Federated identity platform"` | Shown on the login page                                                    |
+| `site_description`           | string  | `"Federated identity platform"` | Used in page metadata, search snippets, and link previews                  |
 | `site_icon_url`              | string? | `null`                          | URL to a favicon / logo                                                    |
 | `allow_registration`         | boolean | `true`                          | Allow self-registration                                                    |
 | `invite_only`                | boolean | `false`                         | Require an invite token to register                                        |
@@ -27,6 +27,7 @@ the config API.
 | `accent_color`               | string  | `"#0078d4"`                     | Primary brand color (hex)                                                  |
 | `custom_css`                 | string  | `""`                            | Injected as a `<style>` block on every page                                |
 | `show_powered_by`            | boolean | `true`                          | Show the "Powered by Prism" source link in the footer                      |
+| `disable_search_indexing`    | boolean | `false`                         | Hide the site from search engines (`noindex`, `Disallow: /`, no sitemap)   |
 | `disable_user_create_team`   | boolean | `false`                         | Hide "New team" — only admins can create teams                             |
 | `disable_user_create_app`    | boolean | `false`                         | Hide "New application" — only admins can create apps                       |
 | `saml_enabled`               | boolean | `true`                          | Let apps use [SAML](saml.md). Admins can override it per owner and per app |
@@ -270,16 +271,16 @@ These are set in `wrangler.jsonc`, not in the admin panel.
 
 ### Variables
 
-| Variable            | Required | Description                                                                                                                                                                                                             |
-| ------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `APP_URL`           | Yes      | Full origin of the deployment, e.g. `https://auth.example.com`                                                                                                                                                          |
-| `NOINDEX`           | No       | `"true"` adds `X-Robots-Tag: noindex` to Worker-handled responses (SSR pages and API endpoints). Static assets served directly by Workers Assets need a `_headers` rule (written automatically for preview deployments) |
-| `LOCKDOWN_USERS`    | No       | Usernames that nobody, admins included, can delete. Separate with commas, semicolons or spaces                                                                                                                          |
-| `LOCKDOWN_TEAMS`    | No       | Team names that nobody can delete. Same format                                                                                                                                                                          |
-| `ENABLE_RESET`      | No       | `"true"` shows the **Site reset** button in the Danger zone. Hidden otherwise                                                                                                                                           |
-| `NO_RESET_COOLDOWN` | No       | `"true"` skips the 30-minute wait before a reset can be confirmed. 2FA is still required                                                                                                                                |
-| `D1_CONSOLE`        | No       | Availability of **Admin → Database**: unset/`off` (default), `read-only`, or `full`. See [Admin → Database](admin.md#database-and-key-value-browser)                                                                    |
-| `KV_CONSOLE`        | No       | Same for the key–value browser. Follows `D1_CONSOLE` when unset                                                                                                                                                         |
+| Variable            | Required | Description                                                                                                                                                                                                                                                                                                                  |
+| ------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `APP_URL`           | Yes      | Full origin of the deployment, e.g. `https://auth.example.com`                                                                                                                                                                                                                                                               |
+| `NOINDEX`           | No       | `"true"` tells crawlers not to index the deployment: adds `X-Robots-Tag: noindex`, serves `Disallow: /` from `/robots.txt`, hides `/sitemap.xml` (404), and marks rendered pages `noindex, nofollow`. Static assets served directly by Workers Assets need a `_headers` rule (written automatically for preview deployments) |
+| `LOCKDOWN_USERS`    | No       | Usernames that nobody, admins included, can delete. Separate with commas, semicolons or spaces                                                                                                                                                                                                                               |
+| `LOCKDOWN_TEAMS`    | No       | Team names that nobody can delete. Same format                                                                                                                                                                                                                                                                               |
+| `ENABLE_RESET`      | No       | `"true"` shows the **Site reset** button in the Danger zone. Hidden otherwise                                                                                                                                                                                                                                                |
+| `NO_RESET_COOLDOWN` | No       | `"true"` skips the 30-minute wait before a reset can be confirmed. 2FA is still required                                                                                                                                                                                                                                     |
+| `D1_CONSOLE`        | No       | Availability of **Admin → Database**: unset/`off` (default), `read-only`, or `full`. See [Admin → Database](admin.md#database-and-key-value-browser)                                                                                                                                                                         |
+| `KV_CONSOLE`        | No       | Same for the key–value browser. Follows `D1_CONSOLE` when unset                                                                                                                                                                                                                                                              |
 
 ### Bindings
 
@@ -322,3 +323,21 @@ Settings → Maintenance jobs**.
 Users and teams that must never be deleted (service accounts, bot identities,
 critical teams) can be listed in `LOCKDOWN_USERS` and `LOCKDOWN_TEAMS`. Attempts
 to delete them through the API return 403.
+
+### Search indexing & link previews
+
+Prism serves `/robots.txt`, `/sitemap.xml`, and per-page metadata (Open Graph,
+Twitter Cards, canonical URLs, and JSON-LD) based on `APP_URL` and your site
+settings:
+
+- `/sitemap.xml` lists `/login`, `/register` (when open without invites),
+  published `/privacy` and `/terms` pages, and opted-in public user and team
+  profiles when `enable_public_profiles` is on.
+- Authenticated app routes, OAuth/SAML protocol endpoints, and invite links are
+  disallowed in `/robots.txt` and marked `noindex`; unpublished legal pages and
+  error/not-found pages carry `noindex` metadata.
+- To make a deployment private and disable search indexing at runtime, turn off
+  **Search engine indexing** (`disable_search_indexing`) in **Admin → Settings →
+  General**. Set `NOINDEX="true"` in `wrangler.jsonc` on staging or preview
+  deployments to enforce `noindex` at deploy time so it cannot be turned back on
+  from the admin panel.

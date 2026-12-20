@@ -1,6 +1,7 @@
 // R2 asset serving
 
 import { Hono } from "hono";
+import { isEffectiveNoIndex } from "../lib/seo";
 import type { Variables } from "../types";
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -22,6 +23,9 @@ app.get("/*", async (c) => {
     "Content-Security-Policy",
     "default-src 'none'; style-src 'unsafe-inline'",
   );
+  if (await isEffectiveNoIndex(c.env)) {
+    headers.set("X-Robots-Tag", "noindex");
+  }
   return new Response(obj.body, { headers });
 });
 

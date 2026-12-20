@@ -35,7 +35,11 @@ const ALLOWED_TYPES = new Set([
   "image/svg+xml",
 ]);
 
-function responseHeaders(contentType: string, ttl: number): Headers {
+function responseHeaders(
+  contentType: string,
+  ttl: number,
+  noIndex = false,
+): Headers {
   return new Headers({
     "Content-Type": contentType,
     "Cache-Control": `public, max-age=${ttl}`,
@@ -46,6 +50,7 @@ function responseHeaders(contentType: string, ttl: number): Headers {
       "default-src 'none'; style-src 'unsafe-inline'; sandbox",
     "Access-Control-Allow-Origin": "*",
     "Cross-Origin-Resource-Policy": "cross-origin",
+    ...(noIndex ? { "X-Robots-Tag": "noindex" } : {}),
   });
 }
 
@@ -175,7 +180,11 @@ app.get("/:id", async (c) => {
   const cached = await readCached(c, id, config.avatar_proxy_cache_mode);
   if (cached)
     return new Response(cached.bytes, {
-      headers: responseHeaders(cached.contentType, ttl),
+      headers: responseHeaders(
+        cached.contentType,
+        ttl,
+        config.disable_search_indexing,
+      ),
     });
 
   const rawUrl = row.url;
@@ -233,7 +242,7 @@ app.get("/:id", async (c) => {
     return c.json({ error: "avatar_too_large" }, 400);
   }
 
-  const headers = responseHeaders(ct, ttl);
+  const headers = responseHeaders(ct, ttl, config.disable_search_indexing);
 
   if (ct === "image/svg+xml") {
     let captured;
@@ -302,7 +311,13 @@ app.get("/:id", async (c) => {
           ttl,
         ),
       );
-    return new Response(bytes, { headers: responseHeaders(contentType, ttl) });
+    return new Response(bytes, {
+      headers: responseHeaders(
+        contentType,
+        ttl,
+        config.disable_search_indexing,
+      ),
+    });
   }
 
   return new Response(

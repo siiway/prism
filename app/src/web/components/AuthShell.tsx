@@ -48,7 +48,13 @@ export function AuthShell({
       // "Maintenance at 02:00" matters most to the person who can't sign in,
       // so the notices show here, not only behind the login.
       above={<NoticeBoard />}
-      footer={hasFooter ? <LegalFooter as="div" /> : undefined}
+      footer={
+        hasFooter ? (
+          <div data-nosnippet="">
+            <LegalFooter as="div" />
+          </div>
+        ) : undefined
+      }
       maxWidth={maxWidth}
       gap={gap}
     >

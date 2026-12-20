@@ -39,6 +39,7 @@ import {
   type SessionUser,
 } from "./lib/api";
 import { ApiProvider } from "./lib/ApiProvider";
+import { resolveSsrSeo } from "./lib/seo";
 
 export interface RenderOptions {
   /** The prebuilt index.html template. */
@@ -70,6 +71,10 @@ export interface RenderOptions {
    * client doesn't flash light → dark after hydration.
    */
   colorScheme?: "dark" | "light";
+  /** Canonical origin (APP_URL without trailing slash) for canonical/OG/JSON-LD URLs. */
+  canonicalOrigin?: string;
+  /** True when the deployment sets NOINDEX; forces robots noindex on every page. */
+  noIndex?: boolean;
 }
 
 export interface RenderResult {
@@ -90,7 +95,9 @@ export async function render(
     defaultOptions: {
       queries: {
         staleTime: 30_000,
-        retry: 1,
+        // SSR queries run in-process against the Worker; retrying a 404/401
+        // only stalls TTFB with a backoff delay.
+        retry: false,
         // SSR shouldn't refetch; data is prefetched in loaders.
         refetchOnMount: false,
         refetchOnWindowFocus: false,
@@ -134,10 +141,14 @@ export async function render(
       enabled?: unknown;
     };
     // skipToken disables a query — react-query represents it as a
-    // symbol; just skip anything that isn't a callable.
+    // symbol; just skip anything that isn't a callable. Also skip queries
+    // that a route loader already settled (success or error) so SSR doesn't
+    // run a second pass for a 404 or cached loader read.
     if (o.queryKey && typeof o.queryFn === "function" && o.enabled !== false) {
+      const state = queryClient.getQueryState(o.queryKey);
+      const settled = state?.status === "success" || state?.status === "error";
       const k = JSON.stringify(o.queryKey);
-      if (!seenKeys.has(k)) {
+      if (!settled && !seenKeys.has(k)) {
         seenKeys.add(k);
         collected.push({ queryKey: o.queryKey, queryFn: o.queryFn });
       }
@@ -149,7 +160,8 @@ export async function render(
   // interleave requests at any await, so none of these values may live in a
   // module singleton or on globalThis.
   const auth = opts.auth ?? { user: null };
-  const origin = new URL(request.url).origin;
+  const requestUrl = new URL(request.url);
+  const origin = requestUrl.origin;
   const authStore = createAuthStore({ initialAuth: auth });
   const i18n = createServerI18n(opts.locale ?? "en");
   const apiClient = createApiClient({
@@ -178,13 +190,6 @@ export async function render(
 
   const renderer = createDOMRenderer();
   const router = createStaticRouter(handler.dataRoutes, context);
-
-  // Did we hit the catch-all route? If so, the response should be 404 even
-  // though the rendered page is the same NotFound component the client would
-  // show on a SPA navigation.
-  const matchedNotFound = context.matches.some(
-    (m) => m.route.id === "not-found",
-  );
 
   // SSRProvider (here and in entry-client) lets Fluent's useIsSSR() report
   // the server render and the hydration pass. Tooltips with
@@ -267,14 +272,34 @@ export async function render(
   );
   const routerScript = `<script>window.__staticRouterHydrationData=${routerJson}</script>`;
 
-  const body = opts.template
-    .replace('<html lang="en">', `<html lang="${i18n.language}">`)
-    .replace("<!--app-head-->", styleHtml)
-    .replace("<!--app-html-->", appHtml)
-    .replace("<!--app-state-->", initialScript + routerScript);
+  const seo = resolveSsrSeo({
+    requestUrl,
+    canonicalOrigin: opts.canonicalOrigin,
+    noIndexSite: opts.noIndex,
+    locale: i18n.language,
+    t: i18n.t.bind(i18n),
+    context,
+    queryClient,
+  });
+
+  const seoBlockRe = /<!--app-seo-start-->[\s\S]*?<!--app-seo-end-->/;
+  const hasSeoSlot = seoBlockRe.test(opts.template);
+  let body = opts.template.replace(
+    '<html lang="en">',
+    `<html lang="${i18n.language}">`,
+  );
+  if (hasSeoSlot) {
+    body = body.replace(seoBlockRe, () => seo.headHtml);
+  }
+  body = body
+    .replace("<!--app-head-->", () =>
+      hasSeoSlot ? styleHtml : seo.headHtml + styleHtml,
+    )
+    .replace("<!--app-html-->", () => appHtml)
+    .replace("<!--app-state-->", () => initialScript + routerScript);
 
   return {
-    status: matchedNotFound ? 404 : 200,
+    status: seo.status,
     headers: { "Content-Type": "text/html; charset=utf-8" },
     body,
   };

@@ -152,6 +152,7 @@ app.get("/:username", optionalAuth, async (c) => {
 
   return c.json({
     profile: {
+      is_public: row.profile_is_public === 1,
       username: row.username,
       display_name: showDisplayName ? row.display_name : null,
       avatar_url: showAvatar

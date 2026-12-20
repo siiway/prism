@@ -2,9 +2,11 @@
 // with a 404 status so it's a real "not found" response and not just a
 // client-side flash after navigation.
 
+import { useEffect } from "react";
 import { Text, makeStyles, tokens } from "@fluentui/react-components";
 import { useTranslation } from "react-i18next";
 import { StatusPage } from "@siiway/ui-react";
+import { setDocumentPageTitle } from "../lib/documentTitle";
 
 const useStyles = makeStyles({
   code: {
@@ -19,6 +21,11 @@ const useStyles = makeStyles({
 export function NotFound() {
   const styles = useStyles();
   const { t } = useTranslation();
+
+  useEffect(() => {
+    setDocumentPageTitle(t("notFound.title"));
+    return () => setDocumentPageTitle(null);
+  }, [t]);
   return (
     <StatusPage
       mark={

@@ -1,3 +1,8 @@
+---
+title: Audit Logs
+description: Append-only security audit logs across user, team, and platform scopes, with CSV/JSON exports and real-time webhooks.
+---
+
 # Audit Logs (Transparent Control)
 
 > This document was written by AI and has been manually reviewed.

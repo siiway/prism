@@ -20,6 +20,7 @@ import { THEME_OPTIONS } from "../web/lib/theme";
 import { readSessionCookie } from "./lib/cookies";
 import { verifyJWT } from "./lib/jwt";
 import { getConfigValue, getJwtSecret } from "./lib/config";
+import { canonicalOrigin, isEffectiveNoIndex, isNoIndex } from "./lib/seo";
 import { toSessionUser, type SessionUser } from "./lib/sessionUser";
 import siteRoutes from "./routes/site";
 import type { UserRow, Variables } from "./types";
@@ -29,6 +30,8 @@ interface RenderOptions {
   auth?: { user: SessionUser | null } | null;
   locale?: string | null;
   colorScheme?: "dark" | "light";
+  canonicalOrigin?: string;
+  noIndex?: boolean;
   prefetched?: Array<{ queryKey: unknown[]; data: unknown }>;
   fetcher?: (input: string, init?: RequestInit) => Promise<Response>;
 }
@@ -101,12 +104,21 @@ export async function ssrHandler(
   // Admin kill switch: serve the bare client template and let the bundle
   // hydrate on its own. Mirrors the catch-block fallback further down.
   if (await getConfigValue(c.env.DB, "disable_ssr")) {
+    const noIndex = await isEffectiveNoIndex(c.env);
     return new Response(
       template
-        .replace("<!--app-head-->", "")
+        .replace(
+          "<!--app-head-->",
+          noIndex ? '<meta name="robots" content="noindex, nofollow" />' : "",
+        )
         .replace("<!--app-html-->", "")
         .replace("<!--app-state-->", ""),
-      { headers: { "Content-Type": "text/html; charset=utf-8" } },
+      {
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          ...(noIndex ? { "X-Robots-Tag": "noindex" } : {}),
+        },
+      },
     );
   }
 
@@ -200,12 +212,23 @@ export async function ssrHandler(
       { cookie: THEME_OPTIONS.cookie },
     ) ?? "light";
 
+  const sitePrefetch = prefetched.find(
+    (entry) => entry.queryKey.length === 1 && entry.queryKey[0] === "site",
+  )?.data as { disable_search_indexing?: boolean } | undefined;
+  const noIndex =
+    isNoIndex(c.env) ||
+    (sitePrefetch !== undefined
+      ? !!sitePrefetch.disable_search_indexing
+      : await isEffectiveNoIndex(c.env));
+
   try {
     const result = await render(c.req.raw, {
       template,
       auth: auth ?? undefined,
       locale,
       colorScheme,
+      canonicalOrigin: canonicalOrigin(c.env.APP_URL, c.req.url),
+      noIndex,
       prefetched,
       fetcher,
     });
@@ -219,6 +242,7 @@ export async function ssrHandler(
         "Accept-CH": "Sec-CH-Prefers-Color-Scheme",
         Vary: "Cookie, Sec-CH-Prefers-Color-Scheme, Accept-Language",
         ...(auth ? { "Cache-Control": "private, no-store" } : {}),
+        ...(noIndex ? { "X-Robots-Tag": "noindex" } : {}),
       },
     });
   } catch (err) {
@@ -227,13 +251,17 @@ export async function ssrHandler(
     // hydrate. Better than a blank 500.
     return new Response(
       template
-        .replace("<!--app-head-->", "")
+        .replace(
+          "<!--app-head-->",
+          noIndex ? '<meta name="robots" content="noindex, nofollow" />' : "",
+        )
         .replace("<!--app-html-->", "")
         .replace("<!--app-state-->", ""),
       {
         headers: {
           "Content-Type": "text/html; charset=utf-8",
           ...(auth ? { "Cache-Control": "private, no-store" } : {}),
+          ...(noIndex ? { "X-Robots-Tag": "noindex" } : {}),
         },
       },
     );

@@ -12,7 +12,15 @@ import {
 } from "@siiway/ui-react";
 import { type SectionProps } from "./shared";
 
-export function GeneralSection({ draft }: SectionProps) {
+interface GeneralSectionProps extends SectionProps {
+  /** True when the deploy-time NOINDEX env var forces indexing off. */
+  noindexEnforcedByEnv?: boolean;
+}
+
+export function GeneralSection({
+  draft,
+  noindexEnforcedByEnv = false,
+}: GeneralSectionProps) {
   const { t } = useTranslation();
   const { get, set, flag } = draft;
 
@@ -38,6 +46,27 @@ export function GeneralSection({ draft }: SectionProps) {
             onChange={(v) => set("site_icon_url", v || null)}
           />
         </SettingsBody>
+        <SettingsRow
+          label={t("admin.searchIndexing")}
+          description={
+            noindexEnforcedByEnv
+              ? t("admin.searchIndexingEnforcedByEnv")
+              : t("admin.searchIndexingHint")
+          }
+        >
+          <Segmented
+            label={t("admin.searchIndexing")}
+            value={
+              noindexEnforcedByEnv ? true : flag("disable_search_indexing")
+            }
+            disabled={noindexEnforcedByEnv}
+            options={[
+              { value: true, label: t("admin.choiceNotAllowed") },
+              { value: false, label: t("admin.choiceAllowed") },
+            ]}
+            onChange={(v) => set("disable_search_indexing", v)}
+          />
+        </SettingsRow>
       </SettingsCard>
       <SettingsCard
         id="admin.securityTxtTitle"

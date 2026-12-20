@@ -1,6 +1,7 @@
 // Public non-API routes (accessible without authentication)
 
 import { Hono } from "hono";
+import { isEffectiveNoIndex } from "../lib/seo";
 import type { Variables } from "../types";
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -23,11 +24,13 @@ app.get("/users/:username{.+\\.gpg}", async (c) => {
 
   if (results.length === 0) return new Response("", { status: 404 });
 
+  const noIndex = await isEffectiveNoIndex(c.env);
   const body = results.map((r) => r.public_key.trim()).join("\n\n");
   return new Response(body + "\n", {
     headers: {
       "Content-Type": "application/pgp-keys",
       "Cache-Control": "public, max-age=300",
+      ...(noIndex ? { "X-Robots-Tag": "noindex" } : {}),
     },
   });
 });

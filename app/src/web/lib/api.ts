@@ -1188,12 +1188,10 @@ const buildApi = (request: ApiRequest, getToken: () => string | undefined) => ({
 
   // ─── Admin ────────────────────────────────────────────────────────────────
   adminConfig: () =>
-    request<{ config: import("../types").SiteConfig }>(
-      "GET",
-      "/admin/config",
-      undefined,
-      getToken(),
-    ),
+    request<{
+      config: import("../types").SiteConfig;
+      noindex_enforced_by_env?: boolean;
+    }>("GET", "/admin/config", undefined, getToken()),
   adminUpdateConfig: (updates: Record<string, unknown>) =>
     request<{ ok: true }>("PATCH", "/admin/config", updates, getToken()),
   /** Both legal documents (Privacy Policy, Terms of Service), with full

@@ -101,6 +101,7 @@ export const ADMIN_CONFIG_KEYS: ReadonlySet<string> = new Set([
   "saml_enabled",
   "silent_logout_first_party_only",
   "disable_ssr",
+  "disable_search_indexing",
   "sudo_mode_ttl_minutes",
   "require_captcha_for_2fa",
   "enable_public_profiles",
@@ -212,6 +213,16 @@ export async function prepareConfigUpdates(
       refused: {
         error: "field_must_be_boolean",
         params: { field: "avatar_proxy_convert_to_webp" },
+      },
+    };
+  if (
+    updates.disable_search_indexing !== undefined &&
+    typeof updates.disable_search_indexing !== "boolean"
+  )
+    return {
+      refused: {
+        error: "field_must_be_boolean",
+        params: { field: "disable_search_indexing" },
       },
     };
 

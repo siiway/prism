@@ -4,24 +4,23 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-    <!-- Primary meta -->
+    <!-- Primary meta (replaced per-route during SSR; fallback when SSR is off) -->
+    <!--app-seo-start-->
     <title>Prism</title>
-    <meta name="description" content="Sign in to your account" />
+    <meta name="description" content="Federated identity platform" />
     <meta name="application-name" content="Prism" />
-    <meta name="theme-color" content="#ffffff" />
-
-    <!-- Open Graph -->
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Prism" />
-    <meta property="og:description" content="Sign in to your account" />
+    <meta property="og:description" content="Federated identity platform" />
     <meta property="og:image" content="/ic_fluent_lock_shield_48_color.svg" />
-
-    <!-- Favicon -->
+    <meta name="twitter:card" content="summary" />
     <link
       rel="icon"
       type="image/svg+xml"
       href="/ic_fluent_lock_shield_48_color.svg"
     />
+    <!--app-seo-end-->
+    <meta name="theme-color" content="#ffffff" />
 
     <!-- Global stylesheet as a render-blocking <link> rather than a JS
          import: Vite only injects JS-imported CSS once the module runs, so

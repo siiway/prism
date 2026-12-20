@@ -11,12 +11,14 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import { PeopleRegular } from "@fluentui/react-icons";
-import { useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useLoaderData, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../lib/apiError";
 import { useApi } from "../../lib/api-context";
+import { setDocumentPageTitle } from "../../lib/documentTitle";
+import { loaderErrorFromResult, type PublicLoaderResult } from "../../lib/seo";
 import { EmptyState } from "@siiway/ui-react";
 import { useAuthStore } from "../../store/auth";
 
@@ -33,6 +35,8 @@ const ROLE_COLORS: Record<
 export function TeamJoin() {
   const api = useApi();
   const { token } = useParams<{ token: string }>();
+  const loaderData = useLoaderData() as PublicLoaderResult | undefined;
+  const loaderError = loaderErrorFromResult(loaderData);
   const navigate = useNavigate();
   const { user } = useAuthStore();
   const { t } = useTranslation();
@@ -43,12 +47,27 @@ export function TeamJoin() {
     text: string;
   } | null>(null);
 
-  const { data, isLoading, error } = useQuery({
+  const {
+    data,
+    isLoading,
+    error: queryError,
+  } = useQuery({
     queryKey: ["team-invite", token],
     queryFn: () => api.getTeamInvite(token!),
-    enabled: !!token,
+    enabled: !!token && !loaderError,
     retry: false,
   });
+  const error = queryError ?? loaderError;
+
+  const pageTitle = data
+    ? data.team.name
+    : error
+      ? t("teams.invalidInvite")
+      : null;
+  useEffect(() => {
+    setDocumentPageTitle(pageTitle);
+    return () => setDocumentPageTitle(null);
+  }, [pageTitle]);
 
   const handleAccept = async () => {
     if (!token) return;
@@ -107,7 +126,7 @@ export function TeamJoin() {
   const canApplyGroups = already_member && can_apply_groups;
 
   return (
-    <div
+    <main
       style={{
         maxWidth: 480,
         margin: "80px auto",
@@ -125,7 +144,7 @@ export function TeamJoin() {
       />
 
       <div>
-        <Title2>{team.name}</Title2>
+        <Title2 as="h1">{team.name}</Title2>
         {team.description && (
           <Text
             block
@@ -278,6 +297,6 @@ export function TeamJoin() {
           </Button>
         </div>
       )}
-    </div>
+    </main>
   );
 }

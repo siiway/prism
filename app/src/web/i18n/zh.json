@@ -1614,6 +1614,9 @@
     "disableUserCreateApp": "谁可以创建应用",
     "disableSsr": "页面渲染",
     "disableSsrHint": "「仅浏览器」会让所有页面跳过服务端渲染。可用于排查问题。",
+    "searchIndexing": "搜索引擎索引",
+    "searchIndexingHint": "不允许时，Prism 会发送 noindex 响应头与 meta 标签、在 robots.txt 中禁止抓取，并隐藏站点地图和结构化数据。",
+    "searchIndexingEnforcedByEnv": "当前部署已通过 NOINDEX 环境变量强制关闭。",
     "teamJoinRequirementsHint": "所有团队都必须执行的要求。团队所有者可以追加，但不能取消。",
     "defaultTeamRequireVerifiedEmail": "已验证的主邮箱",
     "defaultTeamRequire2FA": "二次验证",
@@ -3441,5 +3444,14 @@
     "saml_profile_per_app": "为单个应用创建的身份随该应用存在。转为共享身份后才能重命名。",
     "saml_profile_already_shared": "该身份已是共享身份。",
     "saml_profile_in_use": "有应用通过此身份识别你，因此无法删除。"
+  },
+  "seo": {
+    "loginDesc": "登录你的 {{siteName}} 账号。",
+    "registerDesc": "创建 {{siteName}} 账号。",
+    "userProfileDesc": "在 {{siteName}} 上查看 @{{username}} 的公开资料。",
+    "userProfileDescWithName": "在 {{siteName}} 上查看 {{name}}（@{{username}}）的公开资料。",
+    "teamProfileDesc": "在 {{siteName}} 上查看 {{name}} 的公开团队资料。",
+    "privacyDesc": "{{siteName}} 的隐私政策。",
+    "termsDesc": "{{siteName}} 的服务条款。"
   }
 }

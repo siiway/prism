@@ -201,6 +201,7 @@ app.get("/:id", optionalAuth, async (c) => {
 
   return c.json({
     team: {
+      is_public: team.profile_is_public === 1 && team.dissolving_at === null,
       id: team.id,
       name: team.name,
       description: showDescription ? team.description : null,

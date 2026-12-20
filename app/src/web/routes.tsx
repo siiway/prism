@@ -13,7 +13,8 @@ import { redirect, useParams, type RouteObject } from "react-router-dom";
 import type { QueryClient } from "@tanstack/react-query";
 import { Layout } from "./components/Layout";
 import type { AuthStore } from "./store/auth";
-import type { ApiClient } from "./lib/api";
+import { ApiError, type ApiClient } from "./lib/api";
+import type { PublicLoaderResult } from "./lib/seo";
 
 // Eager imports for the auth-callback handler (tiny, used post-login redirect)
 // and NotFound (needed to know its route id at static-handler time).
@@ -52,6 +53,9 @@ function getAuth(ctx: RouteContext) {
 function loginRedirect(request: Request): Response {
   const url = new URL(request.url);
   const next = url.pathname + url.search;
+  // "/" is already Login's default destination; omitting `?redirect=%2F` keeps
+  // the landing URL clean for visitors and search crawlers alike.
+  if (next === "/") return redirect("/login");
   return redirect(`/login?redirect=${encodeURIComponent(next)}`);
 }
 
@@ -68,6 +72,41 @@ async function prefetch(
   } catch {
     /* swallow — client will refetch */
   }
+}
+
+/** Prefetch a public resource along with ["site"] and record any HTTP error
+ *  status so SSR can emit a real 404/410 instead of a soft 200 and the client
+ *  hydrates the exact same fallback without a flash. */
+async function prefetchPublicResource(
+  ctx: RouteContext,
+  queryKey: unknown[],
+  queryFn: () => Promise<unknown>,
+): Promise<PublicLoaderResult> {
+  const result: PublicLoaderResult = {
+    errorStatus: null,
+    errorCode: null,
+    errorMessage: null,
+  };
+  await Promise.all([
+    prefetch(ctx.qc, ["site"], ctx.api.site),
+    ctx.qc
+      .fetchQuery({ queryKey, queryFn, retry: false })
+      .catch((err: unknown) => {
+        // Drop any stale cached data so a newly private/deleted resource
+        // renders its not-found fallback instead of stale content.
+        ctx.qc.removeQueries({ queryKey, exact: true });
+        if (err instanceof ApiError) {
+          result.errorStatus = err.status;
+          result.errorCode = err.code;
+          result.errorMessage = err.message;
+        } else {
+          result.errorStatus = 500;
+          result.errorCode = "http_error";
+          result.errorMessage = "";
+        }
+      }),
+  ]);
+  return result;
 }
 
 // ─── Route factory ───────────────────────────────────────────────────────────
@@ -103,17 +142,20 @@ export function createRoutes(ctx: RouteContext): RouteObject[] {
   return [
     // ── Public ──────────────────────────────────────────────────────────────
     {
+      id: "init",
       path: "/init",
       errorElement: <ErrorElement />,
       lazy: () => import("./pages/Init").then((m) => ({ Component: m.Init })),
     },
     {
+      id: "login",
       path: "/login",
       loader: publicAuthLoader,
       errorElement: <ErrorElement />,
       lazy: () => import("./pages/Login").then((m) => ({ Component: m.Login })),
     },
     {
+      id: "register",
       path: "/register",
       loader: publicAuthLoader,
       errorElement: <ErrorElement />,
@@ -124,7 +166,21 @@ export function createRoutes(ctx: RouteContext): RouteObject[] {
       // Standalone, team-branded registration entry. Deliberately not behind
       // publicAuthLoader: an already-signed-in visitor should still be able
       // to read the page and be pointed at the ordinary join flow.
+      id: "join-team-register",
       path: "/join/:teamId",
+      loader: async ({ params }) => {
+        const teamId = params.teamId ?? "";
+        if (!teamId) {
+          return {
+            errorStatus: 404,
+            errorCode: "not_found",
+            errorMessage: "",
+          } satisfies PublicLoaderResult;
+        }
+        return prefetchPublicResource(ctx, ["join-page", teamId], () =>
+          ctx.api.joinPageInfo(teamId),
+        );
+      },
       errorElement: <ErrorElement />,
       lazy: () =>
         import("./pages/JoinRegister").then((m) => ({
@@ -185,7 +241,21 @@ export function createRoutes(ctx: RouteContext): RouteObject[] {
 
     // ── Team invite ─────────────────────────────────────────────────────────
     {
+      id: "team-invite",
       path: "/teams/join/:token",
+      loader: async ({ params }) => {
+        const token = params.token ?? "";
+        if (!token) {
+          return {
+            errorStatus: 404,
+            errorCode: "not_found",
+            errorMessage: "",
+          } satisfies PublicLoaderResult;
+        }
+        return prefetchPublicResource(ctx, ["team-invite", token], () =>
+          ctx.api.getTeamInvite(token),
+        );
+      },
       errorElement: <ErrorElement />,
       lazy: () =>
         import("./pages/teams/TeamJoin").then((m) => ({
@@ -246,6 +316,7 @@ export function createRoutes(ctx: RouteContext): RouteObject[] {
       // A browser sign-out: confirms one another site asked for, then
       // visits each SAML app in turn. Public, since the session ends on the
       // way.
+      id: "logout",
       path: "/logout",
       errorElement: <ErrorElement />,
       lazy: () =>
@@ -254,6 +325,7 @@ export function createRoutes(ctx: RouteContext): RouteObject[] {
     {
       // OIDC RP-Initiated Logout landing page (public — the session is already
       // ended by the time the browser lands here).
+      id: "logged-out",
       path: "/logged-out",
       errorElement: <ErrorElement />,
       lazy: () =>
@@ -262,7 +334,21 @@ export function createRoutes(ctx: RouteContext): RouteObject[] {
 
     // ── Public user/team profiles ───────────────────────────────────────────
     {
+      id: "public-profile",
       path: "/u/:username",
+      loader: async ({ params }) => {
+        const username = params.username ?? "";
+        if (!username) {
+          return {
+            errorStatus: 404,
+            errorCode: "not_found",
+            errorMessage: "",
+          } satisfies PublicLoaderResult;
+        }
+        return prefetchPublicResource(ctx, ["public-profile", username], () =>
+          ctx.api.getPublicProfile(username),
+        );
+      },
       errorElement: <ErrorElement />,
       lazy: () =>
         import("./pages/PublicProfile").then((m) => ({
@@ -270,7 +356,21 @@ export function createRoutes(ctx: RouteContext): RouteObject[] {
         })),
     },
     {
+      id: "public-team",
       path: "/t/:id",
+      loader: async ({ params }) => {
+        const id = params.id ?? "";
+        if (!id) {
+          return {
+            errorStatus: 404,
+            errorCode: "not_found",
+            errorMessage: "",
+          } satisfies PublicLoaderResult;
+        }
+        return prefetchPublicResource(ctx, ["public-team", id], () =>
+          ctx.api.getPublicTeamProfile(id),
+        );
+      },
       errorElement: <ErrorElement />,
       lazy: () =>
         import("./pages/PublicTeam").then((m) => ({
@@ -280,6 +380,7 @@ export function createRoutes(ctx: RouteContext): RouteObject[] {
 
     // ── Legal pages (public, operator-configured) ───────────────────────────
     {
+      id: "privacy",
       path: "/privacy",
       loader: async () => {
         await Promise.all([
@@ -295,6 +396,7 @@ export function createRoutes(ctx: RouteContext): RouteObject[] {
         import("./pages/Legal").then((m) => ({ Component: m.PrivacyPage })),
     },
     {
+      id: "terms",
       path: "/terms",
       loader: async () => {
         await Promise.all([
@@ -801,6 +903,7 @@ export function createRoutes(ctx: RouteContext): RouteObject[] {
 
     // ── Unauthorized ───────────────────────────────────────────────────────
     {
+      id: "unauthorized",
       path: "/unauthorized",
       element: <Unauthorized />,
     },

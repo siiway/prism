@@ -79,12 +79,13 @@ export function AdminSettings() {
   if (isLoading) return <SkeletonSettingsPage cards={[3, 2]} form />;
 
   const props = { draft, showMsg };
+  const general = { noindexEnforcedByEnv: !!data?.noindex_enforced_by_env };
   const legal = { legalDraft, setLegalDraft };
   return (
     <div className={styles.page}>
       <SettingsToast message={message} />
 
-      {tab === "general" && <GeneralSection {...props} />}
+      {tab === "general" && <GeneralSection {...props} {...general} />}
       {tab === "signup" && <SignupSection {...props} />}
       {tab === "auth" && <AuthSection {...props} />}
       {tab === "teams" && <TeamsSection {...props} />}
