@@ -27,6 +27,7 @@ the config API.
 | `accent_color`               | string  | `"#0078d4"`                     | Primary brand color (hex)                                                  |
 | `custom_css`                 | string  | `""`                            | Injected as a `<style>` block on every page                                |
 | `show_powered_by`            | boolean | `true`                          | Show the "Powered by Prism" source link in the footer                      |
+| `disable_search_indexing`    | boolean | `false`                         | Hide the site from search engines (`noindex`, `Disallow: /`, no sitemap)   |
 | `disable_user_create_team`   | boolean | `false`                         | Hide "New team" — only admins can create teams                             |
 | `disable_user_create_app`    | boolean | `false`                         | Hide "New application" — only admins can create apps                       |
 | `saml_enabled`               | boolean | `true`                          | Let apps use [SAML](saml.md). Admins can override it per owner and per app |
@@ -335,5 +336,8 @@ settings:
 - Authenticated app routes, OAuth/SAML protocol endpoints, and invite links are
   disallowed in `/robots.txt` and marked `noindex`; unpublished legal pages and
   error/not-found pages carry `noindex` metadata.
-- Set `NOINDEX="true"` on staging or preview deployments to block indexing
-  across the entire site.
+- To make a deployment private and disable search indexing at runtime, turn off
+  **Search engine indexing** (`disable_search_indexing`) in **Admin → Settings →
+  General**. Set `NOINDEX="true"` in `wrangler.jsonc` on staging or preview
+  deployments to enforce `noindex` at deploy time so it cannot be turned back on
+  from the admin panel.

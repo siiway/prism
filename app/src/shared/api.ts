@@ -74,6 +74,8 @@ export interface SitePublicConfig {
   has_terms_of_service: boolean;
   /** Whether the footer shows the "Powered by Prism" source link. */
   show_powered_by: boolean;
+  /** When true, the site opts out of search engine indexing at runtime. */
+  disable_search_indexing?: boolean;
   initialized: boolean;
   r2_enabled: boolean;
   tg_notify_source_slug: string;

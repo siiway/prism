@@ -54,6 +54,7 @@ import type {
   Variables,
 } from "../types";
 import { isUserLocked, isTeamLocked } from "../lib/lockdown";
+import { isNoIndex } from "../lib/seo";
 import {
   hasLiveRestrictedAccounts,
   parseInviteRegistrationExemptions,
@@ -121,7 +122,10 @@ app.get("/config", async (c) => {
     smtp_password: "***",
     imap_password: "***",
   };
-  return c.json({ config: safeConfig });
+  return c.json({
+    config: safeConfig,
+    noindex_enforced_by_env: isNoIndex(c.env),
+  });
 });
 
 app.patch("/config", async (c) => {

@@ -1,5 +1,8 @@
 // Shared SEO helpers for worker routes and SSR.
 
+import { getConfigValue } from "./config";
+import { readWithFallback } from "./schema";
+
 export interface SitemapEntry {
   loc: string;
   /** Unix timestamp in seconds, if known. */
@@ -10,6 +13,18 @@ export interface SitemapEntry {
 export function isNoIndex(env: Pick<Env, "NOINDEX">): boolean {
   const v = env.NOINDEX?.trim().toLowerCase();
   return v === "1" || v === "true" || v === "yes" || v === "on";
+}
+
+/** True when search indexing is disabled either by the deploy-time `NOINDEX`
+ *  env var or the runtime `disable_search_indexing` site setting. */
+export async function isEffectiveNoIndex(
+  env: Pick<Env, "NOINDEX" | "DB">,
+): Promise<boolean> {
+  if (isNoIndex(env)) return true;
+  return readWithFallback(
+    () => getConfigValue(env.DB, "disable_search_indexing"),
+    false,
+  );
 }
 
 /** True when a non-HTML protocol/API path should carry `X-Robots-Tag: noindex`

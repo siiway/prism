@@ -3,6 +3,10 @@ import type { Database } from "bun:sqlite";
 import { Hono } from "hono";
 import seoRoutes, { createSeoRoutes } from "../src/worker/routes/seo";
 import {
+  ADMIN_CONFIG_KEYS,
+  prepareConfigUpdates,
+} from "../src/worker/lib/adminConfig";
+import {
   buildRobotsTxt,
   buildSitemapXml,
   isNoIndex,
@@ -87,6 +91,63 @@ describe("SEO worker routes", () => {
       executionCtx,
     );
     expect(res.status).toBe(404);
+  });
+
+  test("runtime disable_search_indexing setting blocks robots, hides sitemaps, and sets X-Robots-Tag", async () => {
+    setConfig("initialized", true);
+    setConfig("disable_search_indexing", true);
+
+    const robotsRes = await app.fetch(
+      new Request("https://prism.example/robots.txt"),
+      testEnv(),
+      executionCtx,
+    );
+    expect(robotsRes.status).toBe(200);
+    expect(robotsRes.headers.get("X-Robots-Tag")).toBe("noindex");
+    expect(await robotsRes.text()).toBe("User-agent: *\nDisallow: /\n");
+
+    const sitemapRes = await app.fetch(
+      new Request("https://prism.example/sitemap.xml"),
+      testEnv(),
+      executionCtx,
+    );
+    expect(sitemapRes.status).toBe(404);
+    expect(sitemapRes.headers.get("X-Robots-Tag")).toBe("noindex");
+
+    const pageRes = await app.fetch(
+      new Request("https://prism.example/sitemap-1.xml"),
+      testEnv(),
+      executionCtx,
+    );
+    expect(pageRes.status).toBe(404);
+    expect(pageRes.headers.get("X-Robots-Tag")).toBe("noindex");
+
+    const faviconRes = await app.fetch(
+      new Request("https://prism.example/favicon.ico"),
+      testEnv(),
+      executionCtx,
+    );
+    expect(faviconRes.status).toBe(302);
+    expect(faviconRes.headers.get("X-Robots-Tag")).toBe("noindex");
+  });
+
+  test("admin config validation accepts boolean disable_search_indexing and rejects non-booleans", async () => {
+    const ok = await prepareConfigUpdates(
+      { disable_search_indexing: true },
+      (k) => ADMIN_CONFIG_KEYS.has(k),
+    );
+    expect(ok).toEqual({ updates: { disable_search_indexing: true } });
+
+    const bad = await prepareConfigUpdates(
+      { disable_search_indexing: "yes" },
+      (k) => ADMIN_CONFIG_KEYS.has(k),
+    );
+    expect(bad).toEqual({
+      refused: {
+        error: "field_must_be_boolean",
+        params: { field: "disable_search_indexing" },
+      },
+    });
   });
 
   test("GET /sitemap.xml returns empty urlset before initialization", async () => {

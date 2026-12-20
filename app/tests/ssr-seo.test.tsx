@@ -552,7 +552,7 @@ describe("SSR SEO metadata and HTTP statuses", () => {
     expect(extractJsonLd(termsRes.body)).toBeNull();
   });
 
-  test("noIndex option forces noindex and omits JSON-LD, and zh locale sets zh_CN metadata", async () => {
+  test("noIndex option and runtime disable_search_indexing force noindex and omit JSON-LD, and zh locale sets zh_CN metadata", async () => {
     const noIndexRes = await render(
       new Request("https://preview.prism.example/login"),
       {
@@ -567,6 +567,25 @@ describe("SSR SEO metadata and HTTP statuses", () => {
       '<meta name="robots" content="noindex, nofollow" />',
     );
     expect(extractJsonLd(noIndexRes.body)).toBeNull();
+
+    const runtimeNoIndexRes = await render(
+      new Request("https://prism.example/login"),
+      {
+        template: TEMPLATE,
+        canonicalOrigin: "https://prism.example",
+        prefetched: [
+          {
+            queryKey: ["site"],
+            data: { ...BASE_SITE, disable_search_indexing: true },
+          },
+        ],
+        fetcher: makeFetcher({}),
+      },
+    );
+    expect(runtimeNoIndexRes.body).toContain(
+      '<meta name="robots" content="noindex, nofollow" />',
+    );
+    expect(extractAllJsonLd(runtimeNoIndexRes.body)).toEqual([]);
 
     const zhRes = await render(new Request("https://prism.example/login"), {
       template: TEMPLATE,

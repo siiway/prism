@@ -22,6 +22,7 @@ description: 运行时配置键，以及 Wrangler 绑定、环境变量和密钥
 | `accent_color`               | string  | `"#0078d4"`                     | 主品牌色（十六进制）                                           |
 | `custom_css`                 | string  | `""`                            | 作为 `<style>` 块注入每个页面                                  |
 | `show_powered_by`            | boolean | `true`                          | 在页脚显示“由 Prism 驱动”源代码链接                            |
+| `disable_search_indexing`    | boolean | `false`                         | 向搜索引擎隐藏站点（`noindex`、`Disallow: /`、关闭站点地图）   |
 | `disable_user_create_team`   | boolean | `false`                         | 隐藏“新建团队”——仅管理员可创建团队                             |
 | `disable_user_create_app`    | boolean | `false`                         | 隐藏“新建应用”——仅管理员可创建应用                             |
 | `saml_enabled`               | boolean | `true`                          | 允许应用使用 [SAML](saml.md)。管理员可按所有者和按应用单独设置 |
@@ -289,4 +290,4 @@ Prism 会根据 `APP_URL` 与站点设置自动提供 `/robots.txt`、`/sitemap.
 
 - `/sitemap.xml` 会列出 `/login`、`/register`（开放注册且非仅邀请时）、已发布的 `/privacy` 与 `/terms` 页面，以及在 `enable_public_profiles` 开启时主动公开的用户和团队资料页。
 - 登录后路由、OAuth/SAML 协议端点与邀请链接会在 `/robots.txt` 中禁止抓取并标记为 `noindex`；未发布的法律页面以及错误或不存在的页面也会输出 `noindex` 元数据。
-- 在预发布或预览部署中设置 `NOINDEX="true"` 即可全局阻止索引。
+- 如需将站点设为私密并在运行时关闭搜索引擎索引，可在 **管理 → 设置 → 通用** 中将 **搜索引擎索引**（`disable_search_indexing`）设为「不允许」。在预发布或预览部署中，可在 `wrangler.jsonc` 中设置 `NOINDEX="true"` 以在部署层强制关闭，避免在管理面板中误开启。

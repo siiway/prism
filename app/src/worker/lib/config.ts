@@ -82,6 +82,7 @@ const DEFAULT_CONFIG: SiteConfig = {
   saml_enabled: true,
   silent_logout_first_party_only: false,
   disable_ssr: false,
+  disable_search_indexing: false,
   tg_notify_source_slug: "",
   discord_notify_source_slug: "",
   discord_bot_token: "",

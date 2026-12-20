@@ -242,9 +242,9 @@ export interface SsrSeoResult {
 
 export function resolveSsrSeo(input: SsrSeoInput): SsrSeoResult {
   const { requestUrl, locale, t, context, queryClient } = input;
-  const noIndexSite = !!input.noIndexSite;
   const origin = normalizeOrigin(input.canonicalOrigin, requestUrl.origin);
   const site = queryClient.getQueryData<SitePublicConfig>(["site"]);
+  const noIndexSite = !!input.noIndexSite || !!site?.disable_search_indexing;
   const siteName = site?.site_name?.trim() || DEFAULT_SITE_NAME;
   const siteDescription = site?.site_description?.trim() || "";
   const customIconUrl = absolutizeUrl(site?.site_icon_url, origin);

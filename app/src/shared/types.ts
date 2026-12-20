@@ -164,6 +164,9 @@ export interface SiteConfig {
    *  bundle hydrate on its own. Useful for debugging SSR-only bugs or
    *  cutting D1 read load during incidents. */
   disable_ssr: boolean;
+  /** Runtime switch to keep the deployment out of search engines. Mirrors the
+   *  deploy-time `NOINDEX` env var (which still overrides this when set). */
+  disable_search_indexing: boolean;
   tg_notify_source_slug: string;
   /** Slug of the enabled Discord oauth_source used to identify linked Discord
    *  recipients. Empty disables Discord DM notifications. */

@@ -10,6 +10,7 @@ import {
   buildSitemapIndexXml,
   buildSitemapXml,
   canonicalOrigin,
+  isEffectiveNoIndex,
   isNoIndex,
   type SitemapEntry,
 } from "../lib/seo";
@@ -194,10 +195,13 @@ function xmlResponse(body: string): Response {
   });
 }
 
-function notFoundText(): Response {
+function notFoundText(noIndex = false): Response {
   return new Response("Not found\n", {
     status: 404,
-    headers: { "Content-Type": "text/plain; charset=utf-8" },
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      ...(noIndex ? { "X-Robots-Tag": "noindex" } : {}),
+    },
   });
 }
 
@@ -210,22 +214,25 @@ export function createSeoRoutes(
   );
   const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
-  app.get("/robots.txt", (c) => {
+  app.get("/robots.txt", async (c) => {
     const origin = canonicalOrigin(c.env.APP_URL, c.req.url);
-    const body = buildRobotsTxt({ origin, noIndex: isNoIndex(c.env) });
+    const noIndex = await isEffectiveNoIndex(c.env);
+    const body = buildRobotsTxt({ origin, noIndex });
     return new Response(body, {
       headers: {
         "Content-Type": "text/plain; charset=utf-8",
-        "Cache-Control": "public, max-age=3600",
+        "Cache-Control": "public, max-age=300",
+        ...(noIndex ? { "X-Robots-Tag": "noindex" } : {}),
       },
     });
   });
 
   app.get("/sitemap.xml", async (c) => {
-    if (isNoIndex(c.env)) return notFoundText();
+    if (isNoIndex(c.env)) return notFoundText(true);
 
     const origin = canonicalOrigin(c.env.APP_URL, c.req.url);
     const ctx = await loadSitemapContext(c.env.DB, origin);
+    if (ctx.config.disable_search_indexing) return notFoundText(true);
     if (ctx.total === 0) return xmlResponse(buildSitemapXml([]));
 
     if (ctx.total <= maxSitemapUrls) {
@@ -242,7 +249,7 @@ export function createSeoRoutes(
   });
 
   app.get("/:file{sitemap-[1-9][0-9]*\\.xml}", async (c) => {
-    if (isNoIndex(c.env)) return notFoundText();
+    if (isNoIndex(c.env)) return notFoundText(true);
 
     const file = c.req.param("file");
     const match = /^sitemap-([1-9][0-9]*)\.xml$/.exec(file);
@@ -251,6 +258,7 @@ export function createSeoRoutes(
 
     const origin = canonicalOrigin(c.env.APP_URL, c.req.url);
     const ctx = await loadSitemapContext(c.env.DB, origin);
+    if (ctx.config.disable_search_indexing) return notFoundText(true);
     const pageCount = Math.ceil(ctx.total / maxSitemapUrls);
     if (ctx.total === 0 || page > pageCount) return notFoundText();
 
@@ -268,10 +276,10 @@ export function createSeoRoutes(
   // crawlers probe /favicon.ico directly.
   app.get("/favicon.ico", async (c) => {
     const origin = canonicalOrigin(c.env.APP_URL, c.req.url);
-    const iconUrl = await readWithFallback(
-      () => getConfigValue(c.env.DB, "site_icon_url"),
-      null,
-    );
+    const [iconUrl, noIndex] = await Promise.all([
+      readWithFallback(() => getConfigValue(c.env.DB, "site_icon_url"), null),
+      isEffectiveNoIndex(c.env),
+    ]);
     const resolved = iconUrl
       ? await readWithFallback(
           () => proxyImageUrl(origin, c.env.DB, iconUrl),
@@ -286,6 +294,7 @@ export function createSeoRoutes(
         "Cache-Control": resolved
           ? "public, max-age=3600"
           : "public, max-age=86400",
+        ...(noIndex ? { "X-Robots-Tag": "noindex" } : {}),
       },
     });
   });

@@ -84,7 +84,12 @@ export function AdminSettings() {
     <div className={styles.page}>
       <SettingsToast message={message} />
 
-      {tab === "general" && <GeneralSection {...props} />}
+      {tab === "general" && (
+        <GeneralSection
+          {...props}
+          noindexEnforcedByEnv={!!data?.noindex_enforced_by_env}
+        />
+      )}
       {tab === "signup" && <SignupSection {...props} />}
       {tab === "auth" && <AuthSection {...props} />}
       {tab === "teams" && <TeamsSection {...props} />}
