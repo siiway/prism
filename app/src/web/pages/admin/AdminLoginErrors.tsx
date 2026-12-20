@@ -16,7 +16,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useApi } from "../../lib/api-context";
-import { parseClient } from "../../lib/auditFormat";
+import { maskIp, parseClient } from "../../lib/auditFormat";
 import { formatDateTime } from "../../lib/datetime";
 import { formatIpGeo } from "../../lib/geo";
 import {
@@ -222,7 +222,9 @@ export function AdminLoginErrors() {
                     {err.identifier ?? "—"}
                   </span>,
                   <span key="ip">
-                    <span className={styles.mono}>{err.ip_address ?? "—"}</span>
+                    <span className={styles.mono}>
+                      {maskIp(err.ip_address)}
+                    </span>
                     {formatIpGeo(err.ip_geo) && (
                       <span className={styles.sub}>
                         {formatIpGeo(err.ip_geo)}

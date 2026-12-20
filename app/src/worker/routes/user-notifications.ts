@@ -1,9 +1,11 @@
 // Notification preferences and rulesets: /api/user/me/notifications*.
 
 import { Hono } from "hono";
+import { getConfig } from "../lib/config";
 import { randomId } from "../lib/crypto";
 import {
   USER_NOTIFICATION_EVENTS,
+  discordNotificationsEnabled,
   parseNotificationRules,
 } from "../lib/notifications";
 import {
@@ -116,7 +118,14 @@ app.get("/me/notifications", async (c) => {
     return { id: conn.id, name, username };
   });
 
+  const config = await getConfig(c.env.DB);
   return c.json({
+    discord_guild: (await discordNotificationsEnabled(c.env.DB, config))
+      ? {
+          invite_url: config.discord_guild_invite_url,
+          name: config.discord_guild_name,
+        }
+      : null,
     rules,
     emails,
     tg_connections,

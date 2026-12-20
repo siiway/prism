@@ -1,4 +1,5 @@
 import type { LoginErrorCode } from "../../shared/codes";
+import { redactIp, redactMetadataIps } from "../../shared/ip";
 import type { SiteConfig } from "../../shared/types";
 import { randomId, sha256Hex } from "./crypto";
 import {
@@ -123,10 +124,10 @@ export async function logLoginError(
       randomId(),
       errorCode,
       identifier,
-      ip,
+      redactIp(ip),
       userAgent,
       geo,
-      JSON.stringify(metadata),
+      JSON.stringify(redactMetadataIps(metadata)),
       now,
     )
     .run();

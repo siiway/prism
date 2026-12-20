@@ -22,6 +22,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { useApi } from "../../lib/api-context";
+import { maskIp } from "../../lib/auditFormat";
 import { shortTime } from "../../lib/datetime";
 import {
   Callout,
@@ -340,7 +341,7 @@ export function AdminDashboard() {
               key={e.id}
               to="/admin/login-errors"
               icon={<ErrorCircleRegular />}
-              label={e.identifier || e.ip_address || "—"}
+              label={e.identifier || maskIp(e.ip_address)}
               meta={t(`admin.loginErrors.error_${e.error_code}`, {
                 defaultValue: e.error_code,
               })}

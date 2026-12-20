@@ -34,9 +34,9 @@ Every scope can be exported, in CSV or JSON, with the same filters as the table 
 - **Actor** — who did it. Hover to see the ID.
 - **Action** — a stable identifier such as `user.login` or `team.member.add`.
 - **Resource** — what it affected, by name. Hover for the type and ID.
-- **Request IP** — a shortened prefix; hover for the full address.
+- **Request IP** — redacted to the first two IPv4 octets (`203.0.*`) or IPv6 groups (`2001:db8:*`) everywhere (table, inspect dialog, exports, and webhooks).
 - **Client** — the client type; hover for the full User-Agent.
-- **Inspect** — opens the full event, including its raw metadata.
+- **Inspect** — opens the full event, including its metadata (with IP fields redacted).
 
 ## Filtering
 
@@ -67,7 +67,7 @@ Fill in a **URL**, **Method** (`GET` or `POST`), **Headers** (a JSON object) and
 | `{resource_type}` | resource type              |
 | `{resource_id}`   | resource ID                |
 | `{resource_name}` | resource name              |
-| `{ip}`            | full request IP            |
+| `{ip}`            | redacted request IP        |
 | `{user_agent}`    | full request User-Agent    |
 | `{timestamp}`     | Unix timestamp             |
 | `{metadata}`      | JSON-encoded metadata      |

@@ -3,9 +3,10 @@
 import { getConfig } from "./config";
 import { emailConfigFromSite, sendEmail } from "./email";
 import { decryptSecret } from "./secretCrypto";
-import type { NotificationRules } from "../types";
+import type { NotificationRules, SiteConfig } from "../types";
 import { evaluateRuleset, type NotificationRule } from "./notificationRules";
 import { buildRuleContext } from "../../shared/ruleExpression";
+import { redactIp } from "../../shared/ip";
 
 // ─── Event catalogue ─────────────────────────────────────────────────────────
 
@@ -115,7 +116,9 @@ function normalizeMetaValue(value: unknown, maxLen = 512): string | null {
 
 function getOperatorMeta(data: Record<string, unknown>): OperatorMeta {
   return {
-    ip: normalizeMetaValue(data.operator_ip ?? data.ip_address ?? data.ip),
+    ip: redactIp(
+      normalizeMetaValue(data.operator_ip ?? data.ip_address ?? data.ip),
+    ),
     userAgent: normalizeMetaValue(
       data.operator_user_agent ?? data.user_agent ?? data.userAgent,
     ),
@@ -1176,6 +1179,21 @@ async function sendTelegramNotification(
 
 // ─── Discord delivery ─────────────────────────────────────────────────────────
 
+export async function discordNotificationsEnabled(
+  db: D1Database,
+  config: SiteConfig,
+): Promise<boolean> {
+  if (!config.discord_notify_source_slug || !config.discord_bot_token)
+    return false;
+  const source = await db
+    .prepare(
+      "SELECT 1 FROM oauth_sources WHERE slug = ? AND provider = 'discord' AND enabled = 1",
+    )
+    .bind(config.discord_notify_source_slug)
+    .first();
+  return source !== null;
+}
+
 async function sendDiscordNotification(
   env: Env,
   userId: string,
@@ -1187,16 +1205,7 @@ async function sendDiscordNotification(
 ): Promise<void> {
   const db = env.DB;
   const config = await getConfig(db);
-  const sourceSlug = config.discord_notify_source_slug;
-  if (!sourceSlug || !config.discord_bot_token) return;
-
-  const source = await db
-    .prepare(
-      "SELECT 1 FROM oauth_sources WHERE slug = ? AND provider = 'discord' AND enabled = 1",
-    )
-    .bind(sourceSlug)
-    .first<Record<string, unknown>>();
-  if (!source) return;
+  if (!(await discordNotificationsEnabled(db, config))) return;
   const botToken = await decryptSecret(env, config.discord_bot_token);
   if (!botToken) return;
 
@@ -1246,7 +1255,10 @@ async function sendDiscordNotification(
       "Content-Type": "application/json",
     },
     // content is capped at 2000 chars by Discord; our messages stay well under.
-    body: JSON.stringify({ content: content.slice(0, 2000) }),
+    body: JSON.stringify({
+      content: content.slice(0, 2000),
+      allowed_mentions: { parse: [] },
+    }),
   });
 }
 
