@@ -386,20 +386,26 @@ function ProviderWidget({
 
     // Point the widget at our same-origin solver assets instead of jsdelivr
     // before importing @cap.js/widget (which eagerly preloads the WASM on load).
-    // `CAP_PAKO_URL` is only used on browsers without `DecompressionStream`.
-    void Promise.all([
+    // `allSettled` ensures a failure in one optional WASM URL (e.g. hashwx when
+    // using SHA-256) never blocks the widget from initializing. `CAP_PAKO_URL`
+    // is only used on browsers without `DecompressionStream`.
+    void Promise.allSettled([
       import("@cap.js/wasm/browser/cap_wasm_bg.wasm?url"),
       import("@cap.js/wasm/browser/hashwx.wasm?url"),
     ])
-      .then(([{ default: capWasmUrl }, { default: hashwxWasmUrl }]) => {
+      .then(([capWasm, hashwxWasm]) => {
         if (cancelled) return;
         const w = window as unknown as {
           CAP_CUSTOM_WASM_URL?: string;
           CAP_CUSTOM_HASHWX_URL?: string;
           CAP_PAKO_URL?: string;
         };
-        w.CAP_CUSTOM_WASM_URL = capWasmUrl;
-        w.CAP_CUSTOM_HASHWX_URL = hashwxWasmUrl;
+        if (capWasm.status === "fulfilled") {
+          w.CAP_CUSTOM_WASM_URL = capWasm.value.default;
+        }
+        if (hashwxWasm.status === "fulfilled") {
+          w.CAP_CUSTOM_HASHWX_URL = hashwxWasm.value.default;
+        }
         w.CAP_PAKO_URL = CAP_PAKO_FALLBACK_URL;
         // @cap.js/widget registers <cap-widget> as a side effect.
         return import("@cap.js/widget");

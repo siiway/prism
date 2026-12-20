@@ -13,6 +13,7 @@ import {
   type ProbeVector,
 } from "capjs-core";
 import authRoutes from "../src/worker/routes/auth";
+import adminKvRoutes from "../src/worker/routes/admin-kv";
 import {
   issueCapChallenge,
   redeemCapChallenge,
@@ -628,5 +629,97 @@ describe("embedded Cap hardening", () => {
       allowAll,
     );
     expect("refused" in badBool).toBe(true);
+  });
+
+  test("admin KV console protects system:cap_rsw_keypair from read, overwrite, and purge", async () => {
+    const store = new Map<string, string>([
+      ["system:cap_rsw_keypair", '{"N":"123","p":"11","q":"13"}'],
+      ["system:temp", "ok"],
+    ]);
+    const listableKv = {
+      get: async (k: string) => store.get(k) ?? null,
+      getWithMetadata: async (k: string) => ({
+        value: store.get(k) ?? null,
+        metadata: null,
+      }),
+      put: async (k: string, v: string) => {
+        store.set(k, v);
+      },
+      delete: async (k: string) => {
+        store.delete(k);
+      },
+      list: async ({ prefix = "" }: { prefix?: string } = {}) => ({
+        keys: [...store.keys()]
+          .filter((name) => name.startsWith(prefix))
+          .map((name) => ({ name })),
+        list_complete: true,
+      }),
+    } as unknown as KVNamespace;
+
+    const kvApp = new Hono<{
+      Bindings: Env;
+      Variables: { user: { id: string; username: string; role: string } };
+    }>();
+    kvApp.use("*", async (c, next) => {
+      c.set("user", { id: "admin-1", username: "admin", role: "admin" });
+      await next();
+    });
+    kvApp.route("/kv", adminKvRoutes);
+
+    const kvEnv = {
+      ...env,
+      KV_CONSOLE: "full",
+      KV_SESSIONS: listableKv,
+    } as unknown as Env;
+
+    // Reading returns protected metadata only, never the RSA factors.
+    const readRes = await kvApp.fetch(
+      new Request(
+        "https://prism.example/kv/sessions/keys/system%3Acap_rsw_keypair",
+      ),
+      kvEnv,
+      executionCtx,
+    );
+    expect(readRes.status).toBe(200);
+    expect(await readRes.json()).toEqual({
+      key: "system:cap_rsw_keypair",
+      protected: true,
+      exists: true,
+      value: null,
+      metadata: null,
+    });
+
+    // Overwriting is refused.
+    const writeRes = await kvApp.fetch(
+      new Request(
+        "https://prism.example/kv/sessions/keys/system%3Acap_rsw_keypair",
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ value: "tampered" }),
+        },
+      ),
+      kvEnv,
+      executionCtx,
+    );
+    expect(writeRes.status).toBe(403);
+    expect(await writeRes.json()).toEqual({ error: "signing_key_protected" });
+
+    // Prefix purge skips protected keys while deleting unprotected siblings.
+    const purgeRes = await kvApp.fetch(
+      new Request("https://prism.example/kv/sessions/purge?prefix=system%3A", {
+        method: "POST",
+      }),
+      kvEnv,
+      executionCtx,
+    );
+    expect(purgeRes.status).toBe(200);
+    expect(await purgeRes.json()).toEqual({
+      deleted: 1,
+      skipped_protected: 1,
+      more: false,
+    });
+    expect(store.has("system:cap_rsw_keypair")).toBe(true);
+    expect(store.has("system:temp")).toBe(false);
   });
 });
