@@ -79,35 +79,114 @@ export function truncateText(
   return `${slice.slice(0, cut).trimEnd()}…`;
 }
 
+/** Remove all pairs of `open`..`close` delimiters in linear time. If an opener
+ *  has no matching closer, stops immediately so repeated openers never rescan. */
+function stripDelimited(input: string, open: string, close: string): string {
+  let out = "";
+  let pos = 0;
+  while (pos < input.length) {
+    const start = input.indexOf(open, pos);
+    if (start === -1) {
+      out += input.slice(pos);
+      break;
+    }
+    out += input.slice(pos, start);
+    const end = input.indexOf(close, start + open.length);
+    if (end === -1) {
+      out += input.slice(start);
+      break;
+    }
+    out += " ";
+    pos = end + close.length;
+  }
+  return out;
+}
+
+/** Remove `<tag ...>...</tag>` blocks case-insensitively in linear time. */
+function stripHtmlTagBlock(input: string, tag: string): string {
+  const lower = input.toLowerCase();
+  const openPrefix = `<${tag}`;
+  const closePrefix = `</${tag}`;
+  let out = "";
+  let pos = 0;
+  while (pos < input.length) {
+    const start = lower.indexOf(openPrefix, pos);
+    if (start === -1) {
+      out += input.slice(pos);
+      break;
+    }
+    const boundary = lower[start + openPrefix.length];
+    if (
+      boundary !== undefined &&
+      boundary !== ">" &&
+      boundary !== "/" &&
+      !/\s/.test(boundary)
+    ) {
+      out += input.slice(pos, start + openPrefix.length);
+      pos = start + openPrefix.length;
+      continue;
+    }
+    const openEnd = lower.indexOf(">", start + openPrefix.length);
+    if (openEnd === -1) {
+      out += input.slice(pos);
+      break;
+    }
+    if (lower[openEnd - 1] === "/") {
+      out += input.slice(pos, start) + " ";
+      pos = openEnd + 1;
+      continue;
+    }
+    const closeStart = lower.indexOf(closePrefix, openEnd + 1);
+    if (closeStart === -1) {
+      out += input.slice(pos);
+      break;
+    }
+    const closeEnd = lower.indexOf(">", closeStart + closePrefix.length);
+    if (closeEnd === -1) {
+      out += input.slice(pos);
+      break;
+    }
+    out += input.slice(pos, start) + " ";
+    pos = closeEnd + 1;
+  }
+  return out;
+}
+
 /** Strip Markdown and inline HTML down to a plain-text meta description excerpt. */
 export function markdownToExcerpt(
   markdown: string,
   maxLength = DEFAULT_EXCERPT_LEN,
 ): string {
-  const text = markdown
-    // Remove HTML comments and non-prose blocks first.
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/gi, " ")
-    // Drop fenced code blocks (noisy in search snippets).
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/~~~[\s\S]*?~~~/g, " ")
+  // Strip block delimiters via linear indexOf passes (avoids O(n^2) regex
+  // backtracking on untrusted READMEs with unclosed openers).
+  let text = stripDelimited(markdown, "<!--", "-->");
+  for (const tag of ["script", "style", "svg"]) {
+    text = stripHtmlTagBlock(text, tag);
+  }
+  text = stripDelimited(text, "```", "```");
+  text = stripDelimited(text, "~~~", "~~~");
+
+  text = text
     // Drop images (often badges or banners) before links so ![alt](url) doesn't
-    // turn into a dangling "!alt".
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-    .replace(/!\[[^\]]*\]\[[^\]]*\]/g, " ")
+    // turn into a dangling "!alt". Negated classes exclude nesting openers and
+    // newlines so unclosed tokens never trigger quadratic scans.
+    .replace(/!\[[^\]\n[]*\]\([^)\n(]*\)/g, " ")
+    .replace(/!\[[^\]\n[]*\]\[[^\]\n[]*\]/g, " ")
     // Keep link text, drop URLs.
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1")
+    .replace(/\[([^\]\n[]+)\]\([^)\n(]*\)/g, "$1")
+    .replace(/\[([^\]\n[]+)\]\[[^\]\n[]*\]/g, "$1")
     // Drop reference-style link definitions.
-    .replace(/^\s*\[[^\]]+\]:\s+\S+.*$/gm, " ")
+    .replace(/^[ \t]*\[[^\]\n[]+\]:[ \t]+\S[^\n]*$/gm, " ")
     // Strip remaining HTML tags.
-    .replace(/<[^>]+>/g, " ")
+    .replace(/<[^<>]+>/g, " ")
     // Strip Markdown heading/quote/list/table/rule markers and inline emphasis.
-    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
-    .replace(/^\s{0,3}>\s?/gm, "")
-    .replace(/^\s*([-*_])\1{2,}\s*$/gm, " ")
-    .replace(/^\s*[-*+]\s+/gm, "")
-    .replace(/^\s*\d+\.\s+/gm, "")
+    // Use [ \t] instead of \s on line-anchored patterns so matching never
+    // crosses newlines.
+    .replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]{0,3}>[ \t]?/gm, "")
+    .replace(/^[ \t]*([-*_])\1{2,}[ \t]*$/gm, " ")
+    .replace(/^[ \t]*[-*+][ \t]+/gm, "")
+    .replace(/^[ \t]*\d+\.[ \t]+/gm, "")
     .replace(/[`*_~|]/g, "")
     // Decode the few HTML entities commonly found in Markdown prose in a
     // single pass so sequences like `&amp;lt;` are never double-unescaped.
@@ -176,7 +255,7 @@ function absolutizeUrl(
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith("/")) {
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
     return origin ? `${origin}${trimmed}` : trimmed;
   }
   try {
@@ -654,6 +733,7 @@ export function resolveSsrSeo(input: SsrSeoInput): SsrSeoResult {
 
   if (noIndexSite) {
     robots = "noindex, nofollow";
+    canonical = null;
   }
 
   const fullTitle = pageTitle ? `${pageTitle} · ${siteName}` : siteName;

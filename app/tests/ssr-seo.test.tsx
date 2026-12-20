@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { render } from "../src/web/entry-server";
 import type { ApiFetcher } from "../src/web/lib/api";
 import { markdownToExcerpt } from "../src/web/lib/seo";
+import { buildSearchIndex } from "../vite/searchIndex";
 
 const TEMPLATE = readFileSync(
   join(import.meta.dir, "..", "index.html"),
@@ -104,6 +105,43 @@ describe("markdownToExcerpt", () => {
     const cutZh = markdownToExcerpt(longZh, 20);
     expect(cutZh.length).toBeLessThanOrEqual(20);
     expect(cutZh.endsWith("…")).toBe(true);
+  });
+
+  test("handles self-closing tags and stays linear on 64 KiB adversarial inputs", () => {
+    expect(markdownToExcerpt("<svg />Keep this prose<svg><path /></svg>")).toBe(
+      "Keep this prose",
+    );
+
+    const adversarial = [
+      "\n".repeat(60_000),
+      " \t\n".repeat(20_000),
+      "![".repeat(30_000),
+      "[a".repeat(30_000),
+      "![a](".repeat(12_000),
+      "<a".repeat(30_000),
+      "<!--".repeat(15_000),
+      "<svg ".repeat(12_000),
+    ];
+    const start = performance.now();
+    for (const sample of adversarial) {
+      expect(markdownToExcerpt(sample)).toBeTypeOf("string");
+    }
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+});
+
+describe("command palette search index", () => {
+  test("indexes /admin/settings/general cards including searchIndexing", () => {
+    const appRoot = join(import.meta.dir, "..");
+    const general = buildSearchIndex(appRoot).find(
+      (page) => page.path === "/admin/settings/general",
+    );
+    expect(general).toBeDefined();
+    const siteCard = general?.cards.find((c) => c.id === "admin.cardSite");
+    expect(siteCard?.keywords).toContain("admin.searchIndexing");
+    expect(general?.cards.some((c) => c.id === "admin.cardAdvanced")).toBe(
+      true,
+    );
   });
 });
 
@@ -566,6 +604,7 @@ describe("SSR SEO metadata and HTTP statuses", () => {
     expect(noIndexRes.body).toContain(
       '<meta name="robots" content="noindex, nofollow" />',
     );
+    expect(noIndexRes.body).not.toContain('rel="canonical"');
     expect(extractJsonLd(noIndexRes.body)).toBeNull();
 
     const runtimeNoIndexRes = await render(
@@ -585,7 +624,32 @@ describe("SSR SEO metadata and HTTP statuses", () => {
     expect(runtimeNoIndexRes.body).toContain(
       '<meta name="robots" content="noindex, nofollow" />',
     );
+    expect(runtimeNoIndexRes.body).not.toContain('rel="canonical"');
     expect(extractAllJsonLd(runtimeNoIndexRes.body)).toEqual([]);
+
+    // Protocol-relative site icons must be rejected instead of producing //host URLs.
+    const badIconRes = await render(
+      new Request("https://prism.example/login"),
+      {
+        template: TEMPLATE,
+        canonicalOrigin: "https://prism.example",
+        prefetched: [
+          {
+            queryKey: ["site"],
+            data: { ...BASE_SITE, site_icon_url: "//evil.example/icon.png" },
+          },
+        ],
+        fetcher: makeFetcher({}),
+      },
+    );
+    const badIconHead = badIconRes.body.slice(
+      0,
+      badIconRes.body.indexOf("</head>"),
+    );
+    expect(badIconHead).not.toContain("evil.example");
+    expect(badIconHead).toContain(
+      '<link rel="icon" type="image/svg+xml" href="/ic_fluent_lock_shield_48_color.svg" />',
+    );
 
     const zhRes = await render(new Request("https://prism.example/login"), {
       template: TEMPLATE,

@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { Hono } from "hono";
+import adminRoutes from "../src/worker/routes/admin";
+import assetsRoutes from "../src/worker/routes/assets";
+import proxyRoutes from "../src/worker/routes/proxy";
+import publicRoutes from "../src/worker/routes/public";
 import seoRoutes, { createSeoRoutes } from "../src/worker/routes/seo";
+import { SESSION_COOKIE } from "../src/worker/lib/cookies";
+import { signJWT } from "../src/worker/lib/jwt";
 import {
   ADMIN_CONFIG_KEYS,
   prepareConfigUpdates,
@@ -129,6 +135,188 @@ describe("SEO worker routes", () => {
     );
     expect(faviconRes.status).toBe(302);
     expect(faviconRes.headers.get("X-Robots-Tag")).toBe("noindex");
+  });
+
+  test("disabled search indexing short-circuits sitemap queries without scanning legal/users/teams", async () => {
+    setConfig("initialized", true);
+    setConfig("enable_public_profiles", true);
+    setConfig("disable_search_indexing", true);
+
+    const executedSql: string[] = [];
+    const trackedDb = {
+      ...db,
+      prepare(sql: string) {
+        executedSql.push(sql);
+        return db.prepare(sql);
+      },
+    } as unknown as D1Database;
+
+    for (const path of ["/sitemap.xml", "/sitemap-1.xml"]) {
+      executedSql.length = 0;
+      const res = await app.fetch(
+        new Request(`https://prism.example${path}`),
+        testEnv({ DB: trackedDb }),
+        executionCtx,
+      );
+      expect(res.status).toBe(404);
+      expect(res.headers.get("X-Robots-Tag")).toBe("noindex");
+      expect(
+        executedSql.some((s) => /legal_documents|users|teams/i.test(s)),
+      ).toBe(false);
+    }
+  });
+
+  test("runtime disable_search_indexing adds X-Robots-Tag to public GPG, assets, and image proxy responses", async () => {
+    setConfig("initialized", true);
+    setConfig("avatar_proxy_cache_mode", "d1");
+
+    // Seed GPG key, cached proxy image, and mock R2 object.
+    sqlite
+      .prepare(
+        `INSERT INTO users
+         (id, email, username, display_name, role, kind, is_active, profile_is_public, created_at, updated_at)
+         VALUES ('u1', 'a@example.com', 'alice', 'Alice', 'user', 'user', 1, 1, 1700000000, 1700000000)`,
+      )
+      .run();
+    sqlite
+      .prepare(
+        `INSERT INTO user_gpg_keys (id, user_id, fingerprint, key_id, name, public_key, created_at)
+         VALUES ('k1', 'u1', 'FP1', 'KEY1', 'Main', '-----BEGIN PGP PUBLIC KEY BLOCK-----\nTEST\n-----END PGP PUBLIC KEY BLOCK-----', 1700000000)`,
+      )
+      .run();
+    const imgId = "0123456789abcdef0123456789abcdef";
+    sqlite
+      .prepare(
+        `INSERT INTO image_proxy_mappings (id, url, created_by, created_at)
+         VALUES (?, 'https://cdn.example/a.png', NULL, 1700000000)`,
+      )
+      .run(imgId);
+    const pngBytes = new Uint8Array([137, 80, 78, 71]);
+    sqlite
+      .prepare(
+        `INSERT INTO avatar_proxy_cache (mapping_id, content_type, body, size_bytes, expires_at, created_at)
+         VALUES (?, 'image/png', ?, ?, ?, 1700000000)`,
+      )
+      .run(
+        imgId,
+        pngBytes,
+        pngBytes.byteLength,
+        Math.floor(Date.now() / 1000) + 3600,
+      );
+
+    const mockR2 = {
+      async get(key: string) {
+        if (key !== "logo.png") return null;
+        return {
+          body: new ReadableStream({
+            start(controller) {
+              controller.enqueue(pngBytes);
+              controller.close();
+            },
+          }),
+          writeHttpMetadata(headers: Headers) {
+            headers.set("Content-Type", "image/png");
+          },
+        };
+      },
+    } as unknown as R2Bucket;
+
+    const combined = new Hono<{ Bindings: Env }>();
+    combined.route("/api/assets", assetsRoutes);
+    combined.route("/api/proxy/image", proxyRoutes);
+    combined.route("/", publicRoutes);
+
+    const env = testEnv({ R2_ASSETS: mockR2 });
+
+    // Indexing allowed: none of these emit X-Robots-Tag: noindex.
+    setConfig("disable_search_indexing", false);
+    for (const path of [
+      "/users/alice.gpg",
+      "/api/assets/logo.png",
+      `/api/proxy/image/${imgId}`,
+    ]) {
+      const res = await combined.fetch(
+        new Request(`https://prism.example${path}`),
+        env,
+        executionCtx,
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers.get("X-Robots-Tag")).toBeNull();
+    }
+
+    // Indexing disabled: all three emit X-Robots-Tag: noindex.
+    setConfig("disable_search_indexing", true);
+    for (const path of [
+      "/users/alice.gpg",
+      "/api/assets/logo.png",
+      `/api/proxy/image/${imgId}`,
+    ]) {
+      const res = await combined.fetch(
+        new Request(`https://prism.example${path}`),
+        env,
+        executionCtx,
+      );
+      expect(res.status).toBe(200);
+      expect(res.headers.get("X-Robots-Tag")).toBe("noindex");
+    }
+  });
+
+  test("GET /api/admin/config reports noindex_enforced_by_env accurately", async () => {
+    sqlite.exec(`
+      INSERT INTO users (id, username, email, role, created_at, updated_at)
+        VALUES ('admin', 'admin', 'admin@example.com', 'admin', 0, 0);
+      INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at)
+        VALUES ('s1', 'admin', 'h', 9999999999, 0);
+    `);
+    const jwtSecret = "test-jwt-secret-seo";
+    const kvSessions = new MemoryKv();
+    await kvSessions.put("system:jwt_secret", jwtSecret);
+    const jwt = await signJWT(
+      {
+        sub: "admin",
+        role: "admin",
+        sessionId: "s1",
+        email: "admin@example.com",
+        username: "admin",
+        display_name: "admin",
+        avatar_url: null,
+      },
+      jwtSecret,
+      3600,
+    );
+
+    const adminApp = new Hono<{ Bindings: Env }>();
+    adminApp.route("/api/admin", adminRoutes);
+
+    const req = () =>
+      new Request("https://prism.example/api/admin/config", {
+        headers: { Cookie: `${SESSION_COOKIE}=${jwt}` },
+      });
+
+    const offRes = await adminApp.fetch(
+      req(),
+      testEnv({ KV_SESSIONS: kvSessions as unknown as KVNamespace }),
+      executionCtx,
+    );
+    expect(offRes.status).toBe(200);
+    expect(
+      ((await offRes.json()) as { noindex_enforced_by_env: boolean })
+        .noindex_enforced_by_env,
+    ).toBe(false);
+
+    const onRes = await adminApp.fetch(
+      req(),
+      testEnv({
+        KV_SESSIONS: kvSessions as unknown as KVNamespace,
+        NOINDEX: "true",
+      }),
+      executionCtx,
+    );
+    expect(onRes.status).toBe(200);
+    expect(
+      ((await onRes.json()) as { noindex_enforced_by_env: boolean })
+        .noindex_enforced_by_env,
+    ).toBe(true);
   });
 
   test("admin config validation accepts boolean disable_search_indexing and rejects non-booleans", async () => {

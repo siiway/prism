@@ -35,7 +35,7 @@ async function loadSitemapContext(
   const config = await getConfig(db);
   const baseEntries: SitemapEntry[] = [];
 
-  if (!config.initialized || !origin) {
+  if (!config.initialized || !origin || config.disable_search_indexing) {
     return {
       origin,
       config,
