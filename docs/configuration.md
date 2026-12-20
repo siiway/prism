@@ -101,7 +101,10 @@ team join, invite registration and step-up 2FA.
 Provider names: `turnstile`, `hcaptcha`, `recaptcha`, `geetest` and `cap`
 ([Cap](https://trycap.dev)). Because visitors may switch to any enabled
 alternate provider, avoid listing a weaker provider as an alternate when you
-rely on a stricter one.
+rely on a stricter one. In embedded Cap mode, `/api/auth/cap/challenge` is
+rate-limited to 30 requests/min per IP and `/api/auth/cap/redeem` to 60
+requests/min per IP; `/api/auth/register` is limited to 5 requests per 5
+minutes per IP (all using `ipv6_rate_limit_prefix`).
 
 ### Turnstile and Mainland China
 

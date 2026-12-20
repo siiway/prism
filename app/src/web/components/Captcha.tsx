@@ -432,6 +432,11 @@ function ProviderWidget({
           onErrorRef.current?.(tRef.current("captcha.capFailed")),
         );
         containerRef.current.appendChild(el);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          onErrorRef.current?.(tRef.current("captcha.capFailed"));
+        }
       });
 
     return () => {

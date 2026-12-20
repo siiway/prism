@@ -188,16 +188,30 @@ function makeAuthApp() {
 
 describe("embedded Cap hardening", () => {
   test("enables blockAutomatedBrowsers and string obfuscation by default and rejects bots", async () => {
-    const ch = (await issueCapChallenge(env, {
-      protocol: "sha256",
-      challengeCount: 2,
-      challengeDifficulty: 1,
-      hashwxChallengeCount: 4,
-      hashwxDifficulty: 1_000_000,
-      rswT: 75_000,
-      instrumentation: true,
-      blockAutomatedBrowsers: true,
-    })) as Format1ChallengeResult;
+    // Only enable Cap (and lower PoW work for fast tests); leave cap_mode,
+    // cap_protocol, cap_instrumentation, and cap_block_automated_browsers at
+    // their production defaults and exercise the HTTP routes end-to-end.
+    await setConfigValues(env.DB, {
+      captcha_providers: ["cap"],
+      cap_challenge_count: 2,
+      cap_challenge_difficulty: 1,
+    });
+    const app = makeAuthApp();
+    const headers = {
+      "Content-Type": "application/json",
+      "CF-Connecting-IP": "198.51.100.10",
+    };
+
+    const chRes = await app.fetch(
+      new Request("https://prism.example/api/auth/cap/challenge", {
+        method: "POST",
+        headers,
+      }),
+      env,
+      executionCtx,
+    );
+    expect(chRes.status).toBe(200);
+    const ch = (await chRes.json()) as Format1ChallengeResult;
 
     expect(ch.instrumentation).toBeTruthy();
     const inflated = inflateRawSync(
@@ -211,9 +225,26 @@ describe("embedded Cap hardening", () => {
     expect(blockAutomatedBrowsers).toBe(true);
 
     const solutions = await solveSha256Format1(ch);
+    const postRedeem = async (body: Record<string, unknown>) => {
+      const res = await app.fetch(
+        new Request("https://prism.example/api/auth/cap/redeem", {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+        }),
+        env,
+        executionCtx,
+      );
+      expect(res.status).toBe(200);
+      return (await res.json()) as {
+        success: boolean;
+        token?: string;
+        expires?: number;
+      };
+    };
 
     // 1. Omitting the browser probe `p` must fail (pure HTTP solver).
-    const missingProbe = await redeemCapChallenge(env, {
+    const missingProbe = await postRedeem({
       token: ch.token,
       solutions,
       instr: { i: id, state },
@@ -221,7 +252,7 @@ describe("embedded Cap hardening", () => {
     expect(missingProbe.success).toBe(false);
 
     // 2. Headless / WebDriver probe must fail.
-    const headlessProbe = await redeemCapChallenge(env, {
+    const headlessProbe = await postRedeem({
       token: ch.token,
       solutions,
       instr: {
@@ -238,7 +269,7 @@ describe("embedded Cap hardening", () => {
     expect(headlessProbe.success).toBe(false);
 
     // 3. Realistic browser probe succeeds and yields a single-use token.
-    const ok = await redeemCapChallenge(env, {
+    const ok = await postRedeem({
       token: ch.token,
       solutions,
       instr: {
@@ -249,7 +280,8 @@ describe("embedded Cap hardening", () => {
       },
     });
     expect(ok.success).toBe(true);
-    if (!ok.success) return;
+    expect(ok.token).toBeTruthy();
+    if (!ok.token) return;
 
     // Seed expired replay rows so the cleanup trigger runs alongside the claim.
     const now = Math.floor(Date.now() / 1000);
@@ -328,7 +360,8 @@ describe("embedded Cap hardening", () => {
       "instrumentation",
     ]);
     // Keypair is stored under its own KV key, separate from OIDC RSA keys.
-    expect(await kvSessions.get("system:cap_rsw_keypair")).toBeTruthy();
+    const persistedKeypair = await kvSessions.get("system:cap_rsw_keypair");
+    expect(persistedKeypair).toBeTruthy();
     expect(await kvSessions.get("system:rsa_keypair")).toBeNull();
 
     const rsw = ch.challenges[0].payload as { N: string; x: string; t: number };
@@ -365,6 +398,56 @@ describe("embedded Cap hardening", () => {
 
     const ext = { apiEndpoint: "", siteKey: "", secretKey: "" };
     expect(await verifyCapToken(env, ok.token, "embedded", ext)).toBe(true);
+
+    // Evict the in-memory RSW keypair cache by issuing a challenge against a
+    // separate KV store, then issue a second challenge against the original KV
+    // store to verify the cold KV read + deserialization path reuses the exact
+    // persisted modulus without overwriting KV.
+    const otherKv = new MemoryKv({ "system:jwt_secret": JWT_SECRET });
+    const otherEnv = {
+      ...env,
+      KV_SESSIONS: otherKv as unknown as KVNamespace,
+    } as Env;
+    const otherCh = (await issueCapChallenge(otherEnv, {
+      protocol: "rsw",
+      challengeCount: 50,
+      challengeDifficulty: 4,
+      hashwxChallengeCount: 4,
+      hashwxDifficulty: 1_000_000,
+      rswT: 1_000,
+      instrumentation: false,
+      blockAutomatedBrowsers: true,
+    })) as Format2ChallengeResult;
+    const otherN = (otherCh.challenges[0].payload as { N: string }).N;
+    expect(otherN).not.toBe(rsw.N);
+
+    const reloadedCh = (await issueCapChallenge(env, {
+      protocol: "rsw",
+      challengeCount: 50,
+      challengeDifficulty: 4,
+      hashwxChallengeCount: 4,
+      hashwxDifficulty: 1_000_000,
+      rswT: 1_000,
+      instrumentation: false,
+      blockAutomatedBrowsers: true,
+    })) as Format2ChallengeResult;
+    const reloadedRsw = reloadedCh.challenges[0].payload as {
+      N: string;
+      x: string;
+      t: number;
+    };
+    expect(reloadedRsw.N).toBe(rsw.N);
+    expect(await kvSessions.get("system:cap_rsw_keypair")).toBe(
+      persistedKeypair,
+    );
+
+    let y2 = BigInt(`0x${reloadedRsw.x}`);
+    for (let i = 0; i < reloadedRsw.t; i++) y2 = (y2 * y2) % N;
+    const reloadedOk = await redeemCapChallenge(env, {
+      token: reloadedCh.token,
+      solutions: [{ y: y2.toString(16) }],
+    });
+    expect(reloadedOk.success).toBe(true);
   });
 
   test("rate limits /cap/challenge, /cap/redeem, and /register per IP", async () => {
@@ -381,8 +464,12 @@ describe("embedded Cap hardening", () => {
       "Content-Type": "application/json",
       "CF-Connecting-IP": "198.51.100.42",
     };
+    const otherIpHeaders = {
+      "Content-Type": "application/json",
+      "CF-Connecting-IP": "198.51.100.99",
+    };
 
-    // /cap/challenge: 30 allowed per 60s, 31st is 429.
+    // /cap/challenge: 30 allowed per 60s, 31st is 429; another IP is unaffected.
     for (let i = 0; i < 30; i++) {
       const res = await app.fetch(
         new Request("https://prism.example/api/auth/cap/challenge", {
@@ -403,8 +490,17 @@ describe("embedded Cap hardening", () => {
       executionCtx,
     );
     expect(blockedChallenge.status).toBe(429);
+    const otherIpChallenge = await app.fetch(
+      new Request("https://prism.example/api/auth/cap/challenge", {
+        method: "POST",
+        headers: otherIpHeaders,
+      }),
+      env,
+      executionCtx,
+    );
+    expect(otherIpChallenge.status).toBe(200);
 
-    // /cap/redeem: 60 allowed per 60s, 61st is 429.
+    // /cap/redeem: 60 allowed per 60s, 61st is 429; another IP is unaffected.
     for (let i = 0; i < 60; i++) {
       const res = await app.fetch(
         new Request("https://prism.example/api/auth/cap/redeem", {
@@ -427,8 +523,18 @@ describe("embedded Cap hardening", () => {
       executionCtx,
     );
     expect(blockedRedeem.status).toBe(429);
+    const otherIpRedeem = await app.fetch(
+      new Request("https://prism.example/api/auth/cap/redeem", {
+        method: "POST",
+        headers: otherIpHeaders,
+        body: JSON.stringify({ token: "bad", solutions: [] }),
+      }),
+      env,
+      executionCtx,
+    );
+    expect(otherIpRedeem.status).toBe(200);
 
-    // /register: 5 allowed per 300s, 6th is 429.
+    // /register: 5 allowed per 300s, 6th is 429; another IP is unaffected.
     for (let i = 0; i < 5; i++) {
       const res = await app.fetch(
         new Request("https://prism.example/api/auth/register", {
@@ -459,6 +565,20 @@ describe("embedded Cap hardening", () => {
       executionCtx,
     );
     expect(blockedRegister.status).toBe(429);
+    const otherIpRegister = await app.fetch(
+      new Request("https://prism.example/api/auth/register", {
+        method: "POST",
+        headers: otherIpHeaders,
+        body: JSON.stringify({
+          email: "u6@example.com",
+          username: "user6",
+          password: "password1234",
+        }),
+      }),
+      env,
+      executionCtx,
+    );
+    expect(otherIpRegister.status).toBe(400);
   });
 
   test("captchaRefusal fails closed on unrecognised provider values", async () => {

@@ -83,7 +83,7 @@ Prism 运行一组有序的提供商。第一个是默认项；其余是备用�
 | `cap_instrumentation`            | boolean  | `true`       | Cap 的反自动化脚本（内嵌模式）                                      |
 | `cap_block_automated_browsers`   | boolean  | `true`       | 拦截被 Cap 探测标记的无头/自动化浏览器                              |
 
-提供商名称：`turnstile`、`hcaptcha`、`recaptcha`、`geetest` 和 `cap`（[Cap](https://trycap.dev)）。由于访客可以切换到任意已启用的备用提供商，如果你依赖更严格的验证方式，请避免把较弱的提供商设为备用项。
+提供商名称：`turnstile`、`hcaptcha`、`recaptcha`、`geetest` 和 `cap`（[Cap](https://trycap.dev)）。由于访客可以切换到任意已启用的备用提供商，如果你依赖更严格的验证方式，请避免把较弱的提供商设为备用项。内嵌 Cap 模式下，`/api/auth/cap/challenge` 按 IP 限流为每分钟 30 次、`/api/auth/cap/redeem` 为每分钟 60 次；`/api/auth/register` 为每 5 分钟 5 次（均按 `ipv6_rate_limit_prefix` 归一化）。
 
 ### Turnstile 与中国大陆
 
