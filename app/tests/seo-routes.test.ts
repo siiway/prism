@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { Hono } from "hono";
-import seoRoutes from "../src/worker/routes/seo";
+import seoRoutes, { createSeoRoutes } from "../src/worker/routes/seo";
 import {
   buildRobotsTxt,
   buildSitemapXml,
@@ -235,6 +235,74 @@ describe("SEO worker routes", () => {
     expect(xml).not.toContain("/register");
     expect(xml).not.toContain("/u/alice");
     expect(xml).not.toContain("/t/team_1");
+  });
+
+  test("GET /sitemap.xml switches to a paginated sitemap index when URLs exceed the per-file cap", async () => {
+    setConfig("initialized", true);
+    setConfig("allow_registration", true);
+    setConfig("invite_only", false);
+    setConfig("enable_public_profiles", true);
+
+    const insertUser = sqlite.prepare(
+      `INSERT INTO users
+       (id, email, username, display_name, role, kind, is_active, profile_is_public, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'user', 'user', 1, 1, 1700000000, 1700000000)`,
+    );
+    insertUser.run("u1", "a@example.com", "alice", "Alice");
+    insertUser.run("u2", "b@example.com", "bob", "Bob");
+    sqlite
+      .prepare(
+        `INSERT INTO teams
+         (id, name, description, profile_is_public, created_at, updated_at)
+         VALUES ('team_1', 'Acme', '', 1, 1700000000, 1700000000)`,
+      )
+      .run();
+
+    // 5 total URLs (/login, /register, /u/alice, /u/bob, /t/team_1) with cap 2 => 3 pages.
+    const pagedApp = new Hono<{ Bindings: Env }>();
+    pagedApp.route("/", createSeoRoutes({ maxSitemapUrls: 2 }));
+
+    const indexRes = await pagedApp.fetch(
+      new Request("https://prism.example/sitemap.xml"),
+      testEnv(),
+      executionCtx,
+    );
+    expect(indexRes.status).toBe(200);
+    const indexXml = await indexRes.text();
+    expect(indexXml).toContain("<sitemapindex");
+    expect(indexXml).toContain(
+      "<loc>https://prism.example/sitemap-1.xml</loc>",
+    );
+    expect(indexXml).toContain(
+      "<loc>https://prism.example/sitemap-2.xml</loc>",
+    );
+    expect(indexXml).toContain(
+      "<loc>https://prism.example/sitemap-3.xml</loc>",
+    );
+
+    const pages = await Promise.all(
+      [1, 2, 3].map(async (n) => {
+        const res = await pagedApp.fetch(
+          new Request(`https://prism.example/sitemap-${n}.xml`),
+          testEnv(),
+          executionCtx,
+        );
+        expect(res.status).toBe(200);
+        return res.text();
+      }),
+    );
+    expect(pages[0]).toContain("<loc>https://prism.example/login</loc>");
+    expect(pages[0]).toContain("<loc>https://prism.example/register</loc>");
+    expect(pages[1]).toContain("<loc>https://prism.example/u/alice</loc>");
+    expect(pages[1]).toContain("<loc>https://prism.example/u/bob</loc>");
+    expect(pages[2]).toContain("<loc>https://prism.example/t/team_1</loc>");
+
+    const oobRes = await pagedApp.fetch(
+      new Request("https://prism.example/sitemap-4.xml"),
+      testEnv(),
+      executionCtx,
+    );
+    expect(oobRes.status).toBe(404);
   });
 
   test("GET /favicon.ico redirects to default icon or configured site_icon_url", async () => {

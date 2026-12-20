@@ -149,3 +149,20 @@ export function buildSitemapXml(entries: readonly SitemapEntry[]): string {
   lines.push("</urlset>");
   return `${lines.join("\n")}\n`;
 }
+
+/** Render a standard sitemaps.org sitemap index pointing to paginated files. */
+export function buildSitemapIndexXml(locs: readonly string[]): string {
+  const lines = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+  ];
+
+  for (const loc of locs) {
+    lines.push("  <sitemap>");
+    lines.push(`    <loc>${escapeXml(loc)}</loc>`);
+    lines.push("  </sitemap>");
+  }
+
+  lines.push("</sitemapindex>");
+  return `${lines.join("\n")}\n`;
+}
