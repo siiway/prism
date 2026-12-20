@@ -330,8 +330,8 @@ settings:
 - `/sitemap.xml` lists `/login`, `/register` (when open without invites),
   published `/privacy` and `/terms` pages, and opted-in public user and team
   profiles when `enable_public_profiles` is on.
-- Authenticated app pages, OAuth/SAML protocol endpoints, invite links,
-  unpublished legal pages, and error/not-found pages are marked `noindex` (and
-  disallowed in `/robots.txt`).
+- Authenticated app routes, OAuth/SAML protocol endpoints, and invite links are
+  disallowed in `/robots.txt` and marked `noindex`; unpublished legal pages and
+  error/not-found pages carry `noindex` metadata.
 - Set `NOINDEX="true"` on staging or preview deployments to block indexing
   across the entire site.

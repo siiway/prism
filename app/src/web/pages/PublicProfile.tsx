@@ -149,7 +149,7 @@ export function PublicProfile() {
     return () => setDocumentPageTitle(null);
   }, [pageTitle]);
 
-  if (!data)
+  if (loaderError || !data)
     return <PublicPageFallback error={effectiveError} ns="publicProfile" />;
 
   const p = data.profile;

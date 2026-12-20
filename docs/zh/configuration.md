@@ -286,5 +286,5 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 Prism 会根据 `APP_URL` 与站点设置自动提供 `/robots.txt`、`/sitemap.xml` 以及按页面生成的元数据（Open Graph、Twitter Cards、canonical URL 与 JSON-LD）：
 
 - `/sitemap.xml` 会列出 `/login`、`/register`（开放注册且非仅邀请时）、已发布的 `/privacy` 与 `/terms` 页面，以及在 `enable_public_profiles` 开启时主动公开的用户和团队资料页。
-- 登录后页面、OAuth/SAML 协议端点、邀请链接、未发布的法律页面以及错误或不存在的页面会标记为 `noindex`（并在 `/robots.txt` 中禁止抓取）。
+- 登录后路由、OAuth/SAML 协议端点与邀请链接会在 `/robots.txt` 中禁止抓取并标记为 `noindex`；未发布的法律页面以及错误或不存在的页面也会输出 `noindex` 元数据。
 - 在预发布或预览部署中设置 `NOINDEX="true"` 即可全局阻止索引。

@@ -108,7 +108,7 @@ describe("SEO worker routes", () => {
     setConfig("invite_only", false);
     setConfig("enable_public_profiles", true);
 
-    // Legal docs: privacy published, terms empty (unpublished)
+    // Legal docs: privacy published, terms whitespace-only (unpublished)
     sqlite
       .prepare(
         "INSERT INTO legal_documents (slug, content, updated_at, updated_by) VALUES (?, ?, ?, NULL)",
@@ -118,7 +118,7 @@ describe("SEO worker routes", () => {
       .prepare(
         "INSERT INTO legal_documents (slug, content, updated_at, updated_by) VALUES (?, ?, ?, NULL)",
       )
-      .run("terms", "", 1730000200);
+      .run("terms", "   \n\t  ", 1730000200);
 
     // Users: alice (public active), bob (private), carol (inactive), team_synth (team kind)
     const insertUser = sqlite.prepare(

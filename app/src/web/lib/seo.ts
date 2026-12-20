@@ -17,6 +17,15 @@ import {
 const DEFAULT_SITE_NAME = "Prism";
 const DEFAULT_ICON_PATH = "/ic_fluent_lock_shield_48_color.svg";
 const DEFAULT_EXCERPT_LEN = 160;
+const HTML_ENTITIES: Record<string, string> = {
+  nbsp: " ",
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  "#39": "'",
+};
 
 /** Returned by public resource route loaders so SSR can emit real 404/410
  *  status codes and the client can hydrate the same fallback without a flash
@@ -100,13 +109,12 @@ export function markdownToExcerpt(
     .replace(/^\s*[-*+]\s+/gm, "")
     .replace(/^\s*\d+\.\s+/gm, "")
     .replace(/[`*_~|]/g, "")
-    // Decode the few HTML entities commonly found in Markdown prose.
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'");
+    // Decode the few HTML entities commonly found in Markdown prose in a
+    // single pass so sequences like `&amp;lt;` are never double-unescaped.
+    .replace(
+      /&(nbsp|amp|lt|gt|quot|apos|#39);/gi,
+      (match, entity: string) => HTML_ENTITIES[entity.toLowerCase()] ?? match,
+    );
 
   return truncateText(text, maxLength);
 }
@@ -310,6 +318,7 @@ export function resolveSsrSeo(input: SsrSeoInput): SsrSeoResult {
         : errorStatusFromQuery(queryClient, queryKey, loaderResult);
       if (data?.profile) {
         const p = data.profile;
+        const isPublic = p.is_public !== false;
         const label = formatProfileTitle(p.display_name, p.username);
         const readmeExcerpt = p.readme
           ? markdownToExcerpt(p.readme, DEFAULT_EXCERPT_LEN)
@@ -327,18 +336,19 @@ export function resolveSsrSeo(input: SsrSeoInput): SsrSeoResult {
                 username: p.username,
                 siteName,
               }));
-        canonical = origin
+        const profileUrl = origin
           ? `${origin}/u/${encodeURIComponent(p.username)}`
           : null;
+        canonical = isPublic ? profileUrl : null;
         ogUrl = canonical;
         ogType = "profile";
         profileUsername = p.username;
         const avatarAbs = absolutizeUrl(p.avatar_url, origin);
         ogImage = avatarAbs ?? siteImageUrl;
         ogImageAlt = p.display_name || `@${p.username}`;
-        robots = "index, follow";
+        robots = isPublic ? "index, follow" : "noindex, nofollow";
 
-        if (canonical) {
+        if (isPublic && canonical) {
           const sameAs = (p.domains ?? []).map((d) => `https://${d.domain}`);
           const memberOf = (p.joined_teams ?? []).map((team) => ({
             "@type": "Organization",
@@ -394,22 +404,24 @@ export function resolveSsrSeo(input: SsrSeoInput): SsrSeoResult {
         : errorStatusFromQuery(queryClient, queryKey, loaderResult);
       if (data?.team) {
         const team = data.team;
+        const isPublic = team.is_public !== false;
         const teamDesc = team.description?.trim()
           ? truncateText(team.description, DEFAULT_EXCERPT_LEN)
           : "";
         pageTitle = team.name;
         description =
           teamDesc || t("seo.teamProfileDesc", { name: team.name, siteName });
-        canonical = origin
+        const teamUrl = origin
           ? `${origin}/t/${encodeURIComponent(team.id)}`
           : null;
+        canonical = isPublic ? teamUrl : null;
         ogUrl = canonical;
         const avatarAbs = absolutizeUrl(team.avatar_url, origin);
         ogImage = avatarAbs ?? siteImageUrl;
         ogImageAlt = team.name;
-        robots = "index, follow";
+        robots = isPublic ? "index, follow" : "noindex, nofollow";
 
-        if (canonical) {
+        if (isPublic && canonical) {
           const sameAs = (team.domains ?? []).map((d) => `https://${d.domain}`);
           const subOrganization = (team.sub_teams ?? []).map((sub) => ({
             "@type": "Organization",

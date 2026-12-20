@@ -49,12 +49,15 @@ app.get("/sitemap.xml", async (c) => {
 
     const legalDocs = await readWithFallback(async () => {
       const { results } = await c.env.DB.prepare(
-        "SELECT slug, updated_at FROM legal_documents WHERE content != '' ORDER BY slug ASC",
-      ).all<{ slug: string; updated_at: number }>();
+        "SELECT slug, content, updated_at FROM legal_documents WHERE content != '' ORDER BY slug ASC",
+      ).all<{ slug: string; content: string; updated_at: number }>();
       return results;
     }, []);
     for (const doc of legalDocs) {
-      if (doc.slug === "privacy" || doc.slug === "terms") {
+      if (
+        (doc.slug === "privacy" || doc.slug === "terms") &&
+        doc.content.trim().length > 0
+      ) {
         entries.push({
           loc: `${origin}/${doc.slug}`,
           lastmod: doc.updated_at,

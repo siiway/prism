@@ -92,6 +92,9 @@ async function prefetchPublicResource(
     ctx.qc
       .fetchQuery({ queryKey, queryFn, retry: false })
       .catch((err: unknown) => {
+        // Drop any stale cached data so a newly private/deleted resource
+        // renders its not-found fallback instead of stale content.
+        ctx.qc.removeQueries({ queryKey, exact: true });
         if (err instanceof ApiError) {
           result.errorStatus = err.status;
           result.errorCode = err.code;

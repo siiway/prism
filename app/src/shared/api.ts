@@ -267,6 +267,8 @@ export interface UserProfile {
 }
 
 export interface PublicUserProfile {
+  /** False only when the authenticated owner is previewing a private profile. */
+  is_public?: boolean;
   username: string;
   display_name: string | null;
   avatar_url: string | null;
@@ -564,6 +566,8 @@ export interface SubTeamListItem {
 }
 
 export interface PublicTeamProfile {
+  /** False when a member is previewing a private team or the team is dissolving. */
+  is_public?: boolean;
   id: string;
   name: string;
   description: string | null;

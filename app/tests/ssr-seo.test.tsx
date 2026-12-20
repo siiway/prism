@@ -81,6 +81,10 @@ describe("markdownToExcerpt", () => {
     expect(markdownToExcerpt(md)).toBe(
       "Hello World Building open tools at Acme & beyond.",
     );
+    // Single-pass decoding must not double-unescape `&amp;lt;` into `<`.
+    expect(markdownToExcerpt("Show &amp;lt;tag&amp;gt; literally")).toBe(
+      "Show &lt;tag&gt; literally",
+    );
   });
 
   test("truncates English on word boundaries and CJK at character limit", () => {
@@ -466,5 +470,82 @@ describe("SSR SEO metadata and HTTP statuses", () => {
     expect(zhRes.body).toContain(
       '<meta property="og:locale:alternate" content="en_US" />',
     );
+  });
+
+  test("private profile previews and dissolving teams are marked noindex without canonical or JSON-LD", async () => {
+    const privateUserRes = await render(
+      new Request("https://prism.example/u/alice"),
+      {
+        template: TEMPLATE,
+        canonicalOrigin: "https://prism.example",
+        prefetched: [{ queryKey: ["site"], data: BASE_SITE }],
+        fetcher: makeFetcher({
+          "/api/users/alice": {
+            body: {
+              profile: {
+                is_public: false,
+                username: "alice",
+                display_name: "Alice",
+                avatar_url: null,
+                unproxied_avatar_url: null,
+                email: null,
+                joined_at: 1700000000,
+                gpg_keys: null,
+                authorized_apps: null,
+                owned_apps: [],
+                domains: [],
+                joined_teams: null,
+                readme: null,
+                readme_updated_at: null,
+                readme_source: "manual",
+              },
+            },
+          },
+        }),
+      },
+    );
+    expect(privateUserRes.status).toBe(200);
+    expect(privateUserRes.body).toContain(
+      '<meta name="robots" content="noindex, nofollow" />',
+    );
+    expect(privateUserRes.body).not.toContain('rel="canonical"');
+    expect(extractJsonLd(privateUserRes.body)).toBeNull();
+
+    const dissolvingTeamRes = await render(
+      new Request("https://prism.example/t/team_42"),
+      {
+        template: TEMPLATE,
+        canonicalOrigin: "https://prism.example",
+        prefetched: [{ queryKey: ["site"], data: BASE_SITE }],
+        fetcher: makeFetcher({
+          "/api/public/teams/team_42": {
+            body: {
+              team: {
+                is_public: false,
+                id: "team_42",
+                name: "Dissolving Core",
+                description: null,
+                avatar_url: null,
+                unproxied_avatar_url: null,
+                created_at: 1700000000,
+                owner: null,
+                member_count: 1,
+                apps: [],
+                domains: [],
+                members: null,
+                sub_teams: null,
+                parent_team: null,
+              },
+            },
+          },
+        }),
+      },
+    );
+    expect(dissolvingTeamRes.status).toBe(200);
+    expect(dissolvingTeamRes.body).toContain(
+      '<meta name="robots" content="noindex, nofollow" />',
+    );
+    expect(dissolvingTeamRes.body).not.toContain('rel="canonical"');
+    expect(extractJsonLd(dissolvingTeamRes.body)).toBeNull();
   });
 });

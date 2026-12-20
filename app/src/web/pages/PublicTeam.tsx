@@ -126,7 +126,7 @@ export function PublicTeam() {
     return () => setDocumentPageTitle(null);
   }, [pageTitle]);
 
-  if (!data)
+  if (loaderError || !data)
     return <PublicPageFallback error={effectiveError} ns="publicTeam" />;
 
   const team = data.team;
