@@ -40,10 +40,9 @@ export default defineConfig({
   resolve: {
     // capjs-core (embedded Cap captcha) lazily `import()`s esbuild and
     // javascript-obfuscator for instrumentation obfuscation level >= 4. Those
-    // are Node-native and cannot run in the Worker. We pin the embedded Cap
-    // instrumentation to level <= 3, which never touches them, so aliasing
-    // both to an empty stub keeps them out of the bundle without losing any
-    // reachable functionality.
+    // are Node-native and cannot run in the Worker. Aliasing both to a
+    // throwing stub lets capjs-core's try/catch skip them cleanly while still
+    // running its pure-JS string-table obfuscation at level 4.
     alias: {
       esbuild: emptyStub,
       "javascript-obfuscator": emptyStub,

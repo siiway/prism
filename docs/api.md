@@ -103,8 +103,10 @@ The real response has more fields (feature switches and defaults).
 ```
 
 Include whichever bot-protection fields match the active captcha provider.
-`invite_token` is required in invite-only mode. **Response** — `{ "user": { ... } }`
-when registration also signs the user in (the session is in the cookie only).
+`invite_token` is required in invite-only mode. Rate-limited to 5 requests per
+5 minutes per IP (returns `429` with `too_many_requests`). **Response** —
+`{ "user": { ... } }` when registration also signs the user in (the session is
+in the cookie only).
 
 ### `POST /api/auth/login`
 
@@ -154,6 +156,15 @@ A link lasts 24 hours. It redirects to `/verify-email` with `status=success`,
 `wrong_account` or `invalid`. A link for an alternate address (`alt=1`)
 works only while the user is signed in to the account that added the address;
 otherwise it gives `wrong_account`.
+
+### Embedded Cap captcha
+
+Used by the Cap widget when `cap` is enabled in `embedded` mode:
+
+| Endpoint                       | Purpose                                                                                                          |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `POST /api/auth/cap/challenge` | Mint a challenge. Rate-limited to 30 requests per 60 seconds per IP (`429`)                                      |
+| `POST /api/auth/cap/redeem`    | Redeem solved challenges for a single-use `cap_token`. Rate-limited to 60 requests per 60 seconds per IP (`429`) |
 
 ## TOTP
 

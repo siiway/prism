@@ -16,6 +16,7 @@ export function NumberInput({
   unit,
   min,
   max,
+  wide,
   disabled,
 }: {
   label: string;
@@ -24,6 +25,7 @@ export function NumberInput({
   unit?: string;
   min?: number;
   max?: number;
+  wide?: boolean;
   disabled?: boolean;
 }) {
   const styles = useSettingsStyles();
@@ -31,7 +33,7 @@ export function NumberInput({
   return (
     <Input
       type="number"
-      className={styles.num}
+      className={wide ? styles.numWide : styles.num}
       aria-label={label}
       min={min}
       max={max}

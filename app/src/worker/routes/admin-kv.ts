@@ -90,6 +90,7 @@ const PROTECTED_KEYS = new Set([
   "system:jwt_secret",
   "system:rsa_keypair",
   "system:mldsa_keypair",
+  "system:cap_rsw_keypair",
 ]);
 
 function isProtected(key: string): boolean {

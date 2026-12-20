@@ -127,15 +127,19 @@ describe("atomic security state", () => {
       .run(now - 60, now - 1);
 
     for (let index = 0; index < 3; index++) {
-      await rateLimit(db, `cleanup-${index}`, 1, 60);
-      await claimReplayValue(
-        db,
-        "dpop",
-        "cleanup-principal",
-        `cleanup-${index}`,
-        now + 60,
-        now,
+      expect((await rateLimit(db, `cleanup-${index}`, 1, 60)).allowed).toBe(
+        true,
       );
+      expect(
+        await claimReplayValue(
+          db,
+          "dpop",
+          "cleanup-principal",
+          `cleanup-${index}`,
+          now + 60,
+          now,
+        ),
+      ).toBe(true);
     }
 
     expect(

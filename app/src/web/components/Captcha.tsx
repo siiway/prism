@@ -21,14 +21,13 @@ import type {
 // Self-hosted Cap solver assets. @cap.js/widget otherwise fetches these from
 // cdn.jsdelivr.net at solve time — an external CDN dependency that a strict CSP
 // (`connect-src`/`script-src`) blocks and that a self-hosted identity platform
-// should not have. The WASM (the common path) is emitted same-origin and
-// content-hashed by Vite. pako is only a fallback for browsers without
-// `DecompressionStream`. The widget loads it with a <script> tag and reads
-// `window.pako`, which needs pako's UMD build, and pako's exports map only
-// hands Vite the ESM one. So public/vendor holds a checked-in copy of
-// pako 3.0.1's dist/browser/pako_inflate.umd.min.js (see the Cap effect).
-import capWasmUrl from "@cap.js/wasm/browser/cap_wasm_bg.wasm?url";
-
+// should not have. The WASM files are imported lazily inside the client-only
+// effect (guarded by `import.meta.env.SSR`) so Vite emits them into the client
+// bundle without also registering them in the Worker's SSR asset manifest
+// (where hashwx.wasm is imported as a CompiledWasm module by capjs-core). pako
+// is only a fallback for browsers without `DecompressionStream`: the widget
+// loads it with a <script> tag and reads `window.pako`, which needs pako's UMD
+// build, so public/vendor holds a checked-in copy of pako_inflate.umd.min.js.
 const CAP_PAKO_FALLBACK_URL = "/vendor/pako_inflate.min.js";
 
 // <cap-widget> draws a white, heavily rounded card of its own. It reads these
@@ -383,45 +382,68 @@ function ProviderWidget({
         ? `${captcha.cap_api_endpoint.replace(/\/+$/, "")}/${captcha.cap_site_key}/`
         : "/api/auth/cap/";
 
-    // Point the widget at our same-origin solver assets instead of jsdelivr.
-    // Read lazily by the widget at solve time, so setting them here (before the
-    // dynamic import resolves) is in time. `CAP_PAKO_URL` is only used as a
-    // fallback on browsers without `DecompressionStream`.
-    const w = window as unknown as {
-      CAP_CUSTOM_WASM_URL?: string;
-      CAP_PAKO_URL?: string;
-    };
-    w.CAP_CUSTOM_WASM_URL = capWasmUrl;
-    w.CAP_PAKO_URL = CAP_PAKO_FALLBACK_URL;
+    if (import.meta.env.SSR) return;
 
-    // @cap.js/widget registers the <cap-widget> custom element as a side effect;
-    // import it client-side only (this file is SSR'd).
-    void import("@cap.js/widget").then(() => {
-      if (cancelled || !containerRef.current) return;
-      el = document.createElement("cap-widget");
-      el.setAttribute("data-cap-api-endpoint", endpoint);
-      const tr = tRef.current;
-      el.setAttribute("data-cap-i18n-initial-state", tr("captcha.capInitial"));
-      el.setAttribute(
-        "data-cap-i18n-verifying-label",
-        tr("captcha.capVerifying"),
-      );
-      el.setAttribute("data-cap-i18n-solved-label", tr("captcha.capSolved"));
-      el.setAttribute("data-cap-i18n-error-label", tr("captcha.capError"));
-      el.style.display = "flex";
-      for (const [k, v] of Object.entries(CAP_THEME))
-        el.style.setProperty(k, v);
-      el.addEventListener("solve", (e: Event) => {
-        const detail = (e as CustomEvent<{ token: string }>).detail;
-        if (detail?.token) {
-          onVerifiedRef.current({ provider: "cap", cap_token: detail.token });
+    // Point the widget at our same-origin solver assets instead of jsdelivr
+    // before importing @cap.js/widget (which eagerly preloads the WASM on load).
+    // `allSettled` ensures a failure in one optional WASM URL (e.g. hashwx when
+    // using SHA-256) never blocks the widget from initializing. `CAP_PAKO_URL`
+    // is only used on browsers without `DecompressionStream`.
+    void Promise.allSettled([
+      import("@cap.js/wasm/browser/cap_wasm_bg.wasm?url"),
+      import("@cap.js/wasm/browser/hashwx.wasm?url"),
+    ])
+      .then(([capWasm, hashwxWasm]) => {
+        if (cancelled) return;
+        const w = window as unknown as {
+          CAP_CUSTOM_WASM_URL?: string;
+          CAP_CUSTOM_HASHWX_URL?: string;
+          CAP_PAKO_URL?: string;
+        };
+        if (capWasm.status === "fulfilled") {
+          w.CAP_CUSTOM_WASM_URL = capWasm.value.default;
+        }
+        if (hashwxWasm.status === "fulfilled") {
+          w.CAP_CUSTOM_HASHWX_URL = hashwxWasm.value.default;
+        }
+        w.CAP_PAKO_URL = CAP_PAKO_FALLBACK_URL;
+        // @cap.js/widget registers <cap-widget> as a side effect.
+        return import("@cap.js/widget");
+      })
+      .then(() => {
+        if (cancelled || !containerRef.current) return;
+        el = document.createElement("cap-widget");
+        el.setAttribute("data-cap-api-endpoint", endpoint);
+        const tr = tRef.current;
+        el.setAttribute(
+          "data-cap-i18n-initial-state",
+          tr("captcha.capInitial"),
+        );
+        el.setAttribute(
+          "data-cap-i18n-verifying-label",
+          tr("captcha.capVerifying"),
+        );
+        el.setAttribute("data-cap-i18n-solved-label", tr("captcha.capSolved"));
+        el.setAttribute("data-cap-i18n-error-label", tr("captcha.capError"));
+        el.style.display = "flex";
+        for (const [k, v] of Object.entries(CAP_THEME))
+          el.style.setProperty(k, v);
+        el.addEventListener("solve", (e: Event) => {
+          const detail = (e as CustomEvent<{ token: string }>).detail;
+          if (detail?.token) {
+            onVerifiedRef.current({ provider: "cap", cap_token: detail.token });
+          }
+        });
+        el.addEventListener("error", () =>
+          onErrorRef.current?.(tRef.current("captcha.capFailed")),
+        );
+        containerRef.current.appendChild(el);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          onErrorRef.current?.(tRef.current("captcha.capFailed"));
         }
       });
-      el.addEventListener("error", () =>
-        onErrorRef.current?.(tRef.current("captcha.capFailed")),
-      );
-      containerRef.current.appendChild(el);
-    });
 
     return () => {
       cancelled = true;

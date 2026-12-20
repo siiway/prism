@@ -16,13 +16,20 @@
 // binding or stored secret is required.
 
 import {
+  deserializeRswKeypair,
   generateChallenge,
+  serializeRswKeypair,
   validateChallenge,
   type ChallengeResult,
+  type RswKeypair,
+  type SerializedRswKeypair,
   type ValidateChallengeBody,
 } from "capjs-core";
+import type { CapProtocol } from "../../shared/types";
 import { getJwtSecret } from "./config";
 import {
+  base64urlToBuf,
+  bytesToHex,
   decodeBase64urlJson,
   hmacSha256Hex,
   sha256Hex,
@@ -34,10 +41,25 @@ import { claimReplayValue } from "./securityState";
  *  replayed against some other capjs-core surface. */
 const CAP_SCOPE = "prism-captcha";
 
+/** Dedicated KV key for the embedded RSW time-lock RSA modulus + factors.
+ *  Kept separate from `system:rsa_keypair` (OIDC ID-token signing) so the two
+ *  cryptographic domains never share key material. */
+const CAP_RSW_KEYPAIR_KEY = "system:cap_rsw_keypair";
+
+/** Level 4 enables capjs-core's pure-JS string-table obfuscation; in Workers
+ *  the aliased esbuild stub throws so capjs-core skips the Node-only minifier
+ *  and keeps the obfuscated output. */
+const CAP_INSTRUMENTATION_OBFUSCATION_LEVEL = 4;
+
 export interface CapEmbeddedOptions {
+  protocol: CapProtocol;
   challengeCount: number;
   challengeDifficulty: number;
+  hashwxChallengeCount: number;
+  hashwxDifficulty: number;
+  rswT: number;
   instrumentation: boolean;
+  blockAutomatedBrowsers: boolean;
 }
 
 /** Derive the Cap HMAC secret from the JWT secret, domain-separated so a leak
@@ -46,6 +68,57 @@ export interface CapEmbeddedOptions {
 async function getCapSecret(env: Env): Promise<string> {
   const jwt = await getJwtSecret(env.KV_SESSIONS);
   return sha256Hex(`${jwt}\0cap-v1`);
+}
+
+let cachedRswKeypair: { raw: string; keypair: RswKeypair } | null = null;
+
+function jwkBase64urlToBigInt(value: string): bigint {
+  return BigInt(`0x${bytesToHex(base64urlToBuf(value))}`);
+}
+
+/** Load or generate the 2048-bit RSA modulus and prime factors used by Cap's
+ *  RSW sequential time-lock puzzle. Uses native WebCrypto for fast generation
+ *  and caches the deserialized object in memory so capjs-core's WeakMap minter
+ *  cache stays warm across requests in the same isolate. */
+async function getCapRswKeypair(kv: KVNamespace): Promise<RswKeypair> {
+  const existing = await kv.get(CAP_RSW_KEYPAIR_KEY);
+  if (existing) {
+    if (cachedRswKeypair?.raw === existing) return cachedRswKeypair.keypair;
+    const keypair = deserializeRswKeypair(
+      JSON.parse(existing) as SerializedRswKeypair,
+    );
+    cachedRswKeypair = { raw: existing, keypair };
+    return keypair;
+  }
+
+  const pair = (await crypto.subtle.generateKey(
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    },
+    true,
+    ["sign", "verify"],
+  )) as CryptoKeyPair;
+  const jwk = (await crypto.subtle.exportKey(
+    "jwk",
+    pair.privateKey,
+  )) as JsonWebKey;
+  if (!jwk.n || !jwk.p || !jwk.q) {
+    throw new Error("Failed to export RSA factors for Cap RSW keypair");
+  }
+
+  const keypair: RswKeypair = {
+    N: jwkBase64urlToBigInt(jwk.n),
+    p: jwkBase64urlToBigInt(jwk.p),
+    q: jwkBase64urlToBigInt(jwk.q),
+    bits: 2048,
+  };
+  const raw = JSON.stringify(serializeRswKeypair(keypair));
+  await kv.put(CAP_RSW_KEYPAIR_KEY, raw);
+  cachedRswKeypair = { raw, keypair };
+  return keypair;
 }
 
 /**
@@ -83,14 +156,43 @@ export async function issueCapChallenge(
   opts: CapEmbeddedOptions,
 ): Promise<ChallengeResult> {
   const secret = await getCapSecret(env);
+  const instrumentation = opts.instrumentation
+    ? {
+        blockAutomatedBrowsers: opts.blockAutomatedBrowsers,
+        obfuscationLevel: CAP_INSTRUMENTATION_OBFUSCATION_LEVEL,
+      }
+    : false;
+
+  if (opts.protocol === "hashwx") {
+    return generateChallenge(secret, {
+      format: 2,
+      protocols: opts.instrumentation
+        ? ["hashwx", "instrumentation"]
+        : ["hashwx"],
+      scope: CAP_SCOPE,
+      hashwxChallengeCount: opts.hashwxChallengeCount,
+      hashwxDifficulty: opts.hashwxDifficulty,
+      instrumentation,
+    });
+  }
+
+  if (opts.protocol === "rsw") {
+    const keypair = await getCapRswKeypair(env.KV_SESSIONS);
+    return generateChallenge(secret, {
+      format: 2,
+      protocols: opts.instrumentation ? ["rsw", "instrumentation"] : ["rsw"],
+      scope: CAP_SCOPE,
+      keypair,
+      t: opts.rswT,
+      instrumentation,
+    });
+  }
+
   return generateChallenge(secret, {
     scope: CAP_SCOPE,
     challengeCount: opts.challengeCount,
     challengeDifficulty: opts.challengeDifficulty,
-    // Instrumentation obfuscation is pinned to the default (level 3), which
-    // never invokes the Node-only esbuild/javascript-obfuscator code paths —
-    // see the alias note in vite.config.ts.
-    instrumentation: opts.instrumentation,
+    instrumentation,
   });
 }
 

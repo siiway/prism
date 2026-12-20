@@ -53,13 +53,13 @@ Pick a **default provider** and, optionally, **alternate providers** visitors
 can switch to if the default fails or is slow. Set the default to **None** to
 turn captcha off.
 
-| Provider             | Notes                                                                                     |
-| -------------------- | ----------------------------------------------------------------------------------------- |
-| Cloudflare Turnstile | Site key + secret. Free tier available.                                                   |
-| hCaptcha             | Site key + secret.                                                                        |
-| reCAPTCHA v3         | Site key + secret. Invisible.                                                             |
-| GeeTest v4           | Captcha ID + key. **Fail open** lets visitors through if GeeTest is down; off by default. |
-| Cap                  | Self-hosted proof-of-work, embedded in Prism or an external server.                       |
+| Provider             | Notes                                                                                                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Cloudflare Turnstile | Site key + secret. Free tier available.                                                                                                                            |
+| hCaptcha             | Site key + secret.                                                                                                                                                 |
+| reCAPTCHA v3         | Site key + secret. Invisible.                                                                                                                                      |
+| GeeTest v4           | Captcha ID + key. **Fail open** lets visitors through if GeeTest is down; off by default.                                                                          |
+| Cap                  | Self-hosted proof-of-work, embedded in Prism (`sha256`, `hashwx`, or `rsw` time-lock, with anti-automation browser blocking) or an external Cap Standalone server. |
 
 For Turnstile, the **Challenge Endpoint** setting chooses between the global
 host and the Mainland-China host. Anything other than "always global" needs a

@@ -69,32 +69,42 @@ provider has its own credentials, so you can configure all of them. Captcha
 protects registration, sign-in, password change, email-verification resend,
 team join, invite registration and step-up 2FA.
 
-| Key                              | Type     | Default      | Description                                                               |
-| -------------------------------- | -------- | ------------ | ------------------------------------------------------------------------- |
-| `captcha_providers`              | string[] | `[]`         | Ordered enabled set. First is the default. `[]` = off                     |
-| `captcha_switch_timeout_seconds` | number   | `15`         | Delay before "try a different method" appears. `0` = only after a failure |
-| `turnstile_site_key`             | string   | `""`         | Turnstile site key                                                        |
-| `turnstile_secret_key`           | string   | `""`         | Turnstile secret                                                          |
-| `turnstile_endpoint_mode`        | string   | `"global"`   | Which host serves Turnstile (see below)                                   |
-| `turnstile_china_site_key`       | string   | `""`         | Site key of a `region: "china"` widget                                    |
-| `turnstile_china_secret_key`     | string   | `""`         | Secret for that key                                                       |
-| `hcaptcha_site_key`              | string   | `""`         | hCaptcha site key                                                         |
-| `hcaptcha_secret_key`            | string   | `""`         | hCaptcha secret                                                           |
-| `recaptcha_site_key`             | string   | `""`         | reCAPTCHA v3 site key                                                     |
-| `recaptcha_secret_key`           | string   | `""`         | reCAPTCHA v3 secret                                                       |
-| `geetest_captcha_id`             | string   | `""`         | GeeTest v4 CAPTCHA ID                                                     |
-| `geetest_captcha_key`            | string   | `""`         | GeeTest v4 key                                                            |
-| `geetest_fail_open`              | boolean  | `false`      | Accept visitors when GeeTest is unreachable. `false` = reject             |
-| `cap_mode`                       | string   | `"embedded"` | `embedded` (runs inside Prism) or `external` (self-hosted Cap Standalone) |
-| `cap_api_endpoint`               | string   | `""`         | Cap Standalone base URL (external mode)                                   |
-| `cap_site_key`                   | string   | `""`         | Cap Standalone site key (external mode)                                   |
-| `cap_secret_key`                 | string   | `""`         | Cap Standalone secret (external mode)                                     |
-| `cap_challenge_count`            | number   | `50`         | Puzzles per Cap challenge (embedded mode)                                 |
-| `cap_challenge_difficulty`       | number   | `4`          | Cap difficulty (embedded mode)                                            |
-| `cap_instrumentation`            | boolean  | `true`       | Cap's anti-automation script (embedded mode)                              |
+| Key                              | Type     | Default      | Description                                                                                      |
+| -------------------------------- | -------- | ------------ | ------------------------------------------------------------------------------------------------ |
+| `captcha_providers`              | string[] | `[]`         | Ordered enabled set. First is the default. `[]` = off                                            |
+| `captcha_switch_timeout_seconds` | number   | `15`         | Delay before "try a different method" appears. `0` = only after a failure                        |
+| `turnstile_site_key`             | string   | `""`         | Turnstile site key                                                                               |
+| `turnstile_secret_key`           | string   | `""`         | Turnstile secret                                                                                 |
+| `turnstile_endpoint_mode`        | string   | `"global"`   | Which host serves Turnstile (see below)                                                          |
+| `turnstile_china_site_key`       | string   | `""`         | Site key of a `region: "china"` widget                                                           |
+| `turnstile_china_secret_key`     | string   | `""`         | Secret for that key                                                                              |
+| `hcaptcha_site_key`              | string   | `""`         | hCaptcha site key                                                                                |
+| `hcaptcha_secret_key`            | string   | `""`         | hCaptcha secret                                                                                  |
+| `recaptcha_site_key`             | string   | `""`         | reCAPTCHA v3 site key                                                                            |
+| `recaptcha_secret_key`           | string   | `""`         | reCAPTCHA v3 secret                                                                              |
+| `geetest_captcha_id`             | string   | `""`         | GeeTest v4 CAPTCHA ID                                                                            |
+| `geetest_captcha_key`            | string   | `""`         | GeeTest v4 key                                                                                   |
+| `geetest_fail_open`              | boolean  | `false`      | Accept visitors when GeeTest is unreachable. `false` = reject                                    |
+| `cap_mode`                       | string   | `"embedded"` | `embedded` (runs inside Prism) or `external` (self-hosted Cap Standalone)                        |
+| `cap_protocol`                   | string   | `"sha256"`   | Embedded challenge protocol: `sha256`, `hashwx` (GPU-resistant), or `rsw` (sequential time-lock) |
+| `cap_api_endpoint`               | string   | `""`         | Cap Standalone base URL (external mode)                                                          |
+| `cap_site_key`                   | string   | `""`         | Cap Standalone site key (external mode)                                                          |
+| `cap_secret_key`                 | string   | `""`         | Cap Standalone secret (external mode)                                                            |
+| `cap_challenge_count`            | number   | `50`         | Puzzles per Cap challenge (embedded `sha256`, 1–1000)                                            |
+| `cap_challenge_difficulty`       | number   | `4`          | Cap difficulty in hex chars (embedded `sha256`, 1–16)                                            |
+| `cap_hashwx_challenge_count`     | number   | `4`          | Sub-challenges per solve (embedded `hashwx`, 1–64)                                               |
+| `cap_hashwx_difficulty`          | number   | `1000000`    | Total expected hashes per solve (embedded `hashwx`, 1–1,000,000,000)                             |
+| `cap_rsw_t`                      | number   | `75000`      | Sequential squarings per solve (embedded `rsw`, 1,000–1,000,000)                                 |
+| `cap_instrumentation`            | boolean  | `true`       | Cap's anti-automation script (embedded mode)                                                     |
+| `cap_block_automated_browsers`   | boolean  | `true`       | Reject headless/automated browsers flagged by Cap instrumentation                                |
 
 Provider names: `turnstile`, `hcaptcha`, `recaptcha`, `geetest` and `cap`
-([Cap](https://trycap.dev)).
+([Cap](https://trycap.dev)). Because visitors may switch to any enabled
+alternate provider, avoid listing a weaker provider as an alternate when you
+rely on a stricter one. In embedded Cap mode, `/api/auth/cap/challenge` is
+rate-limited to 30 requests/min per IP and `/api/auth/cap/redeem` to 60
+requests/min per IP; `/api/auth/register` is limited to 5 requests per 5
+minutes per IP (all using `ipv6_rate_limit_prefix`).
 
 ### Turnstile and Mainland China
 

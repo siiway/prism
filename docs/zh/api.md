@@ -88,7 +88,7 @@ OAuth 和 OpenID Connect 协议端点（`/api/oauth/token`、`/api/oauth/registe
 }
 ```
 
-包含与当前验证码提供商 匹配的机器人防护字段。`invite_token` 在仅限邀请模式下必填。**响应** — 当注册同时登录用户时返回 `{ "user": { ... } }`（会话仅存在于 Cookie 中）。
+包含与当前验证码提供商 匹配的机器人防护字段。`invite_token` 在仅限邀请模式下必填。按 IP 限流为每 5 分钟 5 次请求（超限时返回 `429` 与 `too_many_requests`）。**响应** — 当注册同时登录用户时返回 `{ "user": { ... } }`（会话仅存在于 Cookie 中）。
 
 ### `POST /api/auth/login`
 
@@ -131,6 +131,15 @@ OAuth 和 OpenID Connect 协议端点（`/api/oauth/token`、`/api/oauth/registe
 `expired`、`taken`（另一个账户已验证该地址）、`wrong_account` 或 `invalid`。
 备用地址的链接（`alt=1`）仅在用户登录了添加该地址的账户时有效，否则会得到
 `wrong_account`。
+
+### 内嵌 Cap 验证码
+
+当 `cap` 启用且处于 `embedded` 模式时由 Cap 组件调用：
+
+| 端点                           | 用途                                                                                   |
+| ------------------------------ | -------------------------------------------------------------------------------------- |
+| `POST /api/auth/cap/challenge` | 签发挑战。按 IP 限流为每 60 秒 30 次请求（超限返回 `429`）                             |
+| `POST /api/auth/cap/redeem`    | 校验求解结果并换取一次性 `cap_token`。按 IP 限流为每 60 秒 60 次请求（超限返回 `429`） |
 
 ## TOTP
 

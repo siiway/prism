@@ -20,7 +20,6 @@ import {
   SettingsRow,
 } from "@siiway/ui-react";
 import { useSettingsStyles } from "./styles";
-import { NumberInput } from "./fields";
 import { useSettingRows, type SectionProps } from "./shared";
 
 // Turnstile challenge-endpoint modes, in the order they are offered. Each one
@@ -47,13 +46,22 @@ const CAPTCHA_PROVIDERS: CaptchaProvider[] = [
 export function CaptchaSection({ draft }: SectionProps) {
   const { t } = useTranslation();
   const styles = useSettingsStyles();
-  const { get, set, flag, num } = draft;
+  const { get, set, flag } = draft;
   const { numberRow, unit } = useSettingRows(draft);
 
   // Read once — both the dropdown label and its selection need it, and a
   // config row written before the setting existed has no value at all.
   const turnstileMode = get("turnstile_endpoint_mode") ?? "global";
   const capMode = get("cap_mode") ?? "embedded";
+  const capProtocol = get("cap_protocol") ?? "sha256";
+  const capAntiAuto: "off" | "verify" | "block" = !flag(
+    "cap_instrumentation",
+    true,
+  )
+    ? "off"
+    : flag("cap_block_automated_browsers", true)
+      ? "block"
+      : "verify";
 
   // ─── Captcha provider set ──────────────────────────────────────────────────
   // The enabled set is an ordered list: element 0 is the default rendered
@@ -194,192 +202,262 @@ export function CaptchaSection({ draft }: SectionProps) {
       {/* Credentials for every enabled provider, one card each. */}
       {providerList.map((p) => (
         <SettingsCard key={p} title={t(`admin.captcha_${p}`)}>
-          <SettingsBody>
-            {p === "turnstile" && (
-              <>
-                <div className={styles.grid}>
-                  <Field label={t("admin.captchaSiteKey")}>
-                    <Input
-                      value={get("turnstile_site_key") ?? ""}
-                      onChange={(e) =>
-                        set("turnstile_site_key", e.target.value)
-                      }
-                    />
-                  </Field>
-                  <Field label={t("admin.captchaSecretKey")}>
-                    <PasswordInput
-                      value={get("turnstile_secret_key") ?? ""}
-                      onChange={(e) =>
-                        set("turnstile_secret_key", e.target.value)
-                      }
-                    />
-                  </Field>
-                </div>
-                <Field
-                  label={t("admin.turnstileEndpoint")}
-                  hint={t("admin.turnstileEndpointHint")}
-                >
-                  <Select
-                    value={turnstileMode}
-                    onChange={(_, d) => set("turnstile_endpoint_mode", d.value)}
-                  >
-                    {TURNSTILE_ENDPOINT_MODES.map((mode) => (
-                      <option key={mode} value={mode}>
-                        {t(`admin.turnstileEndpoint_${mode}`)}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                {/* The China host needs its own region:"china" widget. */}
-                {turnstileMode !== "global" && (
+          {p !== "cap" ? (
+            <SettingsBody>
+              {p === "turnstile" && (
+                <>
                   <div className={styles.grid}>
-                    <Field
-                      label={t("admin.turnstileChinaSiteKey")}
-                      hint={t("admin.turnstileChinaSiteKeyHint")}
-                    >
+                    <Field label={t("admin.captchaSiteKey")}>
                       <Input
-                        value={get("turnstile_china_site_key") ?? ""}
+                        value={get("turnstile_site_key") ?? ""}
                         onChange={(e) =>
-                          set("turnstile_china_site_key", e.target.value)
+                          set("turnstile_site_key", e.target.value)
                         }
                       />
                     </Field>
-                    <Field label={t("admin.turnstileChinaSecretKey")}>
+                    <Field label={t("admin.captchaSecretKey")}>
                       <PasswordInput
-                        value={get("turnstile_china_secret_key") ?? ""}
+                        value={get("turnstile_secret_key") ?? ""}
                         onChange={(e) =>
-                          set("turnstile_china_secret_key", e.target.value)
+                          set("turnstile_secret_key", e.target.value)
                         }
                       />
                     </Field>
                   </div>
-                )}
-              </>
-            )}
-
-            {(p === "hcaptcha" || p === "recaptcha") && (
-              <div className={styles.grid}>
-                <Field label={t("admin.captchaSiteKey")}>
-                  <Input
-                    value={get(`${p}_site_key` as const) ?? ""}
-                    onChange={(e) => set(`${p}_site_key`, e.target.value)}
-                  />
-                </Field>
-                <Field label={t("admin.captchaSecretKey")}>
-                  <PasswordInput
-                    value={get(`${p}_secret_key` as const) ?? ""}
-                    onChange={(e) => set(`${p}_secret_key`, e.target.value)}
-                  />
-                </Field>
-              </div>
-            )}
-
-            {p === "geetest" && (
-              <>
-                <div className={styles.grid}>
-                  <Field label={t("admin.geetestCaptchaId")}>
-                    <Input
-                      value={get("geetest_captcha_id") ?? ""}
-                      onChange={(e) =>
-                        set("geetest_captcha_id", e.target.value)
+                  <Field
+                    label={t("admin.turnstileEndpoint")}
+                    hint={t("admin.turnstileEndpointHint")}
+                  >
+                    <Select
+                      value={turnstileMode}
+                      onChange={(_, d) =>
+                        set("turnstile_endpoint_mode", d.value)
                       }
-                    />
+                    >
+                      {TURNSTILE_ENDPOINT_MODES.map((mode) => (
+                        <option key={mode} value={mode}>
+                          {t(`admin.turnstileEndpoint_${mode}`)}
+                        </option>
+                      ))}
+                    </Select>
                   </Field>
-                  <Field label={t("admin.geetestCaptchaKey")}>
-                    <PasswordInput
-                      value={get("geetest_captcha_key") ?? ""}
-                      onChange={(e) =>
-                        set("geetest_captcha_key", e.target.value)
-                      }
-                    />
-                  </Field>
-                </div>
-                <Checkbox
-                  label={t("admin.geetestFailOpen")}
-                  checked={flag("geetest_fail_open")}
-                  onChange={(_, d) => set("geetest_fail_open", !!d.checked)}
-                />
-              </>
-            )}
-
-            {p === "cap" && (
-              <>
-                <Field label={t("admin.capMode")} hint={t("admin.capModeHint")}>
-                  <Segmented
-                    label={t("admin.capMode")}
-                    value={capMode}
-                    options={[
-                      {
-                        value: "embedded",
-                        label: t("admin.capMode_embedded"),
-                      },
-                      {
-                        value: "external",
-                        label: t("admin.capMode_external"),
-                      },
-                    ]}
-                    onChange={(v) => set("cap_mode", v)}
-                  />
-                </Field>
-                {capMode === "external" ? (
-                  <>
-                    <Field label={t("admin.capApiEndpoint")}>
-                      <Input
-                        value={get("cap_api_endpoint") ?? ""}
-                        onChange={(e) =>
-                          set("cap_api_endpoint", e.target.value)
-                        }
-                      />
-                    </Field>
+                  {/* The China host needs its own region:"china" widget. */}
+                  {turnstileMode !== "global" && (
                     <div className={styles.grid}>
-                      <Field label={t("admin.captchaSiteKey")}>
+                      <Field
+                        label={t("admin.turnstileChinaSiteKey")}
+                        hint={t("admin.turnstileChinaSiteKeyHint")}
+                      >
                         <Input
-                          value={get("cap_site_key") ?? ""}
-                          onChange={(e) => set("cap_site_key", e.target.value)}
+                          value={get("turnstile_china_site_key") ?? ""}
+                          onChange={(e) =>
+                            set("turnstile_china_site_key", e.target.value)
+                          }
                         />
                       </Field>
-                      <Field label={t("admin.captchaSecretKey")}>
+                      <Field label={t("admin.turnstileChinaSecretKey")}>
                         <PasswordInput
-                          value={get("cap_secret_key") ?? ""}
+                          value={get("turnstile_china_secret_key") ?? ""}
                           onChange={(e) =>
-                            set("cap_secret_key", e.target.value)
+                            set("turnstile_china_secret_key", e.target.value)
                           }
                         />
                       </Field>
                     </div>
-                  </>
-                ) : (
-                  <>
-                    <div className={styles.grid}>
-                      <Field label={t("admin.capChallengeCount")}>
-                        <NumberInput
-                          label={t("admin.capChallengeCount")}
-                          value={num("cap_challenge_count", 50)}
-                          onChange={(n) => set("cap_challenge_count", n)}
-                          min={1}
-                        />
-                      </Field>
-                      <Field label={t("admin.capChallengeDifficulty")}>
-                        <NumberInput
-                          label={t("admin.capChallengeDifficulty")}
-                          value={num("cap_challenge_difficulty", 4)}
-                          onChange={(n) => set("cap_challenge_difficulty", n)}
-                          min={1}
-                        />
-                      </Field>
-                    </div>
-                    <Checkbox
-                      label={t("admin.capInstrumentation")}
-                      checked={flag("cap_instrumentation", true)}
-                      onChange={(_, d) =>
-                        set("cap_instrumentation", !!d.checked)
-                      }
+                  )}
+                </>
+              )}
+
+              {(p === "hcaptcha" || p === "recaptcha") && (
+                <div className={styles.grid}>
+                  <Field label={t("admin.captchaSiteKey")}>
+                    <Input
+                      value={get(`${p}_site_key` as const) ?? ""}
+                      onChange={(e) => set(`${p}_site_key`, e.target.value)}
                     />
-                  </>
-                )}
-              </>
-            )}
-          </SettingsBody>
+                  </Field>
+                  <Field label={t("admin.captchaSecretKey")}>
+                    <PasswordInput
+                      value={get(`${p}_secret_key` as const) ?? ""}
+                      onChange={(e) => set(`${p}_secret_key`, e.target.value)}
+                    />
+                  </Field>
+                </div>
+              )}
+
+              {p === "geetest" && (
+                <>
+                  <div className={styles.grid}>
+                    <Field label={t("admin.geetestCaptchaId")}>
+                      <Input
+                        value={get("geetest_captcha_id") ?? ""}
+                        onChange={(e) =>
+                          set("geetest_captcha_id", e.target.value)
+                        }
+                      />
+                    </Field>
+                    <Field label={t("admin.geetestCaptchaKey")}>
+                      <PasswordInput
+                        value={get("geetest_captcha_key") ?? ""}
+                        onChange={(e) =>
+                          set("geetest_captcha_key", e.target.value)
+                        }
+                      />
+                    </Field>
+                  </div>
+                  <Checkbox
+                    label={t("admin.geetestFailOpen")}
+                    checked={flag("geetest_fail_open")}
+                    onChange={(_, d) => set("geetest_fail_open", !!d.checked)}
+                  />
+                </>
+              )}
+            </SettingsBody>
+          ) : (
+            <>
+              <SettingsRow
+                label={t("admin.capMode")}
+                description={t("admin.capModeHint")}
+              >
+                <Segmented
+                  label={t("admin.capMode")}
+                  value={capMode}
+                  options={[
+                    { value: "embedded", label: t("admin.capMode_embedded") },
+                    { value: "external", label: t("admin.capMode_external") },
+                  ]}
+                  onChange={(v) => set("cap_mode", v)}
+                />
+              </SettingsRow>
+              {capMode === "external" ? (
+                <SettingsBody>
+                  <Field label={t("admin.capApiEndpoint")}>
+                    <Input
+                      value={get("cap_api_endpoint") ?? ""}
+                      onChange={(e) => set("cap_api_endpoint", e.target.value)}
+                      placeholder={t("admin.capApiEndpointPlaceholder")}
+                    />
+                  </Field>
+                  <div className={styles.grid}>
+                    <Field label={t("admin.captchaSiteKey")}>
+                      <Input
+                        value={get("cap_site_key") ?? ""}
+                        onChange={(e) => set("cap_site_key", e.target.value)}
+                      />
+                    </Field>
+                    <Field label={t("admin.captchaSecretKey")}>
+                      <PasswordInput
+                        value={get("cap_secret_key") ?? ""}
+                        onChange={(e) => set("cap_secret_key", e.target.value)}
+                        placeholder={t("admin.unchanged")}
+                      />
+                    </Field>
+                  </div>
+                </SettingsBody>
+              ) : (
+                <>
+                  <SettingsRow
+                    label={t("admin.capProtocol")}
+                    description={t(`admin.capProtocolDesc_${capProtocol}`)}
+                  >
+                    <Segmented
+                      label={t("admin.capProtocol")}
+                      value={capProtocol}
+                      options={[
+                        {
+                          value: "sha256",
+                          label: t("admin.capProtocol_sha256"),
+                        },
+                        {
+                          value: "hashwx",
+                          label: t("admin.capProtocol_hashwx"),
+                        },
+                        { value: "rsw", label: t("admin.capProtocol_rsw") },
+                      ]}
+                      onChange={(v) => set("cap_protocol", v)}
+                    />
+                  </SettingsRow>
+                  {capProtocol === "sha256" && (
+                    <>
+                      {numberRow(
+                        "cap_challenge_count",
+                        50,
+                        "admin.capChallengeCount",
+                        {
+                          descKey: "admin.capChallengeCountHint",
+                          min: 1,
+                          max: 1000,
+                        },
+                      )}
+                      {numberRow(
+                        "cap_challenge_difficulty",
+                        4,
+                        "admin.capChallengeDifficulty",
+                        {
+                          descKey: "admin.capChallengeDifficultyHint",
+                          min: 1,
+                          max: 16,
+                        },
+                      )}
+                    </>
+                  )}
+                  {capProtocol === "hashwx" && (
+                    <>
+                      {numberRow(
+                        "cap_hashwx_challenge_count",
+                        4,
+                        "admin.capHashwxChallengeCount",
+                        {
+                          descKey: "admin.capHashwxChallengeCountHint",
+                          min: 1,
+                          max: 64,
+                        },
+                      )}
+                      {numberRow(
+                        "cap_hashwx_difficulty",
+                        1_000_000,
+                        "admin.capHashwxDifficulty",
+                        {
+                          descKey: "admin.capHashwxDifficultyHint",
+                          min: 1,
+                          max: 1_000_000_000,
+                          wide: true,
+                        },
+                      )}
+                    </>
+                  )}
+                  {capProtocol === "rsw" &&
+                    numberRow("cap_rsw_t", 75_000, "admin.capRswT", {
+                      descKey: "admin.capRswTHint",
+                      min: 1_000,
+                      max: 1_000_000,
+                      wide: true,
+                    })}
+                  <SettingsRow
+                    label={t("admin.capInstrumentation")}
+                    description={t(`admin.capAntiAutoDesc_${capAntiAuto}`)}
+                  >
+                    <Segmented
+                      label={t("admin.capInstrumentation")}
+                      value={capAntiAuto}
+                      options={[
+                        { value: "off", label: t("admin.capAntiAuto_off") },
+                        {
+                          value: "verify",
+                          label: t("admin.capAntiAuto_verify"),
+                        },
+                        { value: "block", label: t("admin.capAntiAuto_block") },
+                      ]}
+                      onChange={(v) => {
+                        set("cap_instrumentation", v !== "off");
+                        set("cap_block_automated_browsers", v === "block");
+                      }}
+                    />
+                  </SettingsRow>
+                </>
+              )}
+            </>
+          )}
         </SettingsCard>
       ))}
     </>

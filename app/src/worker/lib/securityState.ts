@@ -33,11 +33,15 @@ export async function claimReplayValue(
          claim_type = excluded.claim_type,
          expires_at = excluded.expires_at,
          created_at = excluded.created_at
-       WHERE security_replay_claims.expires_at <= ?`,
+       WHERE security_replay_claims.expires_at <= ?
+       RETURNING claim_hash`,
     )
     .bind(claimHash, claimType, expiresAt, now, now)
     .run();
-  return (result.meta?.changes ?? 0) === 1;
+  // D1 meta.changes includes rows deleted by the AFTER INSERT cleanup trigger.
+  // Check the returned row instead so trigger cleanup cannot falsely reject a
+  // fresh claim.
+  return (result.results?.length ?? 0) === 1;
 }
 
 /** Remove a bounded batch of expired rate-limit hits and replay claims. */
