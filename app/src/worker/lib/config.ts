@@ -85,6 +85,8 @@ const DEFAULT_CONFIG: SiteConfig = {
   tg_notify_source_slug: "",
   discord_notify_source_slug: "",
   discord_bot_token: "",
+  discord_guild_invite_url: "",
+  discord_guild_name: "",
   sudo_mode_ttl_minutes: 5,
   require_captcha_for_2fa: false,
   enable_public_profiles: true,

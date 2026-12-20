@@ -17,7 +17,7 @@ export function useDestinations() {
     staleTime: 60_000,
   });
   const hasTgBot = !!site?.tg_notify_source_slug;
-  const hasDiscordBot = !!site?.discord_notify_source_slug;
+  const hasDiscordBot = !!prefs.data?.discord_guild;
   return {
     prefs: prefs.data,
     isLoading: prefs.isLoading,

@@ -198,7 +198,7 @@ Telegram login and Telegram notifications use the same bot.
 Users need to have signed in with the Telegram widget for Prism before the bot
 can message them. Messages are plain text with a link back to Prism.
 
-## Discord setup
+## Discord setup {#discord-dm}
 
 Discord login and Discord notifications use two different credentials from the
 same Discord application: the OAuth client ID and secret (to link accounts) and
@@ -212,10 +212,13 @@ a bot token (to send DMs). The bot token is not the OAuth client secret.
    set a slug such as `discord`, and paste the client ID and secret.
 3. In the Developer Portal, open **Bot**, create the bot if needed, and copy its
    token (use **Reset Token** if you can't see it).
-4. In Prism, go to **Admin → Settings → Email & notifications → Chat
-   notifications**, pick the Discord source, paste the bot token, and save.
-5. Each user connects Discord under **Linked Accounts**, then turns on Discord
-   channels under **Notifications**.
+4. Create a dedicated notification server. Under **Installation**, enable **Guild Install** with the `bot` scope and zero server permissions. Open the install link and add the bot to that server. Discord includes `applications.commands` with `bot`; Prism requires no slash commands, privileged intents, Administrator or View Audit Log. Account linking uses `identify email` separately. User Install alone does not set up this delivery channel.
+5. In Discord, create a permanent invite for members. In **Admin → Settings → Email & notifications → Chat notifications**, select the enabled Discord source, enter the bot token, the member invite (`https://discord.gg/code` or `https://discord.com/invite/code`) and an optional server display name. Save. Signed-in users can see the invite in notification settings. Without a link, they are prompted to ask the administrator.
+6. Users link Discord under **Linked Accounts**, then select that account in **Notifications**. Join the server with the same account and allow direct messages from server members in the server's privacy settings. Select Brief or Full for the desired events and save, or add Discord to a Send rule in the active ruleset. Joining alone subscribes to nothing. Turn events off or remove the rule destination to opt out.
+
+You can also use a custom HTTPS short link. Prism preserves query parameters and fragments. The Discord destination and join instructions are available only while the selected source is enabled and uses the Discord provider.
+
+Keep the bot and recipient in the server. Notifications go only to the recipient's DM. Saving preferences does not check membership or DM settings.
 
 Discord can refuse a DM if the user has blocked the bot or turned off DMs from
 shared servers. Prism skips a failed DM silently.

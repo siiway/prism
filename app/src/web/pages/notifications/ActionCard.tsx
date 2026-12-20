@@ -34,6 +34,7 @@ import {
   destKey,
   type Destination,
 } from "./destinations";
+import { DiscordNotice } from "./DiscordNotice";
 import { NARROW, useNotificationStyles } from "./styles";
 
 export interface ActionState {
@@ -129,6 +130,9 @@ export function ActionCard({
       <div className={styles.body}>
         {state.type === "send" ? (
           <div className={styles.channels}>
+            {state.channels.some((ch) => ch.kind === "discord") && (
+              <DiscordNotice />
+            )}
             {state.channels.length === 0 && (
               <Text
                 size={200}
