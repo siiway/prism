@@ -61,12 +61,16 @@ function makeFetcher(
   };
 }
 
+function extractAllJsonLd(html: string): Record<string, unknown>[] {
+  return [
+    ...html.matchAll(
+      /<script type="application\/ld\+json">([\s\S]*?)<\/script>/g,
+    ),
+  ].map((m) => JSON.parse(m[1]) as Record<string, unknown>);
+}
+
 function extractJsonLd(html: string): Record<string, unknown> | null {
-  const match = html.match(
-    /<script type="application\/ld\+json">([\s\S]*?)<\/script>/,
-  );
-  if (!match) return null;
-  return JSON.parse(match[1]) as Record<string, unknown>;
+  return extractAllJsonLd(html)[0] ?? null;
 }
 
 describe("markdownToExcerpt", () => {
@@ -209,6 +213,26 @@ describe("SSR SEO metadata and HTTP statuses", () => {
       '<meta name="description" content="Create an account on Acme Identity. Single sign-on for Acme services" />',
     );
     expect(openRegister.body).toContain('data-nosnippet=""');
+    expect(extractAllJsonLd(openRegister.body)).toEqual([
+      {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          {
+            "@type": "ListItem",
+            position: 1,
+            name: "Acme Identity",
+            item: "https://prism.example/",
+          },
+          {
+            "@type": "ListItem",
+            position: 2,
+            name: "Create account",
+            item: "https://prism.example/register",
+          },
+        ],
+      },
+    ]);
 
     const withInvite = await render(
       new Request("https://prism.example/register?invite=secret-token"),
@@ -223,6 +247,7 @@ describe("SSR SEO metadata and HTTP statuses", () => {
       '<meta name="robots" content="noindex, nofollow" />',
     );
     expect(withInvite.body).not.toContain("secret-token");
+    expect(extractAllJsonLd(withInvite.body)).toEqual([]);
 
     const inviteOnly = await render(
       new Request("https://prism.example/register"),
@@ -318,6 +343,24 @@ describe("SSR SEO metadata and HTTP statuses", () => {
       },
     });
     expect((ld?.mainEntity as Record<string, unknown>).email).toBeUndefined();
+    expect(extractAllJsonLd(res.body)[1]).toEqual({
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        {
+          "@type": "ListItem",
+          position: 1,
+          name: "Acme Identity",
+          item: "https://prism.example/",
+        },
+        {
+          "@type": "ListItem",
+          position: 2,
+          name: "Alice </script> (@alice)",
+          item: "https://prism.example/u/alice",
+        },
+      ],
+    });
   });
 
   test("missing or private /u/:username and /t/:id return real HTTP 404 (not soft 404)", async () => {
@@ -376,7 +419,11 @@ describe("SSR SEO metadata and HTTP statuses", () => {
               ],
               members: null,
               sub_teams: null,
-              parent_team: null,
+              parent_team: {
+                id: "team_root",
+                name: "Acme Engineering",
+                avatar_url: null,
+              },
             },
           },
         },
@@ -391,8 +438,8 @@ describe("SSR SEO metadata and HTTP statuses", () => {
     expect(res.body).toContain(
       '<meta name="description" content="Platform engineering team" />',
     );
-    const ld = extractJsonLd(res.body);
-    expect(ld).toMatchObject({
+    const allLd = extractAllJsonLd(res.body);
+    expect(allLd[0]).toMatchObject({
       "@type": "ProfilePage",
       url: "https://prism.example/t/team_42",
       mainEntity: {
@@ -401,7 +448,36 @@ describe("SSR SEO metadata and HTTP statuses", () => {
         description: "Platform engineering team",
         logo: "https://prism.example/api/proxy/image/bbbb",
         sameAs: ["https://core.acme.example"],
+        parentOrganization: {
+          "@type": "Organization",
+          name: "Acme Engineering",
+          url: "https://prism.example/t/team_root",
+        },
       },
+    });
+    expect(allLd[1]).toEqual({
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        {
+          "@type": "ListItem",
+          position: 1,
+          name: "Acme Identity",
+          item: "https://prism.example/",
+        },
+        {
+          "@type": "ListItem",
+          position: 2,
+          name: "Acme Engineering",
+          item: "https://prism.example/t/team_root",
+        },
+        {
+          "@type": "ListItem",
+          position: 3,
+          name: "Acme Core",
+          item: "https://prism.example/t/team_42",
+        },
+      ],
     });
   });
 
@@ -433,10 +509,29 @@ describe("SSR SEO metadata and HTTP statuses", () => {
     expect(privacyRes.body).toContain(
       '<meta name="description" content="Data handling We collect only what is needed." />',
     );
-    expect(extractJsonLd(privacyRes.body)).toMatchObject({
+    const privacyLd = extractAllJsonLd(privacyRes.body);
+    expect(privacyLd[0]).toMatchObject({
       "@type": "WebPage",
       name: "Privacy Policy",
       url: "https://prism.example/privacy",
+    });
+    expect(privacyLd[1]).toEqual({
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        {
+          "@type": "ListItem",
+          position: 1,
+          name: "Acme Identity",
+          item: "https://prism.example/",
+        },
+        {
+          "@type": "ListItem",
+          position: 2,
+          name: "Privacy Policy",
+          item: "https://prism.example/privacy",
+        },
+      ],
     });
 
     const termsRes = await render(new Request("https://prism.example/terms"), {

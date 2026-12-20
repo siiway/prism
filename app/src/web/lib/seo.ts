@@ -139,6 +139,21 @@ function serializeJsonLd(data: Record<string, unknown>): string {
     .replace(/\u2029/g, "\\u2029");
 }
 
+function buildBreadcrumbList(
+  items: ReadonlyArray<{ name: string; item: string }>,
+): Record<string, unknown> {
+  return {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: items.map((entry, index) => ({
+      "@type": "ListItem",
+      position: index + 1,
+      name: entry.name,
+      item: entry.item,
+    })),
+  };
+}
+
 function normalizeOrigin(raw: string | undefined, fallback: string): string {
   for (const candidate of [raw, fallback]) {
     if (!candidate) continue;
@@ -254,7 +269,8 @@ export function resolveSsrSeo(input: SsrSeoInput): SsrSeoResult {
   let ogImage: string | null = siteImageUrl;
   let ogImageAlt = siteName;
   let profileUsername: string | null = null;
-  let jsonLd: Record<string, unknown> | null = null;
+  const jsonLdList: Record<string, unknown>[] = [];
+  const rootUrl = origin ? `${origin}/` : null;
 
   switch (routeId) {
     case "not-found": {
@@ -277,7 +293,7 @@ export function resolveSsrSeo(input: SsrSeoInput): SsrSeoResult {
       robots = hasTransientQuery ? "noindex, follow" : "index, follow";
       if (origin && !hasTransientQuery) {
         const host = new URL(origin).hostname;
-        jsonLd = {
+        jsonLdList.push({
           "@context": "https://schema.org",
           "@type": "WebSite",
           name: siteName,
@@ -286,7 +302,7 @@ export function resolveSsrSeo(input: SsrSeoInput): SsrSeoResult {
             : {}),
           url: `${origin}/`,
           ...(siteDescription ? { description: siteDescription } : {}),
-        };
+        });
       }
       break;
     }
@@ -313,6 +329,14 @@ export function resolveSsrSeo(input: SsrSeoInput): SsrSeoResult {
         canonical = origin ? `${origin}/register` : null;
         ogUrl = canonical;
         robots = hasInviteQuery ? "noindex, nofollow" : "index, follow";
+        if (!hasInviteQuery && rootUrl && canonical) {
+          jsonLdList.push(
+            buildBreadcrumbList([
+              { name: siteName, item: rootUrl },
+              { name: pageTitle, item: canonical },
+            ]),
+          );
+        }
       } else {
         robots = "noindex, nofollow";
       }
@@ -369,7 +393,7 @@ export function resolveSsrSeo(input: SsrSeoInput): SsrSeoResult {
           }));
           const dateCreated = toIsoDate(p.joined_at);
           const dateModified = toIsoDate(p.readme_updated_at);
-          jsonLd = {
+          jsonLdList.push({
             "@context": "https://schema.org",
             "@type": "ProfilePage",
             url: canonical,
@@ -388,7 +412,15 @@ export function resolveSsrSeo(input: SsrSeoInput): SsrSeoResult {
               ...(sameAs.length > 0 ? { sameAs } : {}),
               ...(memberOf.length > 0 ? { memberOf } : {}),
             },
-          };
+          });
+          if (rootUrl) {
+            jsonLdList.push(
+              buildBreadcrumbList([
+                { name: siteName, item: rootUrl },
+                { name: label, item: canonical },
+              ]),
+            );
+          }
         }
       } else if (errStatus != null) {
         status = httpStatusForError(errStatus);
@@ -441,7 +473,7 @@ export function resolveSsrSeo(input: SsrSeoInput): SsrSeoResult {
             url: `${origin}/t/${encodeURIComponent(sub.id)}`,
           }));
           const dateCreated = toIsoDate(team.created_at);
-          jsonLd = {
+          jsonLdList.push({
             "@context": "https://schema.org",
             "@type": "ProfilePage",
             url: canonical,
@@ -465,7 +497,18 @@ export function resolveSsrSeo(input: SsrSeoInput): SsrSeoResult {
                 : {}),
               ...(subOrganization.length > 0 ? { subOrganization } : {}),
             },
-          };
+          });
+          if (rootUrl) {
+            const crumbs = [{ name: siteName, item: rootUrl }];
+            if (team.parent_team) {
+              crumbs.push({
+                name: team.parent_team.name,
+                item: `${origin}/t/${encodeURIComponent(team.parent_team.id)}`,
+              });
+            }
+            crumbs.push({ name: team.name, item: canonical });
+            jsonLdList.push(buildBreadcrumbList(crumbs));
+          }
         }
       } else if (errStatus != null) {
         status = httpStatusForError(errStatus);
@@ -501,7 +544,7 @@ export function resolveSsrSeo(input: SsrSeoInput): SsrSeoResult {
         robots = "index, follow";
         if (canonical) {
           const dateModified = toIsoDate(legal.updated_at);
-          jsonLd = {
+          jsonLdList.push({
             "@context": "https://schema.org",
             "@type": "WebPage",
             name: pageTitle,
@@ -512,7 +555,15 @@ export function resolveSsrSeo(input: SsrSeoInput): SsrSeoResult {
               name: siteName,
               url: `${origin}/`,
             },
-          };
+          });
+          if (rootUrl) {
+            jsonLdList.push(
+              buildBreadcrumbList([
+                { name: siteName, item: rootUrl },
+                { name: pageTitle, item: canonical },
+              ]),
+            );
+          }
         }
       } else {
         description = t("legal.notPublished");
@@ -663,10 +714,12 @@ export function resolveSsrSeo(input: SsrSeoInput): SsrSeoResult {
     );
   }
 
-  if (jsonLd && !noIndexSite) {
-    lines.push(
-      `<script type="application/ld+json">${serializeJsonLd(jsonLd)}</script>`,
-    );
+  if (!noIndexSite) {
+    for (const item of jsonLdList) {
+      lines.push(
+        `<script type="application/ld+json">${serializeJsonLd(item)}</script>`,
+      );
+    }
   }
 
   return { status, headHtml: lines.join("\n    ") };
