@@ -226,7 +226,9 @@ async function verifyCaptchaToken(
     }
 
     default:
-      return { success: true };
+      // Fail closed on an unrecognised provider name (e.g. a stale config row
+      // left behind if a migration removing an old provider was not applied).
+      return { success: false, error: "captcha_provider_disabled" };
   }
 }
 

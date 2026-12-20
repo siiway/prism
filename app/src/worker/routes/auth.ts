@@ -78,7 +78,7 @@ app.post("/register", async (c) => {
     c.env.DB,
     ip,
     "register",
-    15,
+    5,
     300,
     config.ipv6_rate_limit_prefix,
   );
@@ -947,10 +947,24 @@ app.post("/cap/challenge", async (c) => {
   ) {
     return c.json({ error: "captcha_provider_disabled" }, 404);
   }
+  const rl = await rateLimitIp(
+    c.env.DB,
+    getIp(c),
+    "cap-challenge",
+    30,
+    60,
+    config.ipv6_rate_limit_prefix,
+  );
+  if (!rl.allowed) return c.json({ error: "too_many_requests" }, 429);
   const challenge = await issueCapChallenge(c.env, {
+    protocol: config.cap_protocol,
     challengeCount: config.cap_challenge_count,
     challengeDifficulty: config.cap_challenge_difficulty,
+    hashwxChallengeCount: config.cap_hashwx_challenge_count,
+    hashwxDifficulty: config.cap_hashwx_difficulty,
+    rswT: config.cap_rsw_t,
     instrumentation: config.cap_instrumentation,
+    blockAutomatedBrowsers: config.cap_block_automated_browsers,
   });
   return c.json(challenge);
 });
@@ -963,14 +977,26 @@ app.post("/cap/redeem", async (c) => {
   ) {
     return c.json({ error: "captcha_provider_disabled" }, 404);
   }
-  const body = await c.req.json<{
-    token?: string;
-    solutions?: unknown;
-    instr?: unknown;
-    instr_blocked?: boolean;
-    instr_timeout?: boolean;
-  }>();
-  if (!body.token || !Array.isArray(body.solutions)) {
+  const rl = await rateLimitIp(
+    c.env.DB,
+    getIp(c),
+    "cap-redeem",
+    60,
+    60,
+    config.ipv6_rate_limit_prefix,
+  );
+  if (!rl.allowed)
+    return c.json({ success: false, error: "too_many_requests" }, 429);
+  const body = await c.req
+    .json<{
+      token?: string;
+      solutions?: unknown;
+      instr?: unknown;
+      instr_blocked?: boolean;
+      instr_timeout?: boolean;
+    }>()
+    .catch(() => null);
+  if (!body?.token || !Array.isArray(body.solutions)) {
     return c.json({ success: false }, 400);
   }
   const result = await redeemCapChallenge(

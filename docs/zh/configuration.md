@@ -71,14 +71,19 @@ Prism 运行一组有序的提供商。第一个是默认项；其余是备用�
 | `geetest_captcha_key`            | string   | `""`         | GeeTest v4 key                                                      |
 | `geetest_fail_open`              | boolean  | `false`      | GeeTest 不可达时是否接受访客。`false` = 拒绝                        |
 | `cap_mode`                       | string   | `"embedded"` | `embedded`（在 Prism 内运行）或 `external`（自托管 Cap Standalone） |
+| `cap_protocol`                   | string   | `"sha256"`   | 内嵌挑战协议：`sha256`、`hashwx`（抗 GPU）或 `rsw`（串行时间锁）    |
 | `cap_api_endpoint`               | string   | `""`         | Cap Standalone 基础 URL（外部模式）                                 |
 | `cap_site_key`                   | string   | `""`         | Cap Standalone site key（外部模式）                                 |
 | `cap_secret_key`                 | string   | `""`         | Cap Standalone secret（外部模式）                                   |
-| `cap_challenge_count`            | number   | `50`         | 每个 Cap 挑战的谜题数量（内嵌模式）                                 |
-| `cap_challenge_difficulty`       | number   | `4`          | Cap 难度（内嵌模式）                                                |
+| `cap_challenge_count`            | number   | `50`         | 每个 Cap 挑战的谜题数量（内嵌 `sha256`，1–1000）                    |
+| `cap_challenge_difficulty`       | number   | `4`          | Cap 十六进制前缀难度（内嵌 `sha256`，1–16）                         |
+| `cap_hashwx_challenge_count`     | number   | `4`          | 每次求解的子挑战数量（内嵌 `hashwx`，1–64）                         |
+| `cap_hashwx_difficulty`          | number   | `1000000`    | 每次求解的预期总哈希次数（内嵌 `hashwx`，1–1,000,000,000）          |
+| `cap_rsw_t`                      | number   | `75000`      | 每次求解的串行平方次数（内嵌 `rsw`，1,000–1,000,000）               |
 | `cap_instrumentation`            | boolean  | `true`       | Cap 的反自动化脚本（内嵌模式）                                      |
+| `cap_block_automated_browsers`   | boolean  | `true`       | 拦截被 Cap 探测标记的无头/自动化浏览器                              |
 
-提供商名称：`turnstile`、`hcaptcha`、`recaptcha`、`geetest` 和 `cap`（[Cap](https://trycap.dev)）。
+提供商名称：`turnstile`、`hcaptcha`、`recaptcha`、`geetest` 和 `cap`（[Cap](https://trycap.dev)）。由于访客可以切换到任意已启用的备用提供商，如果你依赖更严格的验证方式，请避免把较弱的提供商设为备用项。
 
 ### Turnstile 与中国大陆
 

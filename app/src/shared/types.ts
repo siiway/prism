@@ -11,9 +11,11 @@ export type CaptchaProvider =
   "none" | "turnstile" | "hcaptcha" | "recaptcha" | "geetest" | "cap";
 
 /** How the embedded Cap challenge store is backed / where verification runs.
- *  "embedded" runs capjs-core inside the Worker (KV-backed replay guard);
+ *  "embedded" runs capjs-core inside the Worker (D1-backed replay guard);
  *  "external" delegates to a self-hosted Cap Standalone server. */
 export type CapMode = "embedded" | "external";
+/** Proof-of-work / time-lock protocol for embedded Cap challenges. */
+export type CapProtocol = "sha256" | "hashwx" | "rsw";
 export type AvatarProxyCacheMode = "off" | "kv" | "d1";
 
 /** How the Turnstile challenge host is chosen. Cloudflare serves the widget
@@ -80,12 +82,22 @@ export interface SiteConfig {
    *  its HMAC secret from the server JWT secret and needs neither. */
   cap_site_key: string;
   cap_secret_key: string;
-  /** Number of PoW puzzles per Cap challenge (embedded mode). */
+  /** Embedded Cap challenge protocol: sha256 (format 1), hashwx or rsw (format 2). */
+  cap_protocol: CapProtocol;
+  /** Number of PoW puzzles per Cap challenge (embedded sha256 mode). */
   cap_challenge_count: number;
-  /** Cap PoW target prefix length in hex chars (embedded mode). */
+  /** Cap PoW target prefix length in hex chars (embedded sha256 mode). */
   cap_challenge_difficulty: number;
+  /** Independent sub-challenges for embedded HashWX mode. */
+  cap_hashwx_challenge_count: number;
+  /** Total expected HashWX hashes per solve (embedded hashwx mode). */
+  cap_hashwx_difficulty: number;
+  /** Sequential squarings per solve (embedded RSW time-lock mode). */
+  cap_rsw_t: number;
   /** Emit Cap's anti-automation instrumentation script (embedded mode). */
   cap_instrumentation: boolean;
+  /** Reject automated/headless browsers detected by Cap instrumentation. */
+  cap_block_automated_browsers: boolean;
   /** Seconds a visitor may wait on the current provider before the "try a
    *  different method" control is revealed. 0 disables the timeout nudge. Only
    *  meaningful when `captcha_providers` has ≥2 members. */

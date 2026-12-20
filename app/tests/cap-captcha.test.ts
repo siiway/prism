@@ -1,0 +1,512 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { createDecipheriv, createHmac } from "node:crypto";
+import { inflateRawSync } from "node:zlib";
+import { Hono } from "hono";
+import {
+  hashwxHash,
+  hashwxReady,
+  hashwxSeed,
+  hashwxTarget,
+  type Format1ChallengeResult,
+  type Format2ChallengeResult,
+  type ProbeVector,
+} from "capjs-core";
+import authRoutes from "../src/worker/routes/auth";
+import {
+  issueCapChallenge,
+  redeemCapChallenge,
+  verifyCapToken,
+} from "../src/worker/lib/cap";
+import { prepareConfigUpdates } from "../src/worker/lib/adminConfig";
+import { setConfigValues } from "../src/worker/lib/config";
+import { sha256Hex } from "../src/worker/lib/crypto";
+import { captchaRefusal } from "../src/worker/middleware/captcha";
+import { d1, executionCtx, MemoryKv, migratedDatabase } from "./setup/d1";
+
+const JWT_SECRET = "test-jwt-secret-cap-captcha-hardening";
+
+let sqlite: Database;
+let kvSessions: MemoryKv;
+let env: Env;
+
+beforeEach(() => {
+  sqlite = migratedDatabase();
+  kvSessions = new MemoryKv({ "system:jwt_secret": JWT_SECRET });
+  env = {
+    DB: d1(sqlite),
+    APP_URL: "https://prism.example",
+    KV_CACHE: new MemoryKv() as unknown as KVNamespace,
+    KV_SESSIONS: kvSessions as unknown as KVNamespace,
+  } as unknown as Env;
+});
+
+afterEach(() => sqlite.close());
+
+function fnv1a(str: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    hash ^= str.charCodeAt(i);
+    hash +=
+      (hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24);
+  }
+  return hash >>> 0;
+}
+
+function prng(seed: string, length: number): string {
+  let state = fnv1a(seed);
+  let out = "";
+  while (out.length < length) {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    out += (state >>> 0).toString(16).padStart(8, "0");
+  }
+  return out.slice(0, length);
+}
+
+async function solveSha256Format1(
+  ch: Format1ChallengeResult,
+): Promise<number[]> {
+  const solutions: number[] = [];
+  for (let i = 1; i <= ch.challenge.c; i++) {
+    const salt = prng(`${ch.token}${i}`, ch.challenge.s);
+    const target = prng(`${ch.token}${i}d`, ch.challenge.d);
+    let nonce = 0;
+    while (true) {
+      const hex = await sha256Hex(`${salt}${nonce}`);
+      if (hex.startsWith(target)) {
+        solutions.push(nonce);
+        break;
+      }
+      nonce++;
+    }
+  }
+  return solutions;
+}
+
+function decryptCapGcm<T>(
+  blob: string,
+  secret: string,
+  info = "cap:enc-v1",
+): T {
+  const buf = Buffer.from(blob, "base64url");
+  const key = createHmac("sha256", secret).update(info).digest();
+  const decipher = createDecipheriv("aes-256-gcm", key, buf.subarray(0, 12));
+  decipher.setAuthTag(buf.subarray(12, 28));
+  const plain = Buffer.concat([
+    decipher.update(buf.subarray(28)),
+    decipher.final(),
+  ]);
+  return JSON.parse(plain.toString("utf8")) as T;
+}
+
+/** Decrypt the server-encrypted `ei`/`ev` payload so unit tests can exercise
+ *  server-side probe/automation verification without a real browser DOM. */
+async function extractExpectedInstrumentationState(
+  challengeJwt: string,
+): Promise<{
+  id: string;
+  state: Record<string, number>;
+  blockAutomatedBrowsers: boolean;
+}> {
+  const capSecret = await sha256Hex(`${JWT_SECRET}\0cap-v1`);
+  const payload = JSON.parse(
+    Buffer.from(challengeJwt.split(".")[1], "base64url").toString("utf8"),
+  ) as { ei?: string; ev?: string };
+
+  interface InstrMeta {
+    id: string;
+    vars: string[];
+    expectedVals: number[];
+    blockAutomatedBrowsers: boolean;
+  }
+
+  let meta: InstrMeta;
+  if (payload.ei) {
+    meta = decryptCapGcm<InstrMeta>(payload.ei, capSecret);
+  } else if (payload.ev) {
+    const dec = decryptCapGcm<{
+      expected: Array<{ protocol: string; instrMeta?: InstrMeta }>;
+    }>(payload.ev, capSecret, "cap:fmt2-v1");
+    const entry = dec.expected.find((e) => e.protocol === "instrumentation");
+    if (!entry?.instrMeta) throw new Error("missing instrumentation metadata");
+    meta = entry.instrMeta;
+  } else {
+    throw new Error("challenge has no instrumentation");
+  }
+
+  const state: Record<string, number> = {};
+  meta.vars.forEach((v, i) => {
+    state[v] = meta.expectedVals[i];
+  });
+  return {
+    id: meta.id,
+    state,
+    blockAutomatedBrowsers: meta.blockAutomatedBrowsers,
+  };
+}
+
+function realisticBrowserProbe(): ProbeVector {
+  // 17 sub-pixel font widths matching PROBE_FONT_STACKS.length in capjs-core
+  const fontWidths = Array.from({ length: 17 }, (_, i) =>
+    Number((712.13 + i * 11.37).toFixed(2)),
+  );
+  return {
+    ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36",
+    productSub: "20030107",
+    webdriver: false,
+    oscpu: "__undefined",
+    deviceMemory: 8,
+    uaDataPresent: true,
+    uaData: {
+      mobile: false,
+      brands: ["Chromium/135", "Google Chrome/135"],
+    },
+    plugins: { length: 5 },
+    pdfViewerEnabled: true,
+    engine: { hasMozInnerScreenX: false, hasChrome: true },
+    screen: { width: 1920, height: 1080 },
+    outerWH: [1440, 900],
+    isExtended: false,
+    fontWidths,
+    tamper: {
+      getParameterWebGL: true,
+      toDataURL: true,
+      getImageData: true,
+      permissionsQuery: true,
+      fnToString: true,
+    },
+  };
+}
+
+function makeAuthApp() {
+  const app = new Hono<{ Bindings: Env }>();
+  app.route("/api/auth", authRoutes);
+  return app;
+}
+
+describe("embedded Cap hardening", () => {
+  test("enables blockAutomatedBrowsers and string obfuscation by default and rejects bots", async () => {
+    const ch = (await issueCapChallenge(env, {
+      protocol: "sha256",
+      challengeCount: 2,
+      challengeDifficulty: 1,
+      hashwxChallengeCount: 4,
+      hashwxDifficulty: 1_000_000,
+      rswT: 75_000,
+      instrumentation: true,
+      blockAutomatedBrowsers: true,
+    })) as Format1ChallengeResult;
+
+    expect(ch.instrumentation).toBeTruthy();
+    const inflated = inflateRawSync(
+      Buffer.from(ch.instrumentation!, "base64"),
+    ).toString("utf8");
+    // Level 4 produces a randomized string lookup table (`_T<hex>`).
+    expect(inflated).toMatch(/_T[0-9a-f]{6}/);
+
+    const { id, state, blockAutomatedBrowsers } =
+      await extractExpectedInstrumentationState(ch.token);
+    expect(blockAutomatedBrowsers).toBe(true);
+
+    const solutions = await solveSha256Format1(ch);
+
+    // 1. Omitting the browser probe `p` must fail (pure HTTP solver).
+    const missingProbe = await redeemCapChallenge(env, {
+      token: ch.token,
+      solutions,
+      instr: { i: id, state },
+    });
+    expect(missingProbe.success).toBe(false);
+
+    // 2. Headless / WebDriver probe must fail.
+    const headlessProbe = await redeemCapChallenge(env, {
+      token: ch.token,
+      solutions,
+      instr: {
+        i: id,
+        state,
+        p: {
+          ...realisticBrowserProbe(),
+          webdriver: true,
+          ua: "Mozilla/5.0 HeadlessChrome/135.0.0.0",
+        },
+        vp: [1280, 720],
+      },
+    });
+    expect(headlessProbe.success).toBe(false);
+
+    // 3. Realistic browser probe succeeds and yields a single-use token.
+    const ok = await redeemCapChallenge(env, {
+      token: ch.token,
+      solutions,
+      instr: {
+        i: id,
+        state,
+        p: realisticBrowserProbe(),
+        vp: [1420, 820],
+      },
+    });
+    expect(ok.success).toBe(true);
+    if (!ok.success) return;
+
+    // Seed expired replay rows so the cleanup trigger runs alongside the claim.
+    const now = Math.floor(Date.now() / 1000);
+    sqlite.run(
+      "INSERT INTO security_replay_claims (claim_hash, claim_type, expires_at, created_at) VALUES ('stale-1', 'cap-token', ?, ?)",
+      [now - 10, now - 60],
+    );
+
+    const ext = { apiEndpoint: "", siteKey: "", secretKey: "" };
+    expect(await verifyCapToken(env, ok.token, "embedded", ext)).toBe(true);
+    // Replay of the same token must be rejected.
+    expect(await verifyCapToken(env, ok.token, "embedded", ext)).toBe(false);
+  });
+
+  test("issues and verifies embedded HashWX (format 2) challenges", async () => {
+    const ch = (await issueCapChallenge(env, {
+      protocol: "hashwx",
+      challengeCount: 50,
+      challengeDifficulty: 4,
+      hashwxChallengeCount: 2,
+      hashwxDifficulty: 4,
+      rswT: 75_000,
+      instrumentation: false,
+      blockAutomatedBrowsers: true,
+    })) as Format2ChallengeResult;
+
+    expect(ch.format).toBe(2);
+    expect(ch.challenges.map((c) => c.protocol)).toEqual(["hashwx", "hashwx"]);
+
+    const state = await hashwxReady();
+    const solutions = ch.challenges.map((entry) => {
+      const { c, d, n } = entry.payload as { c: string; d: number; n: number };
+      const challengeBytes = new Uint8Array(Buffer.from(c, "hex"));
+      const target = hashwxTarget(d);
+      for (let nonce = 0n; nonce < 10_000n; nonce++) {
+        const block = nonce / BigInt(n);
+        const seed = hashwxSeed(challengeBytes, block);
+        if (hashwxHash(state, seed, nonce) <= target) {
+          return { nonce: nonce.toString() };
+        }
+      }
+      throw new Error("failed to find hashwx nonce");
+    });
+
+    const redeemed = await redeemCapChallenge(env, {
+      token: ch.token,
+      solutions,
+    });
+    expect(redeemed.success).toBe(true);
+    if (!redeemed.success) return;
+
+    const ext = { apiEndpoint: "", siteKey: "", secretKey: "" };
+    expect(await verifyCapToken(env, redeemed.token, "embedded", ext)).toBe(
+      true,
+    );
+    expect(await verifyCapToken(env, redeemed.token, "embedded", ext)).toBe(
+      false,
+    );
+  });
+
+  test("issues and verifies embedded RSW time-lock (format 2) challenges with persisted KV keypair", async () => {
+    const ch = (await issueCapChallenge(env, {
+      protocol: "rsw",
+      challengeCount: 50,
+      challengeDifficulty: 4,
+      hashwxChallengeCount: 4,
+      hashwxDifficulty: 1_000_000,
+      rswT: 1_000,
+      instrumentation: true,
+      blockAutomatedBrowsers: true,
+    })) as Format2ChallengeResult;
+
+    expect(ch.format).toBe(2);
+    expect(ch.challenges.map((c) => c.protocol)).toEqual([
+      "rsw",
+      "instrumentation",
+    ]);
+    // Keypair is stored under its own KV key, separate from OIDC RSA keys.
+    expect(await kvSessions.get("system:cap_rsw_keypair")).toBeTruthy();
+    expect(await kvSessions.get("system:rsa_keypair")).toBeNull();
+
+    const rsw = ch.challenges[0].payload as { N: string; x: string; t: number };
+    const N = BigInt(`0x${rsw.N}`);
+    let y = BigInt(`0x${rsw.x}`);
+    for (let i = 0; i < rsw.t; i++) y = (y * y) % N;
+
+    const { id, state } = await extractExpectedInstrumentationState(ch.token);
+
+    // Wrong squaring output is rejected.
+    const bad = await redeemCapChallenge(env, {
+      token: ch.token,
+      solutions: [
+        { y: ((y + 1n) % N).toString(16) },
+        {
+          instr: { i: id, state, p: realisticBrowserProbe(), vp: [1420, 820] },
+        },
+      ],
+    });
+    expect(bad.success).toBe(false);
+
+    // Correct squaring output + realistic browser probe succeeds.
+    const ok = await redeemCapChallenge(env, {
+      token: ch.token,
+      solutions: [
+        { y: y.toString(16) },
+        {
+          instr: { i: id, state, p: realisticBrowserProbe(), vp: [1420, 820] },
+        },
+      ],
+    });
+    expect(ok.success).toBe(true);
+    if (!ok.success) return;
+
+    const ext = { apiEndpoint: "", siteKey: "", secretKey: "" };
+    expect(await verifyCapToken(env, ok.token, "embedded", ext)).toBe(true);
+  });
+
+  test("rate limits /cap/challenge, /cap/redeem, and /register per IP", async () => {
+    await setConfigValues(env.DB, {
+      captcha_providers: ["cap"],
+      cap_mode: "embedded",
+      cap_protocol: "sha256",
+      cap_challenge_count: 1,
+      cap_challenge_difficulty: 1,
+      cap_instrumentation: false,
+    });
+    const app = makeAuthApp();
+    const headers = {
+      "Content-Type": "application/json",
+      "CF-Connecting-IP": "198.51.100.42",
+    };
+
+    // /cap/challenge: 30 allowed per 60s, 31st is 429.
+    for (let i = 0; i < 30; i++) {
+      const res = await app.fetch(
+        new Request("https://prism.example/api/auth/cap/challenge", {
+          method: "POST",
+          headers,
+        }),
+        env,
+        executionCtx,
+      );
+      expect(res.status).toBe(200);
+    }
+    const blockedChallenge = await app.fetch(
+      new Request("https://prism.example/api/auth/cap/challenge", {
+        method: "POST",
+        headers,
+      }),
+      env,
+      executionCtx,
+    );
+    expect(blockedChallenge.status).toBe(429);
+
+    // /cap/redeem: 60 allowed per 60s, 61st is 429.
+    for (let i = 0; i < 60; i++) {
+      const res = await app.fetch(
+        new Request("https://prism.example/api/auth/cap/redeem", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ token: "bad", solutions: [] }),
+        }),
+        env,
+        executionCtx,
+      );
+      expect(res.status).toBe(200);
+    }
+    const blockedRedeem = await app.fetch(
+      new Request("https://prism.example/api/auth/cap/redeem", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ token: "bad", solutions: [] }),
+      }),
+      env,
+      executionCtx,
+    );
+    expect(blockedRedeem.status).toBe(429);
+
+    // /register: 5 allowed per 300s, 6th is 429.
+    for (let i = 0; i < 5; i++) {
+      const res = await app.fetch(
+        new Request("https://prism.example/api/auth/register", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            email: `u${i}@example.com`,
+            username: `user${i}`,
+            password: "password1234",
+          }),
+        }),
+        env,
+        executionCtx,
+      );
+      expect(res.status).toBe(400); // fails captcha, still counts toward IP budget
+    }
+    const blockedRegister = await app.fetch(
+      new Request("https://prism.example/api/auth/register", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          email: "u5@example.com",
+          username: "user5",
+          password: "password1234",
+        }),
+      }),
+      env,
+      executionCtx,
+    );
+    expect(blockedRegister.status).toBe(429);
+  });
+
+  test("captchaRefusal fails closed on unrecognised provider values", async () => {
+    await setConfigValues(env.DB, {
+      captcha_providers: ["pow"],
+    });
+    const refusal = await captchaRefusal(
+      {
+        env,
+        req: { header: () => "198.51.100.7" },
+      },
+      {},
+    );
+    expect(refusal).toBe("captcha_provider_disabled");
+  });
+
+  test("validates embedded Cap config updates", async () => {
+    const allowAll = () => true;
+
+    const valid = await prepareConfigUpdates(
+      {
+        cap_mode: "embedded",
+        cap_protocol: "rsw",
+        cap_challenge_count: 50,
+        cap_challenge_difficulty: 4,
+        cap_hashwx_challenge_count: 4,
+        cap_hashwx_difficulty: 1_000_000,
+        cap_rsw_t: 75_000,
+        cap_instrumentation: true,
+        cap_block_automated_browsers: true,
+      },
+      allowAll,
+    );
+    expect("updates" in valid).toBe(true);
+
+    const badProtocol = await prepareConfigUpdates(
+      { cap_protocol: "invalid" },
+      allowAll,
+    );
+    expect("refused" in badProtocol).toBe(true);
+
+    const badRswT = await prepareConfigUpdates({ cap_rsw_t: 10 }, allowAll);
+    expect("refused" in badRswT).toBe(true);
+
+    const badBool = await prepareConfigUpdates(
+      { cap_block_automated_browsers: "yes" },
+      allowAll,
+    );
+    expect("refused" in badBool).toBe(true);
+  });
+});

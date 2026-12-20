@@ -79,9 +79,11 @@ export function useSettingRows({ set, flag, num }: ConfigDraft) {
       unit?: string;
       min?: number;
       max?: number;
+      wide?: boolean;
     } = {},
   ) => (
     <SettingsRow
+      key={key}
       label={t(labelKey)}
       description={opts.descKey ? t(opts.descKey) : undefined}
     >
@@ -92,6 +94,7 @@ export function useSettingRows({ set, flag, num }: ConfigDraft) {
         unit={opts.unit}
         min={opts.min}
         max={opts.max}
+        wide={opts.wide}
       />
     </SettingsRow>
   );

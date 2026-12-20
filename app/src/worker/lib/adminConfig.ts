@@ -31,12 +31,17 @@ export const ADMIN_CONFIG_KEYS: ReadonlySet<string> = new Set([
   "geetest_captcha_key",
   "geetest_fail_open",
   "cap_mode",
+  "cap_protocol",
   "cap_api_endpoint",
   "cap_site_key",
   "cap_secret_key",
   "cap_challenge_count",
   "cap_challenge_difficulty",
+  "cap_hashwx_challenge_count",
+  "cap_hashwx_difficulty",
+  "cap_rsw_t",
   "cap_instrumentation",
+  "cap_block_automated_browsers",
   "captcha_switch_timeout_seconds",
   "turnstile_endpoint_mode",
   "turnstile_china_site_key",
@@ -297,6 +302,62 @@ export async function prepareConfigUpdates(
     updates.restricted_user_capabilities = sanitizeRestrictedCapabilities(
       updates.restricted_user_capabilities,
     );
+  }
+
+  if (
+    updates.cap_mode !== undefined &&
+    !["embedded", "external"].includes(String(updates.cap_mode))
+  ) {
+    return {
+      refused: {
+        error: "field_invalid",
+        params: { field: "cap_mode" },
+      },
+    };
+  }
+  if (
+    updates.cap_protocol !== undefined &&
+    !["sha256", "hashwx", "rsw"].includes(String(updates.cap_protocol))
+  ) {
+    return {
+      refused: {
+        error: "field_invalid",
+        params: { field: "cap_protocol" },
+      },
+    };
+  }
+  for (const [key, min, max] of [
+    ["cap_challenge_count", 1, 1000],
+    ["cap_challenge_difficulty", 1, 16],
+    ["cap_hashwx_challenge_count", 1, 64],
+    ["cap_hashwx_difficulty", 1, 1_000_000_000],
+    ["cap_rsw_t", 1_000, 1_000_000],
+  ] as const) {
+    const v = updates[key];
+    if (
+      v !== undefined &&
+      (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max)
+    ) {
+      return {
+        refused: {
+          error: "field_int_range",
+          params: { field: key, min, max },
+        },
+      };
+    }
+  }
+  for (const key of [
+    "cap_instrumentation",
+    "cap_block_automated_browsers",
+  ] as const) {
+    if (updates[key] !== undefined && typeof updates[key] !== "boolean") {
+      return {
+        refused: {
+          error: "field_must_be_boolean",
+          params: { field: key },
+        },
+      };
+    }
   }
 
   // Bound sub-team nesting. Anything beyond ~20 is almost certainly a

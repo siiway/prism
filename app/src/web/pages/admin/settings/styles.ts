@@ -35,6 +35,7 @@ export const useSettingsStyles = makeStyles({
   // Full width like the other admin pages, not the account pages' column.
   page: { display: "flex", flexDirection: "column", gap: "20px" },
   num: { width: "120px" },
+  numWide: { width: "150px" },
   select: { width: "260px", maxWidth: "100%" },
   unit: {
     color: tokens.colorNeutralForeground3,
