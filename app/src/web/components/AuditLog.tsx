@@ -57,6 +57,7 @@ import { AuditWebhooks } from "./AuditWebhooks";
 import {
   ColumnOptions,
   ColumnResizeHandle,
+  useColumnReorder,
   columnTableStyle,
   FilterBuilder,
   FormOverlay,
@@ -258,6 +259,7 @@ const RANGES: Range[] = ["all", "24h", "7d", "30d", "custom"];
 
 /** What narrows the log beyond the simple filter (platform only). */
 interface Narrowing {
+  conditions?: FilterCondition[];
   /** Start and end for the time column, either left open. */
   time: [string, string] | null;
   /** Event name from the action column. */
@@ -310,6 +312,9 @@ function queryParams(
   const narrow = f.narrow ?? NOT_NARROWED;
   return {
     ...queryBounds(f),
+    filters: narrow.conditions?.length
+      ? JSON.stringify(narrow.conditions)
+      : undefined,
     action: f.action ?? narrow.action ?? undefined,
     actor_id: f.actorId ?? narrow.actor ?? undefined,
     resource_type: f.resourceType,
@@ -446,22 +451,20 @@ function PlatformAuditLog() {
     },
     {
       id: "actor",
+      allowEmpty: true,
       label: t("audit.colActor"),
       type: "text",
       defaultOperator: "eq",
     },
     {
       id: "resource",
+      allowEmpty: true,
       label: t("audit.colResource"),
       type: "text",
       defaultOperator: "eq",
     },
   ];
 
-  // Applied conditions become one narrowing. The endpoint matches exactly
-  // on actor, resource and action, so a condition it would have to guess at
-  // is left off and named under the toolbar instead of returning rows that
-  // don't match what the reader typed.
   const applyConditions = (next: FilterCondition[]) => {
     const narrow: Narrowing = { ...NOT_NARROWED };
     const ignored: string[] = [];
@@ -474,13 +477,13 @@ function PlatformAuditLog() {
         else ignored.push("time");
       } else if (c.field === "action") {
         if (c.operator === "eq") narrow.action = start;
-        else ignored.push("action");
+        else (narrow.conditions ??= []).push(c);
       } else if (c.field === "actor") {
         if (c.operator === "eq") narrow.actor = start;
-        else ignored.push("actor");
+        else (narrow.conditions ??= []).push(c);
       } else if (c.field === "resource") {
         if (c.operator === "eq") narrow.resource = start;
-        else ignored.push("resource");
+        else (narrow.conditions ??= []).push(c);
       }
     }
     setIgnored(ignored.filter((id) => fields.some((f) => f.id === id)));
@@ -534,6 +537,10 @@ function PlatformAuditLog() {
       setExporting(false);
     }
   };
+
+  const reorderColumn = useColumnReorder(columns, layoutState.columns, (next) =>
+    update({ ...layoutState, columns: next }),
+  );
 
   if (showWebhooks) {
     return (
@@ -789,6 +796,7 @@ function PlatformAuditLog() {
                 return (
                   <th
                     key={c.id}
+                    {...reorderColumn(c.id)}
                     className={styles.platformTh}
                     aria-sort={
                       sorted

@@ -15,6 +15,11 @@ import { recordAudit, auditRequestMeta } from "../lib/audit";
 import type { AuditScope, AuditEventRow } from "../lib/audit";
 import type { Variables } from "../types";
 import type { CodedError } from "../lib/apiError";
+import {
+  auditFilterWhere,
+  parseAuditFilters,
+  type AuditFilter,
+} from "../lib/auditFilters";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
 
@@ -30,6 +35,7 @@ const MAX_PAGE_SIZE = 100;
 // ─── Shared event querying ────────────────────────────────────────────────────
 
 interface EventFilters {
+  conditions: AuditFilter[];
   from?: number;
   to?: number;
   action?: string;
@@ -44,12 +50,15 @@ interface EventFilters {
 
 function readFilters(c: {
   req: { query: (k: string) => string | undefined };
-}): EventFilters {
+}): EventFilters | null {
+  const conditions = parseAuditFilters(c.req.query("filters"));
+  if (!conditions) return null;
   const num = (v: string | undefined) => {
     const n = Number(v);
     return v && Number.isFinite(n) ? n : undefined;
   };
   return {
+    conditions,
     from: num(c.req.query("from")),
     to: num(c.req.query("to")),
     action: c.req.query("action") || undefined,
@@ -91,6 +100,9 @@ function eventWhere(
     where.push(cond);
     args.push(value);
   }
+  const extra = auditFilterWhere(f.conditions);
+  where.push(...extra.clauses);
+  args.push(...extra.args);
   return { clause: where.join(" AND "), args };
 }
 
@@ -534,6 +546,7 @@ function registerScope(
     const r = await resolveScope(c);
     if (!r.ok) return c.json({ error: "forbidden" }, 403);
     const filters = readFilters(c);
+    if (!filters) return c.json({ error: "invalid_request" }, 400);
     const { events, total } = await queryEvents(
       c.env,
       r.scope,
@@ -559,12 +572,9 @@ function registerScope(
     const r = await resolveScope(c);
     if (!r.ok) return c.json({ error: "forbidden" }, 403);
     const format = c.req.query("format") === "csv" ? "csv" : "json";
-    const events = await exportEvents(
-      c.env,
-      r.scope,
-      r.scopeId,
-      readFilters(c),
-    );
+    const filters = readFilters(c);
+    if (!filters) return c.json({ error: "invalid_request" }, 400);
+    const events = await exportEvents(c.env, r.scope, r.scopeId, filters);
 
     const stamp = new Date().toISOString().slice(0, 10);
     const name = `audit-${r.scope}${r.scopeId ? `-${r.scopeId}` : ""}-${stamp}`;

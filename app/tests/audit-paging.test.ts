@@ -70,6 +70,42 @@ beforeEach(() => {
 afterEach(() => sqlite.close());
 
 describe("platform audit log paging", () => {
+  test("wildcards narrow before counting and paging while keeping legacy filters", async () => {
+    event("team.delete", 2_000, { id: "t1" });
+    const filters = encodeURIComponent(
+      JSON.stringify([
+        { field: "action", operator: "wildcard", values: ["USER.*"] },
+      ]),
+    );
+    const page = await list(`?filters=${filters}&limit=2`);
+    expect(page.total).toBe(5);
+    expect(page.events).toHaveLength(2);
+    expect((await list(`?filters=${filters}&action=team.delete`)).total).toBe(
+      0,
+    );
+  });
+
+  test("rejects unknown structured filters and preserves scope authorization", async () => {
+    const filters = encodeURIComponent(
+      JSON.stringify([{ field: "scope", operator: "wildcard", values: ["*"] }]),
+    );
+    const res = await app.fetch(
+      new Request(
+        `https://prism.example/audit/platform/events?filters=${filters}`,
+      ),
+      { DB: d1(sqlite) } as unknown as Env,
+      executionCtx,
+    );
+    expect(res.status).toBe(400);
+    app = build({ id: "someone", role: "user" });
+    const denied = await app.fetch(
+      new Request("https://prism.example/audit/platform/events?filters=[]"),
+      { DB: d1(sqlite) } as unknown as Env,
+      executionCtx,
+    );
+    expect(denied.status).toBe(403);
+  });
+
   test("defaults to the newest 50 rows with the page size reported", async () => {
     const body = await list();
     expect(body.total).toBe(5);
@@ -239,6 +275,23 @@ describe("audit export", () => {
     const rows = JSON.parse(json.text) as Array<{ action: string }>;
     expect(rows).toHaveLength(5);
     expect(rows.every((r) => r.action === "user.update")).toBe(true);
+  });
+
+  test("an export applies structured wildcard conditions", async () => {
+    event("team.delete", 2_000, { id: "t1" });
+    const filters = encodeURIComponent(
+      JSON.stringify([
+        { field: "action", operator: "wildcard", values: ["TEAM.?elete"] },
+      ]),
+    );
+    const json = await exportAs(
+      "/audit/platform/export",
+      `?filters=${filters}`,
+    );
+    expect(json.status).toBe(200);
+    expect(JSON.parse(json.text).map((row: { id: string }) => row.id)).toEqual([
+      "t1",
+    ]);
   });
 
   test("a non-admin cannot export the platform log", async () => {

@@ -1513,6 +1513,7 @@ const buildApi = (request: ApiRequest, getToken: () => string | undefined) => ({
   // `base` is one of: "me", "team/<id>", "platform".
   auditEvents: (base: string, params: AuditQuery = {}) => {
     const qs = new URLSearchParams();
+    if (params.filters) qs.set("filters", params.filters);
     if (params.from) qs.set("from", String(params.from));
     if (params.to) qs.set("to", String(params.to));
     if (params.action) qs.set("action", params.action);

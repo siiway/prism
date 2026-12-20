@@ -55,7 +55,8 @@ platform's lists:
   off rather than returning rows that don't match. Time ranges and the
   **action** and **time range** pickers next to the filter button narrow it the
   same way.
-- **Columns** can be reordered, hidden and widened from **Display options**;
+- Wildcards match the entire text field: `*` matches any number of characters, `?` matches one. You can also filter for missing actors or resources.
+- **Columns** can be moved by dragging a header or pressing Alt + Left or Right on it. Use **Display options** to hide or reset columns;
   dragging a divider resizes only the column on its left and shifts the following columns together. Scroll horizontally on narrow screens. Double-click to restore the default width. Time and action always stay.
 - **Sort** by the **time** heading: newest first, oldest first, then the
   default. The other columns show no sort arrow because the endpoint orders by

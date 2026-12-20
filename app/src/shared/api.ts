@@ -1102,6 +1102,7 @@ export interface AuditEventsResponse {
 }
 
 export interface AuditQuery {
+  filters?: string;
   from?: number;
   to?: number;
   action?: string;
