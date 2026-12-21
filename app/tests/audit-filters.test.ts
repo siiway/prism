@@ -178,6 +178,25 @@ describe("auditFilters unit tests", () => {
         JSON.stringify([{ field: "action", operator: "eq", values: [] }]),
       ),
     ).toBeNull();
+    // IP field rejects suffix-probing operators and accepts clamped prefixes
+    expect(
+      parseAuditFilters(
+        JSON.stringify([
+          { field: "ip", operator: "contains", values: ["113"] },
+        ]),
+      ),
+    ).toBeNull();
+    expect(
+      parseAuditFilters(
+        JSON.stringify([
+          { field: "ip", operator: "prefix", values: ["203.0.113.9"] },
+        ]),
+      ),
+    ).toHaveLength(1);
+    const ipWhere = auditFilterWhere([
+      { field: "ip", operator: "prefix", values: ["203.0.113.9"] },
+    ]);
+    expect(ipWhere.args).toEqual(["203.0.%"]);
   });
 
   test("escapes LIKE metacharacters while translating * and ? globs", () => {
@@ -328,6 +347,45 @@ describe("audit query filtering, sorting, paging, and export auditing", () => {
     });
     expect(badRes.status).toBe(400);
 
+    // Malformed JSON in metadata must not crash auth_via / site_admin filters
+    sqlite
+      .prepare(
+        `INSERT INTO audit_events
+           (id, scope, scope_id, action, actor_id, actor_name, ip, metadata, created_at)
+         VALUES ('e_badjson', 'user', 'u1', 'user.logout', 'u1', 'alice', '203.0.113.77', '{not-json', 50)`,
+      )
+      .run();
+    const safeJsonRes = await req("/api/audit/me/events?auth_via=pat", {
+      cookie: userCookie,
+    });
+    expect(safeJsonRes.status).toBe(200);
+    // Searching by hidden suffix on a legacy unredacted IP row must not match
+    const oracleRes = await req("/api/audit/me/events?q=113.77", {
+      cookie: userCookie,
+    });
+    expect(oracleRes.status).toBe(200);
+    const oracleData = (await oracleRes.json()) as {
+      events: Array<{ id: string }>;
+    };
+    expect(oracleData.events.map((e) => e.id)).not.toContain("e_badjson");
+
+    // Multi-value IN filter uses json_each (single bind per column)
+    const inParam = encodeURIComponent(
+      JSON.stringify([
+        {
+          field: "actor",
+          operator: "in",
+          values: ["admin1", "unknown_bot"],
+        },
+      ]),
+    );
+    const inRes = await req(`/api/audit/me/events?filters=${inParam}`, {
+      cookie: userCookie,
+    });
+    expect(inRes.status).toBe(200);
+    const inData = (await inRes.json()) as { events: Array<{ id: string }> };
+    expect(inData.events.map((e) => e.id)).toEqual(["e4", "e3"]);
+
     // Export as admin on another user's log records audit.export in user AND platform scopes
     const expRes = await req(
       "/api/audit/user/u1/export?format=json&action=user.login*&sort=asc",
@@ -376,8 +434,11 @@ describe("audit webhook test endpoint, diffing, and enriched payloads", () => {
       init?: RequestInit,
     ) => {
       const url = typeof input === "string" ? input : input.toString();
-      if (url.startsWith("https://cloudflare-dns.com/dns-query")) {
-        const parsed = new URL(url);
+      const parsed = new URL(url);
+      if (
+        parsed.hostname === "cloudflare-dns.com" &&
+        parsed.pathname === "/dns-query"
+      ) {
         const type = parsed.searchParams.get("type");
         return new Response(
           JSON.stringify({
@@ -508,5 +569,29 @@ describe("audit webhook test endpoint, diffing, and enriched payloads", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.body).toContain("action=webhook.test;loc=Osaka, JP;");
     expect(sent[0]!.body).toContain('"country":"JP"');
+
+    // 5. Reject malformed Telegram bot_token and invalid webhook event patterns
+    const badTg = await req("/api/audit/platform/webhooks", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        name: "Bad TG",
+        kind: "telegram",
+        config: { bot_token: "123:abc/../../getMe", chat_id: "1" },
+      }),
+    });
+    expect(badTg.status).toBe(400);
+
+    const badEvents = await req("/api/audit/platform/webhooks", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        name: "Bad Events",
+        kind: "general",
+        events: ["invalid event name!"],
+        config: { url: "https://siem.example.com/ingest", method: "POST" },
+      }),
+    });
+    expect(badEvents.status).toBe(400);
   });
 });

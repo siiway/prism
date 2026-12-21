@@ -376,7 +376,8 @@ adminRoutes.post("/", async (c) => {
     )
     .run();
 
-  const teamTarget = audience === "team" ? (body.team_id ?? null) : null;
+  const teamTarget =
+    audience === "team" && body.is_published ? (body.team_id ?? null) : null;
   auditNotice(
     c,
     body.is_published ? "admin.notice.publish" : "admin.notice.create",
@@ -384,7 +385,7 @@ adminRoutes.post("/", async (c) => {
     {
       audience,
       level: body.level ?? "info",
-      team_id: teamTarget,
+      team_id: audience === "team" ? (body.team_id ?? null) : null,
       is_published: !!body.is_published,
       starts_at: body.starts_at ?? null,
       ends_at: body.ends_at ?? null,
@@ -524,29 +525,77 @@ adminRoutes.patch("/:id", async (c) => {
       to_bytes: new TextEncoder().encode(updated!.body).byteLength,
     } as unknown as { from: unknown; to: unknown };
   }
-  const extraTargets: AuditTarget[] = [];
-  if (existing.audience === "team" && existing.team_id)
-    extraTargets.push({ scope: "team", scopeId: existing.team_id });
-  if (updated?.audience === "team" && updated.team_id)
-    extraTargets.push({ scope: "team", scopeId: updated.team_id });
-
   const wasPublished = existing.is_published === 1;
   const nowPublished = body.is_published ?? wasPublished;
-  auditNotice(
-    c,
+  const noticeAction =
     !wasPublished && nowPublished
       ? "admin.notice.publish"
       : wasPublished && !nowPublished
         ? "admin.notice.unpublish"
-        : "admin.notice.update",
+        : "admin.notice.update";
+  const samePublishedTeam =
+    existing.audience === "team" &&
+    updated?.audience === "team" &&
+    existing.team_id !== null &&
+    existing.team_id === updated.team_id &&
+    (wasPublished || nowPublished);
+
+  // Full diff always goes to platform scope; only mirror the diff directly to
+  // a team when the notice stayed on that same team and was/is published.
+  // Cross-audience or cross-team moves emit a sanitized team entry so internal
+  // admin notice titles or another team's ID never leak.
+  auditNotice(
+    c,
+    noticeAction,
     { id, title: updated?.title ?? existing.title },
     {
       fields: diff.fields,
       changes: diff.changes,
       dismissals_reset: resetCount,
     },
-    extraTargets,
+    samePublishedTeam ? [{ scope: "team", scopeId: existing.team_id! }] : [],
   );
+
+  if (!samePublishedTeam) {
+    if (existing.audience === "team" && existing.team_id && wasPublished) {
+      auditRequestAction(
+        c,
+        {
+          action: "admin.notice.unpublish",
+          resourceType: "notice",
+          resourceId: id,
+          resourceName: existing.title,
+          metadata: {
+            site_admin: true,
+            team_id: existing.team_id,
+            dismissals_reset: resetCount,
+          },
+        },
+        [{ scope: "team", scopeId: existing.team_id }],
+      );
+    }
+    if (updated?.audience === "team" && updated.team_id && nowPublished) {
+      auditRequestAction(
+        c,
+        {
+          action: "admin.notice.publish",
+          resourceType: "notice",
+          resourceId: id,
+          resourceName: updated.title,
+          metadata: {
+            site_admin: true,
+            team_id: updated.team_id,
+            level: updated.level,
+            starts_at: updated.starts_at,
+            ends_at: updated.ends_at,
+            is_dismissible: updated.is_dismissible === 1,
+            pinned: updated.pinned === 1,
+          },
+        },
+        [{ scope: "team", scopeId: updated.team_id }],
+      );
+    }
+  }
 
   return c.json({ notice: serialize(updated!), dismissals_reset: resetCount });
 });
@@ -579,7 +628,9 @@ adminRoutes.delete("/:id", async (c) => {
       team_id: existing.team_id,
       was_published: existing.is_published === 1,
     },
-    existing.audience === "team" && existing.team_id
+    existing.audience === "team" &&
+      existing.team_id &&
+      existing.is_published === 1
       ? [{ scope: "team", scopeId: existing.team_id }]
       : [],
   );

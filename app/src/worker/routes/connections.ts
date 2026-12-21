@@ -1891,7 +1891,7 @@ app.post("/2fa/verify", async (c) => {
         actorName: null,
         resourceType: "user",
         resourceId: state.userId,
-        resourceName: state.providerName,
+        resourceName: null,
         ip: meta2fa.ip ?? ip,
         userAgent: meta2fa.userAgent,
         geo: meta2fa.geo,

@@ -479,7 +479,10 @@ app.patch("/me", async (c) => {
         };
       }
     }
-    if (body.github_readme_token !== undefined) {
+    if (
+      body.github_readme_token !== undefined &&
+      (beforeRow.github_readme_token || row.github_readme_token)
+    ) {
       changes.github_readme_token = {
         from: beforeRow.github_readme_token ? "***" : "",
         to: row.github_readme_token ? "***" : "",

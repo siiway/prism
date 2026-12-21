@@ -344,6 +344,49 @@ export const AUDIT_EVENT_CATALOG: Record<
     ],
     invite: ["create", "update", "enable", "disable", "revoke"],
     oauth_source: ["create", "update", "delete", "migrate"],
+    // Elevated admin actions on teams, apps, and domains are mirrored to platform scope.
+    team: [
+      "create",
+      "subteam.create",
+      "update",
+      "delete",
+      "member.add",
+      "member.role_change",
+      "member.leave",
+      "member.remove",
+      "ownership.transfer",
+      "group.create",
+      "group.update",
+      "group.delete",
+      "member.groups_change",
+      "invite.create",
+      "invite.update",
+      "invite.enable",
+      "invite.disable",
+      "invite.revoke",
+      "oauth.scope_grant",
+    ],
+    app: [
+      "create",
+      "update",
+      "delete",
+      "transfer",
+      "secret.rotate",
+      "webhook.create",
+      "webhook.update",
+      "webhook.delete",
+      "webhook.test",
+      "scope_definition.create",
+      "scope_definition.update",
+      "scope_definition.delete",
+      "scope_access_rule.create",
+      "scope_access_rule.delete",
+      "access_rule.create",
+      "access_rule.delete",
+      "saml.configure",
+      "saml.delete",
+    ],
+    domain: ["add", "verify", "verify_failed", "delete", "transfer", "share"],
     audit: ["export"],
     webhook: ["create", "update", "delete", "test"],
   },
@@ -366,6 +409,33 @@ export type ParseResult =
   | { ok: false; reason: "format" | "unknown"; token: string };
 
 const TYPE_TOKEN = /^[a-z_]+$/;
+const GLOB_TOKEN = /^[a-z0-9_.*?]+$/;
+
+function matchGlob(pattern: string, text: string): boolean {
+  let pi = 0;
+  let ti = 0;
+  let starIdx = -1;
+  let matchIdx = 0;
+  while (ti < text.length) {
+    if (
+      pi < pattern.length &&
+      (pattern[pi] === "?" || pattern[pi] === text[ti])
+    ) {
+      pi++;
+      ti++;
+    } else if (pi < pattern.length && pattern[pi] === "*") {
+      starIdx = pi++;
+      matchIdx = ti;
+    } else if (starIdx !== -1) {
+      pi = starIdx + 1;
+      ti = ++matchIdx;
+    } else {
+      return false;
+    }
+  }
+  while (pi < pattern.length && pattern[pi] === "*") pi++;
+  return pi === pattern.length;
+}
 
 /** Parse a filter string into a checkbox selection, validating every token. */
 export function parseEvents(raw: string, scope: AuditScopeKey): ParseResult {
@@ -382,6 +452,22 @@ export function parseEvents(raw: string, scope: AuditScopeKey): ParseResult {
       all = true;
       continue;
     }
+    if (token.includes("*") || token.includes("?")) {
+      if (!GLOB_TOKEN.test(token))
+        return { ok: false, reason: "format", token };
+      let matched = 0;
+      for (const [type, events] of Object.entries(catalog)) {
+        for (const e of events) {
+          const full = `${type}.${e}`;
+          if (matchGlob(token, full)) {
+            leaves.add(full);
+            matched++;
+          }
+        }
+      }
+      if (matched === 0) return { ok: false, reason: "unknown", token };
+      continue;
+    }
     const dot = token.indexOf(".");
     if (dot <= 0) return { ok: false, reason: "format", token };
     const type = token.slice(0, dot);
@@ -389,10 +475,6 @@ export function parseEvents(raw: string, scope: AuditScopeKey): ParseResult {
     if (!TYPE_TOKEN.test(type) || !event)
       return { ok: false, reason: "format", token };
     if (!(type in catalog)) return { ok: false, reason: "unknown", token };
-    if (event === "*") {
-      for (const e of catalog[type]) leaves.add(`${type}.${e}`);
-      continue;
-    }
     if (!catalog[type].includes(event))
       return { ok: false, reason: "unknown", token };
     leaves.add(`${type}.${event}`);

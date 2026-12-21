@@ -1006,7 +1006,8 @@ describe("teams, apps, OAuth, SAML, and admin audit logging", () => {
       init?: RequestInit,
     ) => {
       const url = typeof input === "string" ? input : input.toString();
-      if (url.includes("cloudflare-dns.com")) {
+      const parsed = new URL(url);
+      if (parsed.hostname === "cloudflare-dns.com") {
         return new Response(
           JSON.stringify({
             Status: 0,

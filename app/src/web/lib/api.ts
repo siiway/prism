@@ -398,7 +398,11 @@ type ApiRequest = <T>(
   token?: string,
 ) => Promise<T>;
 
-const buildApi = (request: ApiRequest, getToken: () => string | undefined) => ({
+const buildApi = (
+  request: ApiRequest,
+  getToken: () => string | undefined,
+  translate?: ApiErrorTranslator,
+) => ({
   // ─── Init ────────────────────────────────────────────────────────────────
   initStatus: () => request<{ initialized: boolean }>("GET", "/init/status"),
   init: (body: {
@@ -2481,7 +2485,31 @@ const buildApi = (request: ApiRequest, getToken: () => string | undefined) => ({
       credentials: "include",
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     });
-    if (!res.ok) throw new ApiError(res.status, "Export failed");
+    if (!res.ok) {
+      const contentType = res.headers.get("Content-Type") ?? "";
+      let data: unknown = null;
+      if (contentType.includes("application/json")) {
+        try {
+          data = await res.json();
+        } catch {
+          data = null;
+        }
+      }
+      const body =
+        typeof data === "object" && data !== null
+          ? (data as Record<string, unknown>)
+          : null;
+      const sent = typeof body?.error === "string" ? body.error : null;
+      const code = sent ?? "http_error";
+      const params =
+        sent && typeof body?.params === "object" && body.params !== null
+          ? (body.params as ApiErrorParams)
+          : sent
+            ? undefined
+            : { status: res.status };
+      const message = translate?.(code, params) ?? code;
+      throw new ApiError(res.status, message, data, code, params);
+    }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -2887,7 +2915,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
   const request: ApiRequest = (method, path, body, token) =>
     performRequest(options, method, path, body, token);
   const getToken = options.getToken ?? (() => undefined);
-  return buildApi(request, getToken);
+  return buildApi(request, getToken, options.translate);
 }
 
 export type ApiClient = ReturnType<typeof createApiClient>;
