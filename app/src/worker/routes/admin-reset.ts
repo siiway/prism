@@ -4,6 +4,12 @@ import { Hono, type Context } from "hono";
 import { getConfig } from "../lib/config";
 import { verifyAnyTotp } from "../lib/totp";
 import { PRISM_INTERNAL_CLIENT_ID, grantSudo, isSudoActive } from "../lib/sudo";
+import {
+  auditAdmin,
+  auditAuthContext,
+  auditRequestMeta,
+  recordAudit,
+} from "../lib/audit";
 import type { Variables } from "../types";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
@@ -156,6 +162,34 @@ app.post("/reset/request", async (c) => {
     expirationTtl: Math.max(60, RESET_COOLDOWN_SECONDS + 86400),
   });
 
+  const meta = auditRequestMeta(c);
+  await recordAudit(
+    c.env,
+    c.executionCtx,
+    {
+      scope: "platform",
+      scopeId: null,
+      action: "admin.reset.request",
+      actorId: user.id,
+      actorName: user.username,
+      resourceType: "platform",
+      resourceId: null,
+      resourceName: "instance",
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      geo: meta.geo,
+      metadata: {
+        ...auditAuthContext(c),
+        requested_at: now,
+        eligible_at: eligibleAt,
+        cooldown_required: cooldownRequired,
+        cooldown_days: cooldownRequired ? 7 : 0,
+        site_admin: true,
+      },
+    },
+    { awaitDelivery: true },
+  );
+
   return c.json({
     requested_at: now,
     eligible_at: eligibleAt,
@@ -163,7 +197,20 @@ app.post("/reset/request", async (c) => {
 });
 
 app.post("/reset/cancel", async (c) => {
+  const existing = await loadPendingReset(c.env.KV_CACHE);
   await c.env.KV_CACHE.delete(resetRequestKvKey());
+  auditAdmin(
+    c,
+    "admin.reset.cancel",
+    "platform",
+    null,
+    {
+      had_pending_request: !!existing,
+      requested_by: existing?.user_id ?? null,
+      requested_at: existing?.requested_at ?? null,
+    },
+    "instance",
+  );
   return c.json({ cancelled: true });
 });
 
@@ -196,6 +243,37 @@ app.post("/reset/confirm", async (c) => {
 
   const refusal = await sudoOrTotpRefusal(c, body.totp_code);
   if (refusal) return refusal;
+
+  // Record and deliver BEFORE wiping D1 and KV so external platform webhooks
+  // receive the reset notification while the webhook config still exists.
+  const user = c.get("user");
+  const meta = auditRequestMeta(c);
+  await recordAudit(
+    c.env,
+    c.executionCtx,
+    {
+      scope: "platform",
+      scopeId: null,
+      action: "admin.reset.confirm",
+      actorId: user.id,
+      actorName: user.username,
+      resourceType: "platform",
+      resourceId: null,
+      resourceName: "instance",
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      geo: meta.geo,
+      metadata: {
+        ...auditAuthContext(c),
+        requested_at: pending.requested_at,
+        requested_by: pending.user_id,
+        eligible_at: pending.eligible_at,
+        confirmed_at: now,
+        site_admin: true,
+      },
+    },
+    { awaitDelivery: true },
+  );
 
   // Delete all data in reverse dependency order (leaves first)
   await c.env.DB.batch([

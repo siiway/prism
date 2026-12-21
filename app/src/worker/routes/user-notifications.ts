@@ -19,6 +19,7 @@ import type {
   Variables,
 } from "../types";
 import { RULE_NAME_MAX_LENGTH } from "../../shared/limits";
+import { auditRequestAction } from "../lib/audit";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
 const app = new Hono<AppEnv>();
@@ -233,6 +234,29 @@ app.put("/me/notifications", async (c) => {
     .bind(user.id, JSON.stringify(valid))
     .run();
 
+  const configuredEvents = Object.entries(valid)
+    .filter(
+      ([, r]) =>
+        (r.email?.length ?? 0) > 0 ||
+        (r.tg?.length ?? 0) > 0 ||
+        (r.discord?.length ?? 0) > 0,
+    )
+    .map(([ev]) => ev);
+  auditRequestAction(
+    c,
+    {
+      action: "user.notifications.update",
+      resourceType: "notification_prefs",
+      resourceId: user.id,
+      resourceName: `@${user.username}`,
+      metadata: {
+        events_configured: configuredEvents,
+        event_count: configuredEvents.length,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
+
   return c.json({ rules: valid });
 });
 
@@ -329,6 +353,22 @@ app.post("/me/notification-rulesets", async (c) => {
       return c.json({ error: "ruleset_name_taken" }, 409);
     throw err;
   }
+  auditRequestAction(
+    c,
+    {
+      action: "user.notification_ruleset.create",
+      resourceType: "notification_ruleset",
+      resourceId: id,
+      resourceName: name,
+      metadata: {
+        ruleset_id: id,
+        name,
+        is_active: wantActive,
+        rule_count: cleanedRules?.length ?? 0,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
   return c.json(
     {
       ruleset: {
@@ -356,10 +396,10 @@ app.put("/me/notification-rulesets/:id", async (c) => {
   }>();
 
   const existing = await c.env.DB.prepare(
-    "SELECT id FROM notification_rulesets WHERE id = ? AND user_id = ?",
+    "SELECT id, name, rules, is_active FROM notification_rulesets WHERE id = ? AND user_id = ?",
   )
     .bind(id, user.id)
-    .first<{ id: string }>();
+    .first<{ id: string; name: string; rules: string; is_active: number }>();
   if (!existing) return c.json({ error: "not_found" }, 404);
 
   const sets: string[] = [];
@@ -425,6 +465,53 @@ app.put("/me/notification-rulesets/:id", async (c) => {
   )
     .bind(id)
     .first<RulesetRow>();
+  if (row) {
+    const updatedJson = rulesetToJson(row);
+    const changes: Record<string, { from: unknown; to: unknown }> = {};
+    if (body.name !== undefined && existing.name !== row.name) {
+      changes.name = { from: existing.name, to: row.name };
+    }
+    if (
+      willToggleActive &&
+      (existing.is_active === 1) !== updatedJson.is_active
+    ) {
+      changes.is_active = {
+        from: existing.is_active === 1,
+        to: updatedJson.is_active,
+      };
+    }
+    if (body.rules !== undefined && existing.rules !== row.rules) {
+      let prevCount = 0;
+      try {
+        const prev = JSON.parse(existing.rules);
+        if (Array.isArray(prev)) prevCount = prev.length;
+      } catch {
+        /* ignore */
+      }
+      changes.rules = {
+        from: { rule_count: prevCount },
+        to: { rule_count: updatedJson.rules.length },
+      };
+    }
+    auditRequestAction(
+      c,
+      {
+        action: "user.notification_ruleset.update",
+        resourceType: "notification_ruleset",
+        resourceId: row.id,
+        resourceName: row.name,
+        metadata: {
+          ruleset_id: row.id,
+          name: row.name,
+          is_active: updatedJson.is_active,
+          rule_count: updatedJson.rules.length,
+          changed_fields: Object.keys(changes),
+          changes,
+        },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
+  }
   return c.json({ ruleset: row ? rulesetToJson(row) : null });
 });
 
@@ -432,12 +519,33 @@ app.put("/me/notification-rulesets/:id", async (c) => {
 app.delete("/me/notification-rulesets/:id", async (c) => {
   const user = c.get("user");
   const id = c.req.param("id");
+  const existing = await c.env.DB.prepare(
+    "SELECT id, name, is_active FROM notification_rulesets WHERE id = ? AND user_id = ?",
+  )
+    .bind(id, user.id)
+    .first<{ id: string; name: string; is_active: number }>();
+  if (!existing) return c.json({ error: "not_found" }, 404);
   const result = await c.env.DB.prepare(
     "DELETE FROM notification_rulesets WHERE id = ? AND user_id = ?",
   )
     .bind(id, user.id)
     .run();
   if (!result.meta?.changes) return c.json({ error: "not_found" }, 404);
+  auditRequestAction(
+    c,
+    {
+      action: "user.notification_ruleset.delete",
+      resourceType: "notification_ruleset",
+      resourceId: existing.id,
+      resourceName: existing.name,
+      metadata: {
+        ruleset_id: existing.id,
+        name: existing.name,
+        was_active: existing.is_active === 1,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
   return c.json({ ok: true });
 });
 

@@ -142,8 +142,8 @@ export default {
   fetch: app.fetch.bind(app),
 
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(runReverification(env.DB));
-    ctx.waitUntil(runImapPoll(env, env.KV_CACHE));
+    ctx.waitUntil(runReverification(env.DB, { env, ctx }));
+    ctx.waitUntil(runImapPoll(env, env.KV_CACHE, ctx));
     ctx.waitUntil(purgeAppEventQueue(env.DB).catch(() => {}));
     ctx.waitUntil(sweepExpiredSecurityState(env.DB).catch(() => {}));
     ctx.waitUntil(sweepExpiredSessions(env.DB).catch(() => {}));

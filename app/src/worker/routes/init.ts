@@ -4,6 +4,8 @@ import { Hono } from "hono";
 import { isInitialized, setConfigValue } from "../lib/config";
 import { hashPassword, randomId } from "../lib/crypto";
 import { issueSession } from "../lib/session";
+import { auditRequestMeta, recordAudit } from "../lib/audit";
+import { getIp } from "../lib/clientIp";
 import { optionalDisplayName } from "../lib/displayName";
 import { toSessionUser } from "../lib/sessionUser";
 import type { UserRow, Variables } from "../types";
@@ -98,8 +100,37 @@ app.post("/", async (c) => {
     .first<UserRow>();
   if (!user) return c.json({ error: "user_create_failed" }, 500);
 
+  const meta = auditRequestMeta(c);
+  const initEntry = {
+    action: "platform.init",
+    actorId: user.id,
+    actorName: user.username,
+    resourceType: "user",
+    resourceId: user.id,
+    resourceName: `@${user.username}`,
+    ip: meta.ip ?? getIp(c),
+    userAgent: meta.userAgent,
+    geo: meta.geo,
+    metadata: {
+      username: user.username,
+      email: user.email,
+      display_name: user.display_name,
+      role: user.role,
+      site_name: body.site_name ?? null,
+    },
+  };
+  c.executionCtx.waitUntil(
+    recordAudit(c.env, c.executionCtx, [
+      { scope: "platform", scopeId: null, ...initEntry },
+      { scope: "user", scopeId: user.id, ...initEntry },
+    ]),
+  );
+
   // The bootstrap admin's first session (30 days).
-  await issueSession(c, user, 30 * 24 * 60 * 60, ["pwd"]);
+  await issueSession(c, user, 30 * 24 * 60 * 60, ["pwd"], {
+    method: "init",
+    initial_setup: true,
+  });
   return c.json(
     { user: await toSessionUser(c.env.APP_URL, c.env.DB, user) },
     201,

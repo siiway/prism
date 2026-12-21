@@ -1096,17 +1096,35 @@ export interface AuditEventsResponse {
   events: AuditEvent[];
   total: number;
   page: number;
+  page_size: number;
   actions: string[];
 }
 
 export interface AuditQuery {
+  q?: string;
+  filters?: string;
   from?: number;
   to?: number;
   action?: string;
   actor_id?: string;
+  actor?: string;
   resource_type?: string;
   resource_id?: string;
+  resource?: string;
+  auth_via?: string;
+  site_admin?: boolean;
   page?: number;
+  limit?: number;
+  sort?: "asc" | "desc";
+}
+
+export interface AuditWebhookTestResponse {
+  webhook: AuditWebhook;
+  delivery: {
+    success: boolean;
+    status: number | null;
+    body: string;
+  };
 }
 
 export type AuditWebhookKind = "discord" | "telegram" | "general";

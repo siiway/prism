@@ -50,8 +50,14 @@ import {
   isMonochromeDarkProvider,
 } from "../../shared/providerIcons";
 import { verifyAnyTotp } from "../lib/totp";
-import { checkLoginTotpLimit } from "../lib/loginRateLimit";
+import { checkLoginTotpLimit, logLoginError } from "../lib/loginRateLimit";
 import { issueSession } from "../lib/session";
+import {
+  auditRequestAction,
+  auditRequestMeta,
+  recordAudit,
+} from "../lib/audit";
+import { geoJson } from "../lib/geo";
 import { toSessionUser } from "../lib/sessionUser";
 import type {
   OAuthSourceRow,
@@ -721,11 +727,12 @@ app.post("/:provider/tg-verify", optionalAuth, async (c) => {
       .first();
     if (alreadyLinked) return c.json({ error: "already_connected" }, 409);
 
+    const connId = randomId();
     await c.env.DB.prepare(
       "INSERT INTO social_connections (id, user_id, provider, provider_user_id, access_token, profile_data, connected_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
       .bind(
-        randomId(),
+        connId,
         userId,
         slug,
         providerUserId,
@@ -734,6 +741,32 @@ app.post("/:provider/tg-verify", optionalAuth, async (c) => {
         now,
       )
       .run();
+
+    const tgMeta = auditRequestMeta(c);
+    c.executionCtx.waitUntil(
+      recordAudit(c.env, c.executionCtx, {
+        scope: "user",
+        scopeId: userId,
+        action: "user.connection.add",
+        actorId: userId,
+        actorName: c.get("user")?.username ?? null,
+        resourceType: "social_connection",
+        resourceId: connId,
+        resourceName: source.name,
+        ip: tgMeta.ip ?? getIp(c),
+        userAgent: tgMeta.userAgent,
+        geo: tgMeta.geo,
+        metadata: {
+          connection_id: connId,
+          provider_slug: slug,
+          base_provider: "telegram",
+          provider_name: source.name,
+          provider_user_id: providerUserId,
+          provider_username: tgData.username ?? null,
+          via: "connect",
+        },
+      }),
+    );
 
     c.executionCtx.waitUntil(
       deliverUserEmailNotifications(
@@ -793,7 +826,44 @@ app.post("/:provider/tg-verify", optionalAuth, async (c) => {
 
   if (linkedUsers.length === 1) {
     const user = linkedUsers[0];
-    if (!user.is_active) return c.json({ error: "account_disabled" }, 403);
+    const tgMeta = auditRequestMeta(c);
+    if (!user.is_active) {
+      c.executionCtx.waitUntil(
+        logLoginError(
+          c.env.DB,
+          "account_disabled",
+          user.username,
+          getIp(c),
+          tgMeta.userAgent,
+          geoJson(c),
+          { user_id: user.id, method: "social", provider_slug: slug },
+        ).catch(() => {}),
+      );
+      c.executionCtx.waitUntil(
+        recordAudit(c.env, c.executionCtx, {
+          scope: "user",
+          scopeId: user.id,
+          action: "user.login.failed",
+          actorId: null,
+          actorName: null,
+          resourceType: "user",
+          resourceId: user.id,
+          resourceName: `@${user.username}`,
+          ip: tgMeta.ip ?? getIp(c),
+          userAgent: tgMeta.userAgent,
+          geo: tgMeta.geo,
+          metadata: {
+            method: "social",
+            reason: "account_disabled",
+            provider_slug: slug,
+            base_provider: "telegram",
+            provider_name: source.name,
+            provider_user_id: providerUserId,
+          },
+        }),
+      );
+      return c.json({ error: "account_disabled" }, 403);
+    }
     await c.env.DB.prepare(
       "UPDATE social_connections SET profile_data = ? WHERE user_id = ? AND provider = ? AND provider_user_id = ?",
     )
@@ -804,6 +874,7 @@ app.post("/:provider/tg-verify", optionalAuth, async (c) => {
       c.env.DB,
       user.id,
       config.social_verify_ttl_days,
+      { env: c.env, ctx: c.executionCtx, meta: tgMeta },
     );
 
     if (await socialLoginNeedsTotp(c.env, user.id, source)) {
@@ -827,7 +898,14 @@ app.post("/:provider/tg-verify", optionalAuth, async (c) => {
         c.env.APP_URL,
       ).catch(() => {}),
     );
-    await issueSession(c, user, SOCIAL_SESSION_TTL, ["ext"]);
+    await issueSession(c, user, SOCIAL_SESSION_TTL, ["ext"], {
+      method: "social",
+      provider_slug: slug,
+      base_provider: "telegram",
+      provider_name: source.name,
+      provider_user_id: providerUserId,
+      trusted: source.trusted,
+    });
     return c.json({
       type: "login",
       user: await toSessionUser(c.env.APP_URL, c.env.DB, user),
@@ -1066,11 +1144,12 @@ app.get("/:provider/callback", optionalAuth, async (c) => {
 
     const storedAccess = await encryptSecret(c.env, accessToken);
     const storedRefresh = await encryptSecret(c.env, refreshToken);
+    const connId = randomId();
     await c.env.DB.prepare(
       "INSERT INTO social_connections (id, user_id, provider, provider_user_id, access_token, refresh_token, token_expires_at, profile_data, connected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
       .bind(
-        randomId(),
+        connId,
         userId,
         slug,
         providerUserId,
@@ -1082,12 +1161,13 @@ app.get("/:provider/callback", optionalAuth, async (c) => {
       )
       .run();
 
+    const cbMeta = auditRequestMeta(c);
     // Auto-verify email if provider confirms the same address
     const connectingUser = await c.env.DB.prepare(
-      "SELECT email, email_verified FROM users WHERE id = ?",
+      "SELECT email, email_verified, username FROM users WHERE id = ?",
     )
       .bind(userId)
-      .first<{ email: string; email_verified: number }>();
+      .first<{ email: string; email_verified: number; username: string }>();
     if (connectingUser) {
       c.executionCtx.waitUntil(
         trySocialEmailVerify(
@@ -1097,9 +1177,36 @@ app.get("/:provider/callback", optionalAuth, async (c) => {
           connectingUser.email_verified,
           providerEmail,
           slug,
+          { env: c.env, ctx: c.executionCtx, meta: cbMeta },
         ).catch(() => {}),
       );
     }
+
+    c.executionCtx.waitUntil(
+      recordAudit(c.env, c.executionCtx, {
+        scope: "user",
+        scopeId: userId,
+        action: "user.connection.add",
+        actorId: userId,
+        actorName: connectingUser?.username ?? c.get("user")?.username ?? null,
+        resourceType: "social_connection",
+        resourceId: connId,
+        resourceName: source.name,
+        ip: cbMeta.ip ?? getIp(c),
+        userAgent: cbMeta.userAgent,
+        geo: cbMeta.geo,
+        metadata: {
+          connection_id: connId,
+          provider_slug: slug,
+          base_provider: provider,
+          provider_name: source.name,
+          provider_user_id: providerUserId,
+          provider_email_present: !!providerEmail,
+          has_refresh_token: !!refreshToken,
+          via: "connect",
+        },
+      }),
+    );
 
     c.executionCtx.waitUntil(
       deliverUserEmailNotifications(
@@ -1171,8 +1278,44 @@ app.get("/:provider/callback", optionalAuth, async (c) => {
   if (linkedUsers.length === 1) {
     // Single account — log in directly and refresh the token
     const user = linkedUsers[0];
-    if (!user.is_active)
+    const cbMeta = auditRequestMeta(c);
+    if (!user.is_active) {
+      c.executionCtx.waitUntil(
+        logLoginError(
+          c.env.DB,
+          "account_disabled",
+          user.username,
+          getIp(c),
+          cbMeta.userAgent,
+          geoJson(c),
+          { user_id: user.id, method: "social", provider_slug: slug },
+        ).catch(() => {}),
+      );
+      c.executionCtx.waitUntil(
+        recordAudit(c.env, c.executionCtx, {
+          scope: "user",
+          scopeId: user.id,
+          action: "user.login.failed",
+          actorId: null,
+          actorName: null,
+          resourceType: "user",
+          resourceId: user.id,
+          resourceName: `@${user.username}`,
+          ip: cbMeta.ip ?? getIp(c),
+          userAgent: cbMeta.userAgent,
+          geo: cbMeta.geo,
+          metadata: {
+            method: "social",
+            reason: "account_disabled",
+            provider_slug: slug,
+            base_provider: provider,
+            provider_name: source.name,
+            provider_user_id: providerUserId,
+          },
+        }),
+      );
       return c.redirect(`${c.env.APP_URL}/login?error=account_disabled`);
+    }
     const storedAccess = await encryptSecret(c.env, accessToken);
     const storedRefresh = await encryptSecret(c.env, refreshToken);
     await c.env.DB.prepare(
@@ -1197,11 +1340,13 @@ app.get("/:provider/callback", optionalAuth, async (c) => {
       user.email_verified,
       providerEmail,
       slug,
+      { env: c.env, ctx: c.executionCtx, meta: cbMeta },
     );
     await checkSocialVerifyExpiry(
       c.env.DB,
       user.id,
       config.social_verify_ttl_days,
+      { env: c.env, ctx: c.executionCtx, meta: cbMeta },
     );
 
     // Untrusted-source gate: if the source is not fully trusted and the
@@ -1231,7 +1376,14 @@ app.get("/:provider/callback", optionalAuth, async (c) => {
         c.env.APP_URL,
       ).catch(() => {}),
     );
-    await issueSession(c, user, SOCIAL_SESSION_TTL, ["ext"]);
+    await issueSession(c, user, SOCIAL_SESSION_TTL, ["ext"], {
+      method: "social",
+      provider_slug: slug,
+      base_provider: provider,
+      provider_name: source.name,
+      provider_user_id: providerUserId,
+      trusted: source.trusted,
+    });
     return c.redirect(`${c.env.APP_URL}/auth/callback`);
   }
 
@@ -1365,7 +1517,45 @@ app.post("/complete", async (c) => {
       .bind(body.user_id)
       .first<UserRow>();
     if (!user) return c.json({ error: "user_not_found" }, 404);
-    if (!user.is_active) return c.json({ error: "account_disabled" }, 403);
+    const completeMeta = auditRequestMeta(c);
+    if (!user.is_active) {
+      c.executionCtx.waitUntil(
+        logLoginError(
+          c.env.DB,
+          "account_disabled",
+          user.username,
+          getIp(c),
+          completeMeta.userAgent,
+          geoJson(c),
+          { user_id: user.id, method: "social", provider_slug: state.provider },
+        ).catch(() => {}),
+      );
+      c.executionCtx.waitUntil(
+        recordAudit(c.env, c.executionCtx, {
+          scope: "user",
+          scopeId: user.id,
+          action: "user.login.failed",
+          actorId: null,
+          actorName: null,
+          resourceType: "user",
+          resourceId: user.id,
+          resourceName: `@${user.username}`,
+          ip: completeMeta.ip ?? getIp(c),
+          userAgent: completeMeta.userAgent,
+          geo: completeMeta.geo,
+          metadata: {
+            method: "social",
+            reason: "account_disabled",
+            provider_slug: state.provider,
+            base_provider: baseProvider,
+            provider_name: completeSource?.name ?? state.provider,
+            provider_user_id: state.providerUserId,
+            multi_account_select: true,
+          },
+        }),
+      );
+      return c.json({ error: "account_disabled" }, 403);
+    }
     await spend();
 
     const storedAccess = await encryptSecret(c.env, state.accessToken);
@@ -1392,11 +1582,13 @@ app.post("/complete", async (c) => {
       user.email_verified,
       state.providerEmail,
       state.provider,
+      { env: c.env, ctx: c.executionCtx, meta: completeMeta },
     );
     await checkSocialVerifyExpiry(
       c.env.DB,
       user.id,
       completeCfg.social_verify_ttl_days,
+      { env: c.env, ctx: c.executionCtx, meta: completeMeta },
     );
 
     if (
@@ -1424,7 +1616,15 @@ app.post("/complete", async (c) => {
       ).catch(() => {}),
     );
 
-    await issueSession(c, user, SOCIAL_SESSION_TTL, ["ext"]);
+    await issueSession(c, user, SOCIAL_SESSION_TTL, ["ext"], {
+      method: "social",
+      provider_slug: state.provider,
+      base_provider: baseProvider,
+      provider_name: completeSource?.name ?? state.provider,
+      provider_user_id: state.providerUserId,
+      trusted: completeSource?.trusted ?? false,
+      multi_account_select: true,
+    });
     return c.json({
       user: await toSessionUser(c.env.APP_URL, c.env.DB, user),
     });
@@ -1528,11 +1728,12 @@ app.post("/complete", async (c) => {
 
     const storedAccess = await encryptSecret(c.env, state.accessToken);
     const storedRefresh = await encryptSecret(c.env, state.refreshToken);
+    const connId = randomId();
     await c.env.DB.prepare(
       "INSERT INTO social_connections (id, user_id, provider, provider_user_id, access_token, refresh_token, token_expires_at, profile_data, connected_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
       .bind(
-        randomId(),
+        connId,
         newUserId,
         state.provider,
         state.providerUserId,
@@ -1549,7 +1750,80 @@ app.post("/complete", async (c) => {
       .first<UserRow>();
     if (!user) return c.json({ error: "user_create_failed" }, 500);
 
-    await issueSession(c, user, SOCIAL_SESSION_TTL, ["ext"]);
+    const regMeta = auditRequestMeta(c);
+    const regDetails = {
+      method: "social",
+      username: user.username,
+      email: trustedEmail ?? null,
+      synthetic_email: !trustedEmail,
+      display_name: user.display_name,
+      email_verified: !!trustedEmail,
+      provider_slug: state.provider,
+      base_provider: baseProvider,
+      provider_name: completeSource?.name ?? state.provider,
+      provider_user_id: state.providerUserId,
+      trusted: completeSource?.trusted ?? false,
+      invite_only: completeCfg.invite_only,
+      invite: usedInvite
+        ? {
+            id: usedInvite.id,
+            email: usedInvite.email,
+            note: usedInvite.note,
+            use_count: usedInvite.use_count + 1,
+            max_uses: usedInvite.max_uses,
+          }
+        : null,
+    };
+    const regBase = {
+      action: "user.register",
+      actorId: user.id,
+      actorName: user.username,
+      resourceType: "user",
+      resourceId: user.id,
+      resourceName: `@${user.username}`,
+      ip: regMeta.ip ?? getIp(c),
+      userAgent: regMeta.userAgent,
+      geo: regMeta.geo,
+      metadata: regDetails,
+    };
+    c.executionCtx.waitUntil(
+      recordAudit(c.env, c.executionCtx, [
+        { scope: "user", scopeId: user.id, ...regBase },
+        { scope: "platform", scopeId: null, ...regBase },
+        {
+          scope: "user",
+          scopeId: user.id,
+          action: "user.connection.add",
+          actorId: user.id,
+          actorName: user.username,
+          resourceType: "social_connection",
+          resourceId: connId,
+          resourceName: completeSource?.name ?? state.provider,
+          ip: regMeta.ip ?? getIp(c),
+          userAgent: regMeta.userAgent,
+          geo: regMeta.geo,
+          metadata: {
+            connection_id: connId,
+            provider_slug: state.provider,
+            base_provider: baseProvider,
+            provider_name: completeSource?.name ?? state.provider,
+            provider_user_id: state.providerUserId,
+            has_refresh_token: !!state.refreshToken,
+            via: "registration",
+          },
+        },
+      ]),
+    );
+
+    await issueSession(c, user, SOCIAL_SESSION_TTL, ["ext"], {
+      method: "social",
+      registration: true,
+      provider_slug: state.provider,
+      base_provider: baseProvider,
+      provider_name: completeSource?.name ?? state.provider,
+      provider_user_id: state.providerUserId,
+      trusted: completeSource?.trusted ?? false,
+    });
     return c.json({
       user: await toSessionUser(c.env.APP_URL, c.env.DB, user),
     });
@@ -1605,11 +1879,70 @@ app.post("/2fa/verify", async (c) => {
   // The same per-account limit as the password flow's TOTP step. A bad code
   // keeps the key alive, so without it the code could be guessed.
   const config = await getConfig(c.env.DB);
+  const ip = getIp(c);
+  const meta2fa = auditRequestMeta(c);
+  const auditSocial2faFailure = (reason: string) => {
+    c.executionCtx.waitUntil(
+      recordAudit(c.env, c.executionCtx, {
+        scope: "user",
+        scopeId: state.userId,
+        action: "user.login.failed",
+        actorId: null,
+        actorName: null,
+        resourceType: "user",
+        resourceId: state.userId,
+        resourceName: state.providerName,
+        ip: meta2fa.ip ?? ip,
+        userAgent: meta2fa.userAgent,
+        geo: meta2fa.geo,
+        metadata: {
+          method: "social",
+          factor: "totp",
+          reason,
+          provider_slug: state.slug,
+          provider_name: state.providerName,
+        },
+      }),
+    );
+  };
   const limit = await checkLoginTotpLimit(c.env.DB, state.userId, config);
-  if (!limit.allowed) return c.json({ error: "too_many_requests" }, 429);
+  if (!limit.allowed) {
+    c.executionCtx.waitUntil(
+      logLoginError(
+        c.env.DB,
+        "rate_limited",
+        null,
+        ip,
+        meta2fa.userAgent,
+        geoJson(c),
+        {
+          user_id: state.userId,
+          factor: "totp",
+          method: "social",
+          provider_slug: state.slug,
+        },
+      ).catch(() => {}),
+    );
+    auditSocial2faFailure("totp_rate_limited");
+    return c.json({ error: "too_many_requests" }, 429);
+  }
 
   const ok = await verifyAnyTotp(c.env, state.userId, body.totp_code);
-  if (!ok) return c.json({ error: "totp_invalid" }, 401);
+  if (!ok) {
+    c.executionCtx.waitUntil(
+      logLoginError(
+        c.env.DB,
+        "totp_invalid",
+        null,
+        ip,
+        meta2fa.userAgent,
+        geoJson(c),
+        { user_id: state.userId, method: "social", provider_slug: state.slug },
+      ).catch(() => {}),
+    );
+    auditSocial2faFailure("totp_invalid");
+    return c.json({ error: "totp_invalid" }, 401);
+  }
 
   // Consume the pending key only after a successful verification — a bad
   // code leaves the key alive so the user can retry within the 10 minute
@@ -1620,7 +1953,21 @@ app.post("/2fa/verify", async (c) => {
     .bind(state.userId)
     .first<UserRow>();
   if (!user) return c.json({ error: "user_not_found" }, 404);
-  if (!user.is_active) return c.json({ error: "account_disabled" }, 403);
+  if (!user.is_active) {
+    c.executionCtx.waitUntil(
+      logLoginError(
+        c.env.DB,
+        "account_disabled",
+        user.username,
+        ip,
+        meta2fa.userAgent,
+        geoJson(c),
+        { user_id: user.id, method: "social", provider_slug: state.slug },
+      ).catch(() => {}),
+    );
+    auditSocial2faFailure("account_disabled");
+    return c.json({ error: "account_disabled" }, 403);
+  }
 
   c.executionCtx.waitUntil(
     deliverUserEmailNotifications(
@@ -1635,7 +1982,13 @@ app.post("/2fa/verify", async (c) => {
     ).catch(() => {}),
   );
 
-  await issueSession(c, user, SOCIAL_SESSION_TTL, ["ext", "otp", "mfa"]);
+  await issueSession(c, user, SOCIAL_SESSION_TTL, ["ext", "otp", "mfa"], {
+    method: "social",
+    provider_slug: state.slug,
+    provider_name: state.providerName,
+    used_totp: true,
+    trusted: false,
+  });
   return c.json({
     user: await toSessionUser(c.env.APP_URL, c.env.DB, user),
   });
@@ -1760,6 +2113,7 @@ app.post("/:id/refresh", requireAuth, async (c) => {
   const plainAccessToken =
     (await decryptSecret(c.env, conn.access_token)) ?? conn.access_token;
 
+  let tokenRefreshed = false;
   let profileData: Record<string, unknown>;
   try {
     let profileRes = await fetchProfile(plainAccessToken);
@@ -1771,6 +2125,7 @@ app.post("/:id/refresh", requireAuth, async (c) => {
       if (!refreshedAccessToken) {
         return c.json({ error: "reauthorization_required" }, 400);
       }
+      tokenRefreshed = true;
       profileRes = await fetchProfile(refreshedAccessToken);
     }
     if (!profileRes.ok) {
@@ -1806,14 +2161,52 @@ app.post("/:id/refresh", requireAuth, async (c) => {
 
   const providerUserId = extractProviderUserId(source.provider, profileData);
   if (!providerUserId) return c.json({ error: "no_user_id" }, 502);
-  if (providerUserId !== conn.provider_user_id)
+  if (providerUserId !== conn.provider_user_id) {
+    auditRequestAction(
+      c,
+      {
+        action: "user.connection.refresh_failed",
+        resourceType: "social_connection",
+        resourceId: conn.id,
+        resourceName: source.name,
+        metadata: {
+          connection_id: conn.id,
+          provider_slug: conn.provider,
+          base_provider: source.provider,
+          expected_provider_user_id: conn.provider_user_id,
+          actual_provider_user_id: providerUserId,
+          reason: "account_mismatch",
+        },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
     return c.json({ error: "account_mismatch" }, 409);
+  }
 
   await c.env.DB.prepare(
     "UPDATE social_connections SET profile_data = ? WHERE id = ? AND user_id = ?",
   )
     .bind(JSON.stringify(profileData), conn.id, user.id)
     .run();
+
+  auditRequestAction(
+    c,
+    {
+      action: "user.connection.refresh",
+      resourceType: "social_connection",
+      resourceId: conn.id,
+      resourceName: source.name,
+      metadata: {
+        connection_id: conn.id,
+        provider_slug: conn.provider,
+        base_provider: source.provider,
+        provider_name: source.name,
+        provider_user_id: conn.provider_user_id,
+        token_refreshed: tokenRefreshed,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
 
   return c.json({
     connection: {
@@ -1833,10 +2226,10 @@ app.delete("/:id", requireAuth, async (c) => {
 
   // Look up provider slug before deleting so we can include it in the notification
   const conn = await c.env.DB.prepare(
-    "SELECT provider FROM social_connections WHERE id = ? AND user_id = ?",
+    "SELECT provider, provider_user_id FROM social_connections WHERE id = ? AND user_id = ?",
   )
     .bind(id, user.id)
-    .first<{ provider: string }>();
+    .first<{ provider: string; provider_user_id: string }>();
   if (!conn) return c.json({ error: "connection_not_found" }, 404);
 
   await c.env.DB.prepare(
@@ -1847,6 +2240,23 @@ app.delete("/:id", requireAuth, async (c) => {
 
   // Resolve provider name for the notification
   const source = await resolveSource(c.env, conn.provider);
+  auditRequestAction(
+    c,
+    {
+      action: "user.connection.remove",
+      resourceType: "social_connection",
+      resourceId: id,
+      resourceName: source?.name ?? conn.provider,
+      metadata: {
+        connection_id: id,
+        provider_slug: conn.provider,
+        base_provider: source?.provider ?? conn.provider,
+        provider_name: source?.name ?? conn.provider,
+        provider_user_id: conn.provider_user_id,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
   c.executionCtx.waitUntil(
     deliverUserEmailNotifications(
       c.env,
@@ -1883,6 +2293,11 @@ export async function trySocialEmailVerify(
   userEmailVerified: number,
   providerEmail: string | null,
   providerSlug: string,
+  audit?: {
+    env: Env;
+    ctx: { waitUntil: (p: Promise<unknown>) => void };
+    meta?: { ip: string | null; userAgent: string | null; geo: string | null };
+  },
 ): Promise<void> {
   if (!providerEmail) return;
   if (userEmail.toLowerCase() !== providerEmail.toLowerCase()) return;
@@ -1905,6 +2320,27 @@ export async function trySocialEmailVerify(
       // the address left unverified.
       if (err instanceof Error && err.message.includes("UNIQUE")) return;
       throw err;
+    }
+    if (audit) {
+      await recordAudit(audit.env, audit.ctx, {
+        scope: "user",
+        scopeId: userId,
+        action: "user.email.verified",
+        actorId: userId,
+        actorName: null,
+        resourceType: "user",
+        resourceId: userId,
+        resourceName: userEmail,
+        ip: audit.meta?.ip ?? null,
+        userAgent: audit.meta?.userAgent ?? null,
+        geo: audit.meta?.geo ?? null,
+        metadata: {
+          email: userEmail,
+          target: "primary",
+          method: "social",
+          provider_slug: providerSlug,
+        },
+      });
     }
     console.log(
       `[social-verify] Auto-verified email for user ${userId} via ${providerSlug}`,
@@ -1942,15 +2378,21 @@ export async function checkSocialVerifyExpiry(
   db: D1Database,
   userId: string,
   socialVerifyTtlDays: number,
+  audit?: {
+    env: Env;
+    ctx: { waitUntil: (p: Promise<unknown>) => void };
+    meta?: { ip: string | null; userAgent: string | null; geo: string | null };
+  },
 ): Promise<void> {
   if (socialVerifyTtlDays <= 0) return; // 0 = never expire
 
   const user = await db
     .prepare(
-      "SELECT email_verified, email_verified_via, email_verified_at FROM users WHERE id = ?",
+      "SELECT email, email_verified, email_verified_via, email_verified_at FROM users WHERE id = ?",
     )
     .bind(userId)
     .first<{
+      email: string;
       email_verified: number;
       email_verified_via: string | null;
       email_verified_at: number | null;
@@ -1972,6 +2414,26 @@ export async function checkSocialVerifyExpiry(
       )
       .bind(now, userId)
       .run();
+    if (audit) {
+      await recordAudit(audit.env, audit.ctx, {
+        scope: "user",
+        scopeId: userId,
+        action: "user.email.verification_expired",
+        actorId: null,
+        actorName: null,
+        resourceType: "user",
+        resourceId: userId,
+        resourceName: user.email,
+        ip: audit.meta?.ip ?? null,
+        userAgent: audit.meta?.userAgent ?? null,
+        geo: audit.meta?.geo ?? null,
+        metadata: {
+          email: user.email,
+          previous_verified_via: user.email_verified_via,
+          ttl_days: socialVerifyTtlDays,
+        },
+      });
+    }
     console.log(
       `[social-verify] Expired social verification for user ${userId} (verified via ${user.email_verified_via}, TTL ${socialVerifyTtlDays}d)`,
     );

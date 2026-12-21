@@ -15,9 +15,11 @@
 
 import { Hono } from "hono";
 import {
+  PLATFORM_AUDIT,
   auditRequestAction,
   recordAccountDeletion,
   auditRequestMeta,
+  type AuditTarget,
 } from "../lib/audit";
 import { isUserLocked } from "../lib/lockdown";
 import { readPage, likePattern } from "../lib/pagination";
@@ -40,14 +42,19 @@ function auditOps(
   action: string,
   metadata: Record<string, unknown>,
   resource?: { type?: string; id?: string | null; name?: string | null },
+  extraTargets: AuditTarget[] = [],
 ): void {
-  auditRequestAction(c, {
-    action,
-    resourceType: resource?.type ?? null,
-    resourceId: resource?.id ?? null,
-    resourceName: resource?.name ?? null,
-    metadata: { ...metadata, site_admin: true },
-  });
+  auditRequestAction(
+    c,
+    {
+      action,
+      resourceType: resource?.type ?? null,
+      resourceId: resource?.id ?? null,
+      resourceName: resource?.name ?? null,
+      metadata: { ...metadata, site_admin: true },
+    },
+    [PLATFORM_AUDIT, ...extraTargets],
+  );
 }
 
 // ─── Mass revocation ──────────────────────────────────────────────────────────
@@ -136,10 +143,16 @@ app.post("/revoke/sessions", async (c) => {
 app.post("/revoke/app/:appId", async (c) => {
   const appId = c.req.param("appId");
   const row = await c.env.DB.prepare(
-    "SELECT id, client_id, name FROM oauth_apps WHERE id = ? OR client_id = ?",
+    "SELECT id, client_id, name, owner_id, team_id FROM oauth_apps WHERE id = ? OR client_id = ?",
   )
     .bind(appId, appId)
-    .first<{ id: string; client_id: string; name: string }>();
+    .first<{
+      id: string;
+      client_id: string;
+      name: string;
+      owner_id: string;
+      team_id: string | null;
+    }>();
   if (!row) return c.json({ error: "app_not_found" }, 404);
 
   const body = await c.req
@@ -183,17 +196,25 @@ app.post("/revoke/app/:appId", async (c) => {
         "UPDATE oauth_apps SET is_active = 0, updated_at = ? WHERE id = ?",
       ).bind(Math.floor(Date.now() / 1000), row.id),
     );
-  await c.env.DB.batch(statements);
+  const [, codesRes, deviceCodesRes] = await c.env.DB.batch(statements);
 
   auditOps(
     c,
     "admin.revoke.app",
     {
+      client_id: row.client_id,
       tokens_revoked: tokens,
       consents_revoked: consents,
+      codes_revoked: codesRes.meta.changes ?? 0,
+      device_codes_revoked: deviceCodesRes.meta.changes ?? 0,
       deactivated: body.deactivate === true,
     },
     { type: "app", id: row.id, name: row.name },
+    [
+      row.team_id
+        ? { scope: "team", scopeId: row.team_id }
+        : { scope: "user", scopeId: row.owner_id },
+    ],
   );
   return c.json({
     tokens_revoked: tokens,
@@ -231,7 +252,7 @@ app.post("/revoke/user/:userId/grants", async (c) => {
     ),
   ]);
 
-  await c.env.DB.batch([
+  const [, codesRes, deviceCodesRes] = await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM oauth_tokens WHERE user_id = ?").bind(userId),
     c.env.DB.prepare("DELETE FROM oauth_codes WHERE user_id = ?").bind(userId),
     c.env.DB.prepare("DELETE FROM oauth_device_codes WHERE user_id = ?").bind(
@@ -245,8 +266,14 @@ app.post("/revoke/user/:userId/grants", async (c) => {
   auditOps(
     c,
     "admin.revoke.user_grants",
-    { tokens_revoked: tokens, consents_revoked: consents },
+    {
+      tokens_revoked: tokens,
+      consents_revoked: consents,
+      codes_revoked: codesRes.meta.changes ?? 0,
+      device_codes_revoked: deviceCodesRes.meta.changes ?? 0,
+    },
     { type: "user", id: user.id, name: user.username },
+    [{ scope: "user", scopeId: user.id }],
   );
   return c.json({
     tokens_revoked: tokens,
@@ -356,6 +383,11 @@ app.post("/domains/:id/verify", async (c) => {
       team_id: row.team_id,
     },
     { type: "domain", id: row.id, name: row.domain },
+    row.team_id
+      ? [{ scope: "team", scopeId: row.team_id }]
+      : row.user_id
+        ? [{ scope: "user", scopeId: row.user_id }]
+        : [],
   );
   return c.json({ ok: true });
 });
@@ -363,7 +395,7 @@ app.post("/domains/:id/verify", async (c) => {
 app.delete("/domains/:id", async (c) => {
   const id = c.req.param("id");
   const row = await c.env.DB.prepare(
-    "SELECT id, domain, user_id, team_id FROM domains WHERE id = ?",
+    "SELECT id, domain, user_id, team_id, verified FROM domains WHERE id = ?",
   )
     .bind(id)
     .first<{
@@ -371,6 +403,7 @@ app.delete("/domains/:id", async (c) => {
       domain: string;
       user_id: string | null;
       team_id: string | null;
+      verified: number;
     }>();
   if (!row) return c.json({ error: "domain_not_found" }, 404);
 
@@ -378,8 +411,18 @@ app.delete("/domains/:id", async (c) => {
   auditOps(
     c,
     "admin.domain.delete",
-    { domain: row.domain, owner_id: row.user_id, team_id: row.team_id },
+    {
+      domain: row.domain,
+      verified: row.verified === 1,
+      owner_id: row.user_id,
+      team_id: row.team_id,
+    },
     { type: "domain", id: row.id, name: row.domain },
+    row.team_id
+      ? [{ scope: "team", scopeId: row.team_id }]
+      : row.user_id
+        ? [{ scope: "user", scopeId: row.user_id }]
+        : [],
   );
   return c.json({ ok: true });
 });
@@ -398,12 +441,13 @@ app.delete("/domains/:id", async (c) => {
 app.post("/apps/:id/transfer", async (c) => {
   const id = c.req.param("id");
   const row = await c.env.DB.prepare(
-    "SELECT id, name, owner_id, team_id FROM oauth_apps WHERE id = ? OR client_id = ?",
+    "SELECT id, name, client_id, owner_id, team_id FROM oauth_apps WHERE id = ? OR client_id = ?",
   )
     .bind(id, id)
     .first<{
       id: string;
       name: string;
+      client_id: string;
       owner_id: string;
       team_id: string | null;
     }>();
@@ -452,10 +496,19 @@ app.post("/apps/:id/transfer", async (c) => {
     c,
     "admin.app.transfer",
     {
+      client_id: row.client_id,
       from: { owner_id: row.owner_id, team_id: row.team_id },
       to: { owner_id: newOwnerId, team_id: newTeamId },
     },
     { type: "app", id: row.id, name: row.name },
+    [
+      row.team_id
+        ? { scope: "team", scopeId: row.team_id }
+        : { scope: "user", scopeId: row.owner_id },
+      newTeamId
+        ? { scope: "team", scopeId: newTeamId }
+        : { scope: "user", scopeId: newOwnerId },
+    ],
   );
   return c.json({ ok: true });
 });
@@ -516,6 +569,10 @@ app.post("/users/:id/convert", async (c) => {
       email_verification_waived: !requireVerified,
     },
     { type: "user", id: user.id, name: user.username },
+    [
+      { scope: "user", scopeId: user.id },
+      { scope: "team", scopeId: user.origin_team_id },
+    ],
   );
   return c.json({ ok: true });
 });
@@ -626,7 +683,8 @@ app.get("/team-invites", async (c) => {
 app.delete("/team-invites/:token", async (c) => {
   const token = c.req.param("token");
   const row = await c.env.DB.prepare(
-    `SELECT i.token, i.team_id, i.uses, t.name AS team_name
+    `SELECT i.token, i.team_id, i.role, i.email, i.uses, i.max_uses,
+            i.allows_registration, i.expires_at, t.name AS team_name
        FROM team_invites i LEFT JOIN teams t ON t.id = i.team_id
       WHERE i.token = ?`,
   )
@@ -634,7 +692,12 @@ app.delete("/team-invites/:token", async (c) => {
     .first<{
       token: string;
       team_id: string;
+      role: string;
+      email: string | null;
       uses: number;
+      max_uses: number | null;
+      allows_registration: number;
+      expires_at: number;
       team_name: string | null;
     }>();
   if (!row) return c.json({ error: "invite_not_found" }, 404);
@@ -646,8 +709,17 @@ app.delete("/team-invites/:token", async (c) => {
   auditOps(
     c,
     "admin.team_invite.revoke",
-    { team_id: row.team_id, uses: row.uses },
+    {
+      team_id: row.team_id,
+      role: row.role,
+      email: row.email,
+      uses: row.uses,
+      max_uses: row.max_uses,
+      allows_registration: row.allows_registration === 1,
+      expires_at: row.expires_at,
+    },
     { type: "team", id: row.team_id, name: row.team_name },
+    [{ scope: "team", scopeId: row.team_id }],
   );
   return c.json({ ok: true });
 });
@@ -748,10 +820,33 @@ app.post("/users/bulk", async (c) => {
         .bind(body.action === "activate" ? 1 : 0, now, target.id)
         .run();
       // A deactivated account with live sessions is still signed in.
-      if (body.action === "deactivate")
-        await c.env.DB.prepare("DELETE FROM sessions WHERE user_id = ?")
+      let sessionsRevoked = 0;
+      if (body.action === "deactivate") {
+        const sRes = await c.env.DB.prepare(
+          "DELETE FROM sessions WHERE user_id = ?",
+        )
           .bind(target.id)
           .run();
+        sessionsRevoked = sRes.meta.changes ?? 0;
+      }
+      auditRequestAction(
+        c,
+        {
+          action: "admin.user.update",
+          resourceType: "user",
+          resourceId: target.id,
+          resourceName: target.username,
+          metadata: {
+            is_active: body.action === "activate" ? 1 : 0,
+            bulk: true,
+            ...(body.action === "deactivate"
+              ? { sessions_revoked: sessionsRevoked }
+              : {}),
+            site_admin: true,
+          },
+        },
+        [{ scope: "user", scopeId: target.id }],
+      );
     }
     affected++;
   }
@@ -760,6 +855,7 @@ app.post("/users/bulk", async (c) => {
     requested: body.user_ids.length,
     affected,
     skipped,
+    user_ids: actionable.map((t) => t.id),
     usernames: actionable.map((t) => t.username),
   });
 
@@ -1033,8 +1129,10 @@ app.delete("/scope-grants/:id", async (c) => {
       team_id: g.team_id,
       approvals: holders.consents.length,
       tokens: holders.tokens.length,
+      codes: holders.codes.length,
     },
     { type: "scope_grant", id: g.id, name: g.client_id },
+    [{ scope: "team", scopeId: g.team_id }],
   );
   return c.json({
     approvals: holders.consents.length,
@@ -1140,6 +1238,7 @@ app.delete("/users/:id/sessions/:sessionId", async (c) => {
     "admin.session.revoke",
     { session_id: row.id, ip: redactIp(row.ip_address) },
     { type: "user", id: user.id, name: user.username },
+    [{ scope: "user", scopeId: user.id }],
   );
   return c.json({ ok: true });
 });

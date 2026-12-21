@@ -12,6 +12,7 @@ import { verifySignedMessage } from "../lib/gpg";
 import { rateLimitIp } from "../middleware/rateLimit";
 import { checkLoginTotpLimit, logLoginError } from "../lib/loginRateLimit";
 import { issueSession } from "../lib/session";
+import { auditRequestMeta, recordAudit } from "../lib/audit";
 import { toSessionUser } from "../lib/sessionUser";
 import type { UserRow, Variables } from "../types";
 
@@ -122,6 +123,35 @@ app.post("/gpg-login", async (c) => {
         .bind(identifier)
         .first<UserRow>());
 
+  const gpgMeta = auditRequestMeta(c);
+  const auditGpgFailure = (
+    target: UserRow,
+    reason: string,
+    extra: Record<string, unknown> = {},
+  ) => {
+    c.executionCtx.waitUntil(
+      recordAudit(c.env, c.executionCtx, {
+        scope: "user",
+        scopeId: target.id,
+        action: "user.login.failed",
+        actorId: null,
+        actorName: null,
+        resourceType: "user",
+        resourceId: target.id,
+        resourceName: `@${target.username}`,
+        ip: gpgMeta.ip ?? ip,
+        userAgent: gpgMeta.userAgent,
+        geo: gpgMeta.geo,
+        metadata: {
+          method: "gpg",
+          reason,
+          identifier_type: isEmail ? "email" : "username",
+          ...extra,
+        },
+      }),
+    );
+  };
+
   if (!user || !user.is_active) {
     c.executionCtx.waitUntil(
       logLoginError(
@@ -131,18 +161,25 @@ app.post("/gpg-login", async (c) => {
         ip,
         ua,
         geoJson(c),
-        {},
+        user ? { user_id: user.id } : {},
       ).catch(() => {}),
     );
+    if (user) auditGpgFailure(user, "account_disabled");
     return c.json({ error: "invalid_credentials" }, 401);
   }
 
   // Load the user's GPG keys
   const { results: gpgKeys } = await c.env.DB.prepare(
-    "SELECT id, public_key FROM user_gpg_keys WHERE user_id = ?",
+    "SELECT id, fingerprint, key_id, name, public_key FROM user_gpg_keys WHERE user_id = ?",
   )
     .bind(user.id)
-    .all<{ id: string; public_key: string }>();
+    .all<{
+      id: string;
+      fingerprint: string;
+      key_id: string;
+      name: string;
+      public_key: string;
+    }>();
 
   if (gpgKeys.length === 0) {
     c.executionCtx.waitUntil(
@@ -158,6 +195,7 @@ app.post("/gpg-login", async (c) => {
         },
       ).catch(() => {}),
     );
+    auditGpgFailure(user, "gpg_no_keys");
     return c.json({ error: "no_gpg_keys" }, 401);
   }
 
@@ -178,6 +216,7 @@ app.post("/gpg-login", async (c) => {
         { user_id: user.id },
       ).catch(() => {}),
     );
+    auditGpgFailure(user, "gpg_invalid_signature");
     return c.json({ error: "signature_invalid" }, 401);
   }
 
@@ -186,6 +225,7 @@ app.post("/gpg-login", async (c) => {
     /\nChallenge:\s*([a-f0-9]+)/,
   );
   if (!challengeMatch) {
+    auditGpgFailure(user, "signed_message_invalid");
     return c.json({ error: "signed_message_invalid" }, 401);
   }
   const challenge = challengeMatch[1];
@@ -204,6 +244,7 @@ app.post("/gpg-login", async (c) => {
         { user_id: user.id },
       ).catch(() => {}),
     );
+    auditGpgFailure(user, "gpg_challenge_mismatch");
     return c.json({ error: "challenge_expired" }, 401);
   }
 
@@ -245,6 +286,7 @@ app.post("/gpg-login", async (c) => {
           { user_id: user.id, factor: "totp" },
         ).catch(() => {}),
       );
+      auditGpgFailure(user, "totp_rate_limited", { factor: "totp" });
       return c.json({ error: "too_many_requests" }, 429);
     }
     if (!(await verifyAnyTotp(c.env, user.id, body.totp_code))) {
@@ -259,6 +301,7 @@ app.post("/gpg-login", async (c) => {
           { user_id: user.id },
         ).catch(() => {}),
       );
+      auditGpgFailure(user, "totp_invalid", { factor: "totp" });
       return c.json({ error: "totp_invalid" }, 401);
     }
     usedTotp = true;
@@ -268,20 +311,30 @@ app.post("/gpg-login", async (c) => {
   await c.env.KV_CACHE.delete(`gpg:challenge:${challenge}`);
 
   // Update last_used_at on the row holding the signing key
-  if (verifyResult.signerIndex !== null) {
+  const signerKey =
+    verifyResult.signerIndex !== null
+      ? gpgKeys[verifyResult.signerIndex]
+      : null;
+  if (signerKey) {
     c.executionCtx.waitUntil(
       c.env.DB.prepare("UPDATE user_gpg_keys SET last_used_at = ? WHERE id = ?")
-        .bind(
-          Math.floor(Date.now() / 1000),
-          gpgKeys[verifyResult.signerIndex].id,
-        )
+        .bind(Math.floor(Date.now() / 1000), signerKey.id)
         .run(),
     );
   }
 
   const ttl = gpgLoginConfig.session_ttl_days * 24 * 60 * 60;
   // swk: proof of a software-held key (RFC 8176).
-  await issueSession(c, user, ttl, usedTotp ? ["swk", "otp", "mfa"] : ["swk"]);
+  await issueSession(c, user, ttl, usedTotp ? ["swk", "otp", "mfa"] : ["swk"], {
+    method: "gpg",
+    identifier_type: isEmail ? "email" : "username",
+    used_alt_email: isEmail && user.email !== identifier,
+    gpg_key_id: signerKey?.id ?? null,
+    gpg_fingerprint: signerKey?.fingerprint ?? null,
+    gpg_key_name: signerKey?.name ?? null,
+    used_totp: usedTotp,
+    totp_skipped_by_preference: (gpgTotpCount?.n ?? 0) > 0 && !usedTotp,
+  });
   return c.json({
     user: await toSessionUser(c.env.APP_URL, c.env.DB, user),
   });

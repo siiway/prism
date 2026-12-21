@@ -334,7 +334,8 @@ function auditDb(
     action,
     resourceType: "database",
     resourceId: resourceId ?? null,
-    metadata,
+    resourceName: resourceId ?? null,
+    metadata: { ...metadata, site_admin: true },
   });
 }
 
@@ -520,7 +521,11 @@ app.post("/tables/:table/rows", async (c) => {
   auditDb(
     c,
     "admin.db.row.insert",
-    { table, columns: entries.map(([k]) => k) },
+    {
+      table,
+      columns: entries.map(([k]) => k),
+      rows_written: result.meta?.changes ?? null,
+    },
     table,
   );
   return c.json({ meta: result.meta }, 201);

@@ -4,7 +4,7 @@ import { guardCapability } from "../lib/userCapabilities";
 import { Hono, type Context } from "hono";
 import { readPage, likePattern } from "../lib/pagination";
 import { requireAuth } from "../middleware/auth";
-import { auditRequestAction } from "../lib/audit";
+import { auditRequestAction, PLATFORM_AUDIT } from "../lib/audit";
 import {
   deliverUserEmailNotifications,
   notificationActorMetaFromHeaders,
@@ -16,7 +16,7 @@ import {
   verifyDomain,
 } from "../lib/domains";
 import type { DomainRow, Variables } from "../types";
-import { hasRole, teamAuthority } from "../lib/teams";
+import { actedAsSiteAdmin, hasRole, teamAuthority } from "../lib/teams";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
 const app = new Hono<AppEnv>();
@@ -152,7 +152,13 @@ app.post("/", async (c) => {
   });
   if (!added.ok) return c.json(added.body, added.status);
   const { created } = added;
-  recordDomainEvent(c, "added", created.id, created.domain);
+  recordDomainEvent(c, "added", created.id, created.domain, {
+    verified: created.verified,
+    ...(created.verified_by_parent
+      ? { verified_by_parent: created.verified_by_parent }
+      : {}),
+    ...(body.app_id ? { app_id: body.app_id } : {}),
+  });
   return c.json(created, 201);
 });
 
@@ -167,10 +173,32 @@ app.post("/:id/verify", async (c) => {
     return c.json({ error: "verification_method_invalid" }, 400);
 
   const outcome = await verifyDomain(c.env.DB, row, method);
-  if ("verification_method" in outcome)
+  if (outcome.verified) {
     recordDomainEvent(c, "verified", row.id, row.domain, {
-      verification_method: outcome.verification_method,
+      requested_method: method,
+      ...("verification_method" in outcome
+        ? { verification_method: outcome.verification_method }
+        : { verified_by_parent: outcome.verified_by_parent }),
+      verified_at: outcome.verified_at,
+      next_reverify_at: outcome.next_reverify_at,
+      already_verified: row.verified === 1,
     });
+  } else {
+    auditRequestAction(
+      c,
+      {
+        action: "domain.verify_failed",
+        resourceType: "domain",
+        resourceId: row.id,
+        resourceName: row.domain,
+        metadata: {
+          domain: row.domain,
+          requested_method: method,
+        },
+      },
+      [{ scope: "user", scopeId: c.get("user").id }],
+    );
+  }
   return c.json(outcome);
 });
 
@@ -185,6 +213,30 @@ app.post("/:id/transfer", async (c) => {
   await c.env.DB.prepare("UPDATE domains SET team_id = ? WHERE id = ?")
     .bind(teamId, row.id)
     .run();
+
+  const elevated = actedAsSiteAdmin(c, teamId);
+  auditRequestAction(
+    c,
+    {
+      action: "domain.transfer",
+      resourceType: "domain",
+      resourceId: row.id,
+      resourceName: row.domain,
+      metadata: {
+        direction: "personal_to_team",
+        domain: row.domain,
+        from_user_id: row.user_id,
+        to_team_id: teamId,
+        verified: row.verified === 1,
+        ...(elevated ? { site_admin: true } : {}),
+      },
+    },
+    [
+      { scope: "user", scopeId: row.user_id },
+      { scope: "team", scopeId: teamId },
+      ...(elevated ? [PLATFORM_AUDIT] : []),
+    ],
+  );
   return c.json({ ok: true });
 });
 
@@ -196,9 +248,36 @@ app.post("/:id/share", async (c) => {
   const teamId = await targetTeam(c, row);
   if (teamId instanceof Response) return teamId;
 
-  return c.json(
-    await copyDomain(c.env.DB, row, { userId: c.get("user").id, teamId }),
+  const copied = await copyDomain(c.env.DB, row, {
+    userId: c.get("user").id,
+    teamId,
+  });
+  const elevated = actedAsSiteAdmin(c, teamId);
+  auditRequestAction(
+    c,
+    {
+      action: "domain.share",
+      resourceType: "domain",
+      resourceId: row.id,
+      resourceName: row.domain,
+      metadata: {
+        direction: "personal_to_team",
+        domain: row.domain,
+        source_domain_id: row.id,
+        new_domain_id: copied.id,
+        from_user_id: row.user_id,
+        to_team_id: teamId,
+        verified: copied.verified,
+        ...(elevated ? { site_admin: true } : {}),
+      },
+    },
+    [
+      { scope: "user", scopeId: row.user_id },
+      { scope: "team", scopeId: teamId },
+      ...(elevated ? [PLATFORM_AUDIT] : []),
+    ],
   );
+  return c.json(copied);
 });
 
 // Delete domain
@@ -207,7 +286,11 @@ app.delete("/:id", async (c) => {
   if (!row) return c.json({ error: "domain_not_found" }, 404);
 
   await c.env.DB.prepare("DELETE FROM domains WHERE id = ?").bind(row.id).run();
-  recordDomainEvent(c, "deleted", row.id, row.domain);
+  recordDomainEvent(c, "deleted", row.id, row.domain, {
+    was_verified: row.verified === 1,
+    verification_method: row.verification_method ?? null,
+    ...(row.app_id ? { app_id: row.app_id } : {}),
+  });
   return c.json({ ok: true });
 });
 

@@ -211,6 +211,8 @@ export function tryPatAuth(scopes: {
     // Keep the explicit marker for routes that distinguish PATs from sessions
     // for policy or auditing in addition to consulting the effective role.
     c.set("patAuth", true);
+    c.set("patId", pat.id);
+    c.set("patName", pat.name);
 
     touchPersonalAccessToken(c.env, c.executionCtx, pat.id, now);
 

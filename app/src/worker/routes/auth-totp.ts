@@ -19,6 +19,7 @@ import {
   notificationActorMetaFromHeaders,
 } from "../lib/notifications";
 import { teamsBlockingDowngrade } from "../lib/teamRequirements";
+import { auditRequestAction } from "../lib/audit";
 import type { TotpAuthenticatorRow, Variables } from "../types";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
@@ -66,6 +67,18 @@ app.post("/totp/setup", requireAuth, async (c) => {
     .bind(id, user.id, name, storedSecret, now)
     .run();
 
+  auditRequestAction(
+    c,
+    {
+      action: "user.totp.setup",
+      resourceType: "totp",
+      resourceId: id,
+      resourceName: name,
+      metadata: { authenticator_id: id, name },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
+
   const uri = totpUri(secret, user.email, config.site_name);
   return c.json({ id, secret, uri });
 });
@@ -84,7 +97,24 @@ app.post("/totp/verify", requireAuth, async (c) => {
 
   const plainSecret = (await decryptSecret(c.env, auth.secret)) ?? auth.secret;
   const counter = await matchTotpCounter(body.code, plainSecret);
-  if (counter === null) return c.json({ error: "totp_invalid" }, 400);
+  if (counter === null) {
+    auditRequestAction(
+      c,
+      {
+        action: "user.totp.verify_failed",
+        resourceType: "totp",
+        resourceId: auth.id,
+        resourceName: auth.name,
+        metadata: {
+          authenticator_id: auth.id,
+          name: auth.name,
+          reason: "totp_invalid",
+        },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
+    return c.json({ error: "totp_invalid" }, 400);
+  }
 
   // Retire the enrolment code before enabling anything - otherwise a failure
   // between the two leaves 2FA on with the code the user just typed still live
@@ -117,7 +147,24 @@ app.post("/totp/verify", requireAuth, async (c) => {
   )
     .bind(user.id)
     .first<{ user_id: string }>();
-  if (existing) return c.json({ ok: true });
+  if (existing) {
+    auditRequestAction(
+      c,
+      {
+        action: "user.totp.enable",
+        resourceType: "totp",
+        resourceId: auth.id,
+        resourceName: auth.name,
+        metadata: {
+          authenticator_id: auth.id,
+          name: auth.name,
+          backup_codes_generated: false,
+        },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
+    return c.json({ ok: true });
+  }
 
   const backupCodes = generateBackupCodes();
   const hashedCodes = await hashBackupCodes(backupCodes);
@@ -127,6 +174,22 @@ app.post("/totp/verify", requireAuth, async (c) => {
   )
     .bind(user.id, JSON.stringify(hashedCodes), now)
     .run();
+  auditRequestAction(
+    c,
+    {
+      action: "user.totp.enable",
+      resourceType: "totp",
+      resourceId: auth.id,
+      resourceName: auth.name,
+      metadata: {
+        authenticator_id: auth.id,
+        name: auth.name,
+        backup_codes_generated: true,
+        backup_codes_count: backupCodes.length,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
   return c.json({
     backup_codes: backupCodes,
   });
@@ -145,7 +208,24 @@ app.delete("/totp/:id", requireAuth, async (c) => {
   if (!auth) return c.json({ error: "authenticator_not_found" }, 404);
 
   const ok = await verifyAnyTotp(c.env, user.id, body.code);
-  if (!ok) return c.json({ error: "totp_invalid" }, 400);
+  if (!ok) {
+    auditRequestAction(
+      c,
+      {
+        action: "user.totp.remove_failed",
+        resourceType: "totp",
+        resourceId: auth.id,
+        resourceName: auth.name,
+        metadata: {
+          authenticator_id: auth.id,
+          name: auth.name,
+          reason: "totp_invalid",
+        },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
+    return c.json({ error: "totp_invalid" }, 400);
+  }
 
   // Would removing this authenticator leave the user with no 2FA?
   // Compute hypothetical post-delete state and reject the change if a team
@@ -211,6 +291,24 @@ app.delete("/totp/:id", requireAuth, async (c) => {
     ).catch(() => {}),
   );
 
+  auditRequestAction(
+    c,
+    {
+      action: "user.totp.remove",
+      resourceType: "totp",
+      resourceId: auth.id,
+      resourceName: auth.name,
+      metadata: {
+        authenticator_id: auth.id,
+        name: auth.name,
+        remaining_totp_count: remaining?.n ?? 0,
+        backup_codes_cleared: (remaining?.n ?? 0) === 0,
+        has_2fa_remaining: has2faAfter,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
+
   return c.json({ ok: true });
 });
 
@@ -226,7 +324,20 @@ app.post("/totp/backup-codes", requireAuth, async (c) => {
   if ((count?.n ?? 0) === 0) return c.json({ error: "no_totp" }, 400);
 
   const ok = await verifyAnyTotp(c.env, user.id, body.code);
-  if (!ok) return c.json({ error: "totp_invalid" }, 400);
+  if (!ok) {
+    auditRequestAction(
+      c,
+      {
+        action: "user.totp.backup_codes_failed",
+        resourceType: "totp",
+        resourceId: user.id,
+        resourceName: `@${user.username}`,
+        metadata: { reason: "totp_invalid" },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
+    return c.json({ error: "totp_invalid" }, 400);
+  }
 
   const backupCodes = generateBackupCodes();
   const hashedCodes = await hashBackupCodes(backupCodes);
@@ -236,6 +347,17 @@ app.post("/totp/backup-codes", requireAuth, async (c) => {
   )
     .bind(user.id, JSON.stringify(hashedCodes), now)
     .run();
+  auditRequestAction(
+    c,
+    {
+      action: "user.totp.backup_codes_regenerate",
+      resourceType: "totp",
+      resourceId: user.id,
+      resourceName: `@${user.username}`,
+      metadata: { count: backupCodes.length },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
   return c.json({ backup_codes: backupCodes });
 });
 

@@ -494,25 +494,27 @@ third-party images directly.
 All admin endpoints need a user with the admin role. The dashboard uses a
 matching `/api/admin/*` endpoint for every admin action; the main ones are:
 
-| Path                                                                                            | Purpose                                                                            |
-| ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `GET` / `PATCH /api/admin/config`                                                               | Read or update settings. Secrets are redacted and encrypted on write               |
-| `GET /api/admin/stats`                                                                          | Totals                                                                             |
-| `GET /api/admin/users`, `GET` / `PATCH` / `DELETE /api/admin/users/:id`                         | List, read, update (role, active, email, per-user token lifetimes) or delete users |
-| `DELETE /api/admin/users/:id/sessions`                                                          | Revoke all of a user's sessions                                                    |
-| `POST /api/admin/users/bulk`                                                                    | `{ user_ids, action }` — `activate`, `deactivate` or `delete`; up to 50            |
-| `GET` / `PATCH /api/admin/apps[/:id]`                                                           | Verify or deactivate apps                                                          |
-| `POST /api/admin/apps/:id/transfer`                                                             | `{ owner_id }` or `{ team_id }`                                                    |
-| `GET` / `POST` / `PATCH` / `DELETE /api/admin/oauth-sources[/:id]`                              | Manage OAuth sources                                                               |
-| `GET /api/admin/oauth-sources/discover`                                                         | Fetch OIDC discovery for an issuer                                                 |
-| `GET` / `POST` / `DELETE /api/admin/invites[/:id]`                                              | Site invites                                                                       |
-| `GET /api/admin/teams`, `DELETE /api/admin/teams/:id`                                           | List or disband teams                                                              |
-| `GET /api/admin/domains`, `POST /api/admin/domains/:id/verify`, `DELETE /api/admin/domains/:id` | Domains, including force-verify                                                    |
-| `GET /api/admin/audit-log`                                                                      | Platform audit log                                                                 |
-| `GET /api/audit/:scope/export`                                                                  | Export an audit log you can read: `?format=csv\|json`, up to 10,000 events         |
-| `GET /api/admin/login-errors`                                                                   | Failed sign-ins                                                                    |
-| `POST /api/admin/test-email`                                                                    | Send a test email                                                                  |
-| `GET /api/notices`, `POST /api/notices/:id/dismiss`                                             | Notices for the current viewer (public notices work signed out)                    |
+| Path                                                                                            | Purpose                                                                             |
+| ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `GET` / `PATCH /api/admin/config`                                                               | Read or update settings. Secrets are redacted and encrypted on write                |
+| `GET /api/admin/stats`                                                                          | Totals                                                                              |
+| `GET /api/admin/users`, `GET` / `PATCH` / `DELETE /api/admin/users/:id`                         | List, read, update (role, active, email, per-user token lifetimes) or delete users  |
+| `DELETE /api/admin/users/:id/sessions`                                                          | Revoke all of a user's sessions                                                     |
+| `POST /api/admin/users/bulk`                                                                    | `{ user_ids, action }` — `activate`, `deactivate` or `delete`; up to 50             |
+| `GET` / `PATCH /api/admin/apps[/:id]`                                                           | Verify or deactivate apps                                                           |
+| `POST /api/admin/apps/:id/transfer`                                                             | `{ owner_id }` or `{ team_id }`                                                     |
+| `GET` / `POST` / `PATCH` / `DELETE /api/admin/oauth-sources[/:id]`                              | Manage OAuth sources                                                                |
+| `GET /api/admin/oauth-sources/discover`                                                         | Fetch OIDC discovery for an issuer                                                  |
+| `GET` / `POST` / `DELETE /api/admin/invites[/:id]`                                              | Site invites                                                                        |
+| `GET /api/admin/teams`, `DELETE /api/admin/teams/:id`                                           | List or disband teams                                                               |
+| `GET /api/admin/domains`, `POST /api/admin/domains/:id/verify`, `DELETE /api/admin/domains/:id` | Domains, including force-verify                                                     |
+| `GET /api/admin/audit-log`                                                                      | Platform audit log                                                                  |
+| `GET /api/audit/:scope/events`                                                                  | Query an audit log (`q`, `action`, `actor`, `resource`, `filters`, `limit`, `sort`) |
+| `GET /api/audit/:scope/export`                                                                  | Export an audit log you can read: `?format=csv\|json`, up to 10,000 events          |
+| `POST /api/audit/:scope/webhooks/:id/test`                                                      | Send a live `webhook.test` delivery to an audit webhook                             |
+| `GET /api/admin/login-errors`                                                                   | Failed sign-ins                                                                     |
+| `POST /api/admin/test-email`                                                                    | Send a test email                                                                   |
+| `GET /api/notices`, `POST /api/notices/:id/dismiss`                                             | Notices for the current viewer (public notices work signed out)                     |
 
 The Database console, key–value browser, secrets migrations, notices editor,
 scope grants and other maintenance tools are driven by the admin panel; see the

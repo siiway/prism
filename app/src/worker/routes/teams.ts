@@ -53,6 +53,7 @@ import {
 import { loadInviteGroups, type InviteRow } from "../lib/inviteManagement";
 import {
   ROLE_RANK,
+  actedAsSiteAdmin,
   actorFor,
   dissolveTeam,
   getDescendantTeamIds,
@@ -66,6 +67,7 @@ import {
   createTeamStatements,
   auditTeam,
 } from "../lib/teams";
+import { auditRequestAction, diffFields } from "../lib/audit";
 import teamDomainRoutes from "./teams-domains";
 import teamGroupRoutes from "./teams-groups";
 import teamInviteRoutes from "./teams-invites";
@@ -338,6 +340,45 @@ app.post("/join/:token", requireAuth, async (c) => {
     throw error;
   }
 
+  const [joinTeamRow, joinGroupRows] = await Promise.all([
+    c.env.DB.prepare("SELECT name FROM teams WHERE id = ?")
+      .bind(invite.team_id)
+      .first<{ name: string }>(),
+    groupIds.length
+      ? c.env.DB.prepare(
+          `SELECT id, slug FROM team_groups WHERE team_id = ? AND id IN (${groupIds.map(() => "?").join(",")})`,
+        )
+          .bind(invite.team_id, ...groupIds)
+          .all<{ id: string; slug: string }>()
+      : Promise.resolve({ results: [] as { id: string; slug: string }[] }),
+  ]);
+  const slugById = new Map(joinGroupRows.results.map((g) => [g.id, g.slug]));
+  const groupSlugs = groupIds.map((gid) => slugById.get(gid) ?? gid);
+  const joinAuditMeta = existing
+    ? {
+        added: groupSlugs,
+        added_ids: groupIds,
+        removed: [],
+        via: "invite",
+        invite_id: `invite:${invite.token.slice(0, 8)}`,
+        invite_uses: invite.uses + 1,
+        invite_max_uses: invite.max_uses,
+        team_id: invite.team_id,
+        team_name: joinTeamRow?.name ?? null,
+      }
+    : {
+        role: invite.role,
+        member_groups: groupSlugs,
+        member_group_ids: groupIds,
+        via: "invite",
+        invite_id: `invite:${invite.token.slice(0, 8)}`,
+        invite_created_by: invite.created_by,
+        invite_email: invite.email,
+        invite_uses: invite.uses + 1,
+        invite_max_uses: invite.max_uses,
+        team_id: invite.team_id,
+        team_name: joinTeamRow?.name ?? null,
+      };
   auditTeam(
     c,
     invite.team_id,
@@ -346,10 +387,22 @@ app.post("/join/:token", requireAuth, async (c) => {
       resourceType: "user",
       resourceId: user.id,
       resourceName: `@${user.username}`,
-      metadata: existing
-        ? { added: groupIds, removed: [], via: "invite" }
-        : { role: invite.role, member_groups: groupIds, via: "invite" },
+      metadata: joinAuditMeta,
     },
+  );
+  auditRequestAction(
+    c,
+    {
+      action: "user.team.join",
+      resourceType: "team",
+      resourceId: invite.team_id,
+      resourceName: joinTeamRow?.name ?? invite.team_id,
+      metadata: {
+        ...joinAuditMeta,
+        already_member: !!existing,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
   );
 
   return c.json({
@@ -470,12 +523,17 @@ app.patch("/:id/membership/show-on-profile", async (c) => {
   const body = await c.req.json<{ show_on_profile: boolean | null }>();
 
   const member = await c.env.DB.prepare(
-    "SELECT 1 AS x FROM team_members WHERE team_id = ? AND user_id = ?",
+    `SELECT tm.show_on_profile, t.name AS team_name
+       FROM team_members tm
+       JOIN teams t ON t.id = tm.team_id
+      WHERE tm.team_id = ? AND tm.user_id = ?`,
   )
     .bind(id, user.id)
-    .first<{ x: number }>();
+    .first<{ show_on_profile: number | null; team_name: string }>();
   if (!member) return c.json({ error: "not_team_member" }, 404);
 
+  const prev =
+    member.show_on_profile === null ? null : member.show_on_profile === 1;
   const stored =
     body.show_on_profile === null ? null : body.show_on_profile ? 1 : 0;
   await c.env.DB.prepare(
@@ -483,6 +541,22 @@ app.patch("/:id/membership/show-on-profile", async (c) => {
   )
     .bind(stored, id, user.id)
     .run();
+  auditRequestAction(
+    c,
+    {
+      action: "user.team.visibility_update",
+      resourceType: "team",
+      resourceId: id,
+      resourceName: member.team_name,
+      metadata: {
+        team_id: id,
+        team_name: member.team_name,
+        from: prev,
+        to: body.show_on_profile,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
   return c.json({ show_on_profile: body.show_on_profile });
 });
 
@@ -506,14 +580,17 @@ app.post("/", async (c) => {
   // Parent validation — sub-team creation requires admin+ on the parent.
   // Top-level creation respects the site-wide disable toggle.
   let parentId: string | null = null;
+  let parentName: string | null = null;
+  let parentElevated = false;
+  let depth = 0;
   if (body.parent_team_id) {
     const enabled = await getConfigValue(c.env.DB, "enable_sub_teams");
     if (!enabled) return c.json({ error: "subteams_disabled" }, 403);
     const parentRow = await c.env.DB.prepare(
-      "SELECT id FROM teams WHERE id = ?",
+      "SELECT id, name FROM teams WHERE id = ?",
     )
       .bind(body.parent_team_id)
-      .first<{ id: string }>();
+      .first<{ id: string; name: string }>();
     if (!parentRow) return c.json({ error: "parent_team_not_found" }, 404);
     const eff = await teamAuthority(c, body.parent_team_id);
     if (!eff || !hasRole(eff.role, "admin"))
@@ -526,6 +603,9 @@ app.post("/", async (c) => {
         400,
       );
     parentId = body.parent_team_id;
+    parentName = parentRow.name;
+    parentElevated = eff.elevated;
+    depth = ancestors.length;
   } else if (user.role !== "admin") {
     const disabled = await getConfigValue(c.env.DB, "disable_user_create_team");
     if (disabled) return c.json({ error: "team_creation_disabled" }, 403);
@@ -541,15 +621,17 @@ app.post("/", async (c) => {
   // it — the admin panel names the owner up front and the admin keeps only
   // the site-wide authority they already had.
   let ownerId = user.id;
+  let ownerUsername = user.username;
   if (body.owner_id || body.owner_username) {
     if (!isSiteAdmin(c)) return c.json({ error: "admin_required" }, 403);
     const owner = await c.env.DB.prepare(
-      "SELECT id FROM users WHERE kind = 'user' AND (id = ? OR username = ?)",
+      "SELECT id, username FROM users WHERE kind = 'user' AND (id = ? OR username = ?)",
     )
       .bind(body.owner_id ?? "", body.owner_username ?? "")
-      .first<{ id: string }>();
+      .first<{ id: string; username: string }>();
     if (!owner) return c.json({ error: "user_not_found" }, 404);
     ownerId = owner.id;
+    ownerUsername = owner.username;
   }
 
   if (body.avatar_url) {
@@ -576,13 +658,33 @@ app.post("/", async (c) => {
     .bind(id)
     .first<TeamRow>();
 
+  const createdElevated =
+    parentElevated || (ownerId !== user.id && isSiteAdmin(c));
+  const createMeta = {
+    name: body.name.trim(),
+    parent_team_id: parentId,
+    parent_team_name: parentName,
+    depth,
+    owner_id: ownerId,
+    owner_username: ownerUsername,
+    has_description: !!(body.description && body.description.trim()),
+    has_avatar: !!body.avatar_url,
+  };
   auditTeam(c, id, "team.create", {
     resourceName: body.name.trim(),
-    metadata: {
-      parent_team_id: parentId,
-      ...(ownerId === user.id ? {} : { owner_id: ownerId }),
-    },
+    elevated: createdElevated,
+    extraTargets: [{ scope: "user", scopeId: ownerId }],
+    metadata: createMeta,
   });
+  if (parentId) {
+    auditTeam(c, parentId, "team.subteam.create", {
+      resourceType: "team",
+      resourceId: id,
+      resourceName: body.name.trim(),
+      elevated: parentElevated,
+      metadata: { ...createMeta, sub_team_id: id },
+    });
+  }
 
   return c.json({ team: { ...serializeTeamRow(team!), role: "owner" } }, 201);
 });
@@ -661,9 +763,11 @@ app.post("/:id/sub-teams", async (c) => {
   if (!body.name?.trim())
     return c.json({ error: "field_required", params: { field: "name" } }, 400);
 
-  const parentRow = await c.env.DB.prepare("SELECT id FROM teams WHERE id = ?")
+  const parentRow = await c.env.DB.prepare(
+    "SELECT id, name FROM teams WHERE id = ?",
+  )
     .bind(id)
-    .first<{ id: string }>();
+    .first<{ id: string; name: string }>();
   if (!parentRow) return c.json({ error: "parent_team_not_found" }, 404);
   const eff = await teamAuthority(c, id);
   if (!eff || !hasRole(eff.role, "admin"))
@@ -698,6 +802,31 @@ app.post("/:id/sub-teams", async (c) => {
   const team = await c.env.DB.prepare("SELECT * FROM teams WHERE id = ?")
     .bind(subId)
     .first<TeamRow>();
+  const subMeta = {
+    name: body.name.trim(),
+    parent_team_id: id,
+    parent_team_name: parentRow.name,
+    sub_team_id: subId,
+    depth: ancestors.length,
+    owner_id: user.id,
+    owner_username: user.username,
+    has_description: !!(body.description && body.description.trim()),
+    has_avatar: !!body.avatar_url,
+    inherited_from: eff.inherited_from,
+  };
+  auditTeam(c, subId, "team.create", {
+    resourceName: body.name.trim(),
+    elevated: eff.elevated,
+    extraTargets: [{ scope: "user", scopeId: user.id }],
+    metadata: subMeta,
+  });
+  auditTeam(c, id, "team.subteam.create", {
+    resourceType: "team",
+    resourceId: subId,
+    resourceName: body.name.trim(),
+    elevated: eff.elevated,
+    metadata: subMeta,
+  });
   return c.json({ team: { ...serializeTeamRow(team!), role: "owner" } }, 201);
 });
 
@@ -989,9 +1118,52 @@ app.patch("/:id", async (c) => {
     .bind(id)
     .first<TeamRow>();
 
+  const beforeSerialized = serializeTeamRow(team);
+  const afterSerialized = updated
+    ? serializeTeamRow(updated)
+    : beforeSerialized;
+  const { fields, changes } = diffFields(
+    beforeSerialized as unknown as Record<string, unknown>,
+    afterSerialized as unknown as Record<string, unknown>,
+    [
+      "name",
+      "description",
+      "avatar_url",
+      "parent_team_id",
+      "profile_is_public",
+      "profile_show_description",
+      "profile_show_avatar",
+      "profile_show_owner",
+      "profile_show_member_count",
+      "profile_show_apps",
+      "profile_show_domains",
+      "profile_show_members",
+      "profile_show_sub_teams",
+      "require_2fa",
+      "require_verified_email",
+      "enable_groups",
+      "role_permissions",
+      "allow_normal_user_join",
+      "restrict_member_list_for_members",
+    ],
+  );
+  const reparented = "parent_team_id" in changes;
+  const reparentTargets = [
+    ...(reparented && team.parent_team_id
+      ? [{ scope: "team" as const, scopeId: team.parent_team_id }]
+      : []),
+    ...(reparented && updated?.parent_team_id
+      ? [{ scope: "team" as const, scopeId: updated.parent_team_id }]
+      : []),
+  ];
   auditTeam(c, id, "team.update", {
     resourceName: updated?.name ?? team.name,
-    metadata: { fields: updates.map((u) => u.split(" = ")[0]) },
+    extraTargets: reparentTargets,
+    metadata: {
+      fields,
+      changes,
+      ...(eff.inherited_from ? { inherited_from: eff.inherited_from } : {}),
+    },
   });
 
   return c.json({
@@ -1011,9 +1183,11 @@ app.delete("/:id", async (c) => {
   if (!hasRole(eff.role, "owner"))
     return c.json({ error: "team_owner_required" }, 403);
 
-  const teamRow = await c.env.DB.prepare("SELECT name FROM teams WHERE id = ?")
+  const teamRow = await c.env.DB.prepare(
+    "SELECT name, parent_team_id FROM teams WHERE id = ?",
+  )
     .bind(id)
-    .first<{ name: string }>();
+    .first<{ name: string; parent_team_id: string | null }>();
   if (teamRow && isTeamLocked(c.env, teamRow.name)) {
     return c.json({ error: "team_locked" }, 403);
   }
@@ -1034,9 +1208,46 @@ app.delete("/:id", async (c) => {
       403,
     );
 
-  auditTeam(c, id, "team.delete");
-
-  await dissolveTeam(c.env.DB, id, user.id);
+  const summary = await dissolveTeam(c.env.DB, id, user.id);
+  const extraTargets = [
+    ...(teamRow?.parent_team_id
+      ? [{ scope: "team" as const, scopeId: teamRow.parent_team_id }]
+      : []),
+    ...summary.dissolved_teams
+      .filter((t) => t.id !== id)
+      .map((t) => ({ scope: "team" as const, scopeId: t.id })),
+  ];
+  auditTeam(c, id, "team.delete", {
+    resourceName: teamRow?.name ?? id,
+    extraTargets,
+    metadata: {
+      name: teamRow?.name ?? null,
+      parent_team_id: teamRow?.parent_team_id ?? null,
+      dissolved_teams: summary.dissolved_teams,
+      reassigned_apps: summary.reassigned_apps,
+      ...(eff.inherited_from ? { inherited_from: eff.inherited_from } : {}),
+    },
+  });
+  for (const appInfo of summary.reassigned_apps) {
+    if (!appInfo.to_owner_id) continue;
+    auditRequestAction(
+      c,
+      {
+        action: "app.transfer",
+        resourceType: "app",
+        resourceId: appInfo.id,
+        resourceName: appInfo.name,
+        metadata: {
+          direction: "team_to_personal",
+          reason: "team_deleted",
+          client_id: appInfo.client_id,
+          from_team_id: appInfo.from_team_id,
+          to_owner_id: appInfo.to_owner_id,
+        },
+      },
+      [{ scope: "user", scopeId: appInfo.to_owner_id }],
+    );
+  }
 
   // Team avatar + every member-app icon may now be unreferenced — sweep.
   c.executionCtx.waitUntil(
@@ -1285,17 +1496,26 @@ app.post("/:id/members", async (c) => {
     .bind(id, target.id, role, Math.floor(Date.now() / 1000))
     .run();
 
-  auditTeam(c, id, "team.member.add", {
-    resourceType: "user",
-    resourceId: target.id,
-    resourceName: `@${target.username}`,
-    metadata: { role, ...(bypassed.length ? { bypassed } : {}) },
-  });
-
   // Notify the added user
   const teamRow = await c.env.DB.prepare("SELECT name FROM teams WHERE id = ?")
     .bind(id)
     .first<{ name: string }>();
+
+  auditTeam(c, id, "team.member.add", {
+    resourceType: "user",
+    resourceId: target.id,
+    resourceName: `@${target.username}`,
+    extraTargets: [{ scope: "user", scopeId: target.id }],
+    metadata: {
+      role,
+      via: "direct",
+      team_id: id,
+      team_name: teamRow?.name ?? null,
+      ...(eff.inherited_from ? { inherited_from: eff.inherited_from } : {}),
+      ...(bypassed.length ? { bypassed } : {}),
+    },
+  });
+
   if (teamRow) {
     c.executionCtx.waitUntil(
       deliverUserEmailNotifications(
@@ -1363,6 +1583,13 @@ app.patch("/:id/members/:userId", async (c) => {
   if (body.role === "co-owner" && eff.role !== "owner")
     return c.json({ error: "team_owner_required" }, 403);
 
+  const targetUser = await c.env.DB.prepare(
+    "SELECT username FROM users WHERE id = ?",
+  )
+    .bind(targetUserId)
+    .first<{ username: string }>();
+  const targetResourceName = targetUser ? `@${targetUser.username}` : null;
+
   const now = Math.floor(Date.now() / 1000);
   if (body.role === "owner") {
     // Same invariant the transfer endpoint enforces: a restricted account
@@ -1376,10 +1603,13 @@ app.patch("/:id/members/:userId", async (c) => {
         403,
       );
     const currentOwner = await c.env.DB.prepare(
-      "SELECT user_id FROM team_members WHERE team_id = ? AND role = 'owner'",
+      `SELECT tm.user_id, u.username
+         FROM team_members tm
+         JOIN users u ON u.id = tm.user_id
+        WHERE tm.team_id = ? AND tm.role = 'owner'`,
     )
       .bind(id)
-      .first<{ user_id: string }>();
+      .first<{ user_id: string; username: string }>();
     const statements = [
       c.env.DB.prepare(
         "UPDATE team_members SET role = 'owner' WHERE team_id = ? AND user_id = ?",
@@ -1401,7 +1631,22 @@ app.patch("/:id/members/:userId", async (c) => {
     auditTeam(c, id, "team.ownership.transfer", {
       resourceType: "user",
       resourceId: targetUserId,
-      metadata: { from: currentOwner?.user_id ?? null, to: targetUserId },
+      resourceName: targetResourceName,
+      extraTargets: [
+        { scope: "user", scopeId: targetUserId },
+        ...(currentOwner
+          ? [{ scope: "user" as const, scopeId: currentOwner.user_id }]
+          : []),
+      ],
+      metadata: {
+        from: currentOwner?.user_id ?? null,
+        from_username: currentOwner?.username ?? null,
+        to: targetUserId,
+        to_username: targetUser?.username ?? null,
+        to_previous_role: target.role,
+        previous_owner_new_role: currentOwner ? "co-owner" : null,
+        via: "role_patch",
+      },
     });
     return c.json({ ok: true });
   }
@@ -1415,9 +1660,12 @@ app.patch("/:id/members/:userId", async (c) => {
   auditTeam(c, id, "team.member.role_change", {
     resourceType: "user",
     resourceId: targetUserId,
+    resourceName: targetResourceName,
+    extraTargets: [{ scope: "user", scopeId: targetUserId }],
     metadata: {
       from: target.role,
       to: body.role,
+      target_username: targetUser?.username ?? null,
       // The team now has no owner. Worth its own field rather than something
       // to infer from `from: "owner"` — it is the fact a team reading its own
       // log needs to see, and the fact the admin list renders.
@@ -1457,23 +1705,39 @@ app.delete("/:id/members/:userId", async (c) => {
   const target = await getMember(c.env.DB, id, targetUserId);
   if (!target) return c.json({ error: "member_not_found" }, 404);
 
+  const [targetUserRow, teamInfoRow] = await Promise.all([
+    c.env.DB.prepare("SELECT username FROM users WHERE id = ?")
+      .bind(targetUserId)
+      .first<{ username: string }>(),
+    c.env.DB.prepare("SELECT name, parent_team_id FROM teams WHERE id = ?")
+      .bind(id)
+      .first<{ name: string; parent_team_id: string | null }>(),
+  ]);
+  const targetUserName = targetUserRow?.username ?? null;
+
   // A site admin may remove the owner — someone has to be able to, when the
   // owner is the problem. Where there is anyone to promote, the most senior
   // remaining member (longest-serving on a tie) takes the seat in the same
   // batch, so the common case never leaves a team ownerless by accident.
   let successorId: string | null = null;
+  let successorPreviousRole: string | null = null;
+  let successorUsername: string | null = null;
   if (target.role === "owner" && !isSelf) {
     if (!elevated) return c.json({ error: "cannot_remove_owner" }, 403);
     const { results } = await c.env.DB.prepare(
-      `SELECT user_id, role FROM team_members
-        WHERE team_id = ? AND user_id != ?
-        ORDER BY CASE role WHEN 'co-owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
-                 joined_at ASC
+      `SELECT tm.user_id, tm.role, u.username
+         FROM team_members tm
+         JOIN users u ON u.id = tm.user_id
+        WHERE tm.team_id = ? AND tm.user_id != ?
+        ORDER BY CASE tm.role WHEN 'co-owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
+                 tm.joined_at ASC
         LIMIT 1`,
     )
       .bind(id, targetUserId)
-      .all<{ user_id: string; role: string }>();
+      .all<{ user_id: string; role: string; username: string }>();
     successorId = results[0]?.user_id ?? null;
+    successorPreviousRole = results[0]?.role ?? null;
+    successorUsername = results[0]?.username ?? null;
     // No one left to promote. The removal still goes ahead and the team is
     // left empty rather than destroyed: "remove this member" should not
     // silently delete a team, and the admin who wants it gone has a delete
@@ -1504,10 +1768,37 @@ app.delete("/:id/members/:userId", async (c) => {
         403,
       );
     // Last member — delete the team
-    await dissolveTeam(c.env.DB, id, user.id);
+    const summary = await dissolveTeam(c.env.DB, id, user.id);
+    auditTeam(c, id, "team.member.leave", {
+      resourceType: "user",
+      resourceId: user.id,
+      resourceName: `@${user.username}`,
+      extraTargets: [{ scope: "user", scopeId: user.id }],
+      metadata: {
+        role: "owner",
+        team_name: teamInfoRow?.name ?? null,
+        team_dissolved: true,
+      },
+    });
+    auditTeam(c, id, "team.delete", {
+      resourceName: teamInfoRow?.name ?? id,
+      extraTargets: [
+        ...(teamInfoRow?.parent_team_id
+          ? [{ scope: "team" as const, scopeId: teamInfoRow.parent_team_id }]
+          : []),
+      ],
+      metadata: {
+        reason: "last_owner_left",
+        name: teamInfoRow?.name ?? null,
+        parent_team_id: teamInfoRow?.parent_team_id ?? null,
+        dissolved_teams: summary.dissolved_teams,
+        reassigned_apps: summary.reassigned_apps,
+      },
+    });
     return c.json({ ok: true });
   }
 
+  const ownerVacated = target.role === "owner" && !isSelf && !successorId;
   if (successorId) {
     await c.env.DB.batch([
       c.env.DB.prepare(
@@ -1524,9 +1815,14 @@ app.delete("/:id/members/:userId", async (c) => {
     auditTeam(c, id, "team.ownership.transfer", {
       resourceType: "user",
       resourceId: successorId,
+      resourceName: successorUsername ? `@${successorUsername}` : null,
+      extraTargets: [{ scope: "user", scopeId: successorId }],
       metadata: {
         from: targetUserId,
+        from_username: targetUserName,
         to: successorId,
+        to_username: successorUsername,
+        to_previous_role: successorPreviousRole,
         reason: "owner_removed",
       },
     });
@@ -1541,7 +1837,20 @@ app.delete("/:id/members/:userId", async (c) => {
   auditTeam(c, id, isSelf ? "team.member.leave" : "team.member.remove", {
     resourceType: "user",
     resourceId: targetUserId,
-    metadata: { role: target.role },
+    resourceName: targetUserName ? `@${targetUserName}` : null,
+    extraTargets: [{ scope: "user", scopeId: targetUserId }],
+    metadata: {
+      role: target.role,
+      team_id: id,
+      team_name: teamInfoRow?.name ?? null,
+      ...(successorId
+        ? {
+            new_owner_id: successorId,
+            new_owner_username: successorUsername,
+          }
+        : {}),
+      ...(ownerVacated ? { owner_vacated: true } : {}),
+    },
   });
 
   // Notify the removed user (only if it wasn't a self-leave)
@@ -1598,10 +1907,13 @@ app.post("/:id/transfer-ownership", async (c) => {
   // Whoever holds the title right now — normally the caller, but an admin
   // acting from outside is not a member and must not be the one demoted.
   const currentOwner = await c.env.DB.prepare(
-    "SELECT user_id FROM team_members WHERE team_id = ? AND role = 'owner'",
+    `SELECT tm.user_id, u.username
+       FROM team_members tm
+       JOIN users u ON u.id = tm.user_id
+      WHERE tm.team_id = ? AND tm.role = 'owner'`,
   )
     .bind(id)
-    .first<{ user_id: string }>();
+    .first<{ user_id: string; username: string }>();
   if (currentOwner && body.user_id === currentOwner.user_id)
     return c.json({ error: "already_owner" }, 400);
 
@@ -1622,21 +1934,23 @@ app.post("/:id/transfer-ownership", async (c) => {
 
   const now = Math.floor(Date.now() / 1000);
   const target = await getMember(c.env.DB, id, body.user_id);
+  const targetUser = await c.env.DB.prepare(
+    "SELECT id, username FROM users WHERE id = ? AND kind = 'user'",
+  )
+    .bind(body.user_id)
+    .first<{ id: string; username: string }>();
+  let addedAsMember = false;
   if (!target) {
     // Only the site-admin path gets here: a team owner still has to add
     // someone before handing them the team.
     if (!auth.elevated) return c.json({ error: "target_not_member" }, 404);
-    const exists = await c.env.DB.prepare(
-      "SELECT id FROM users WHERE id = ? AND kind = 'user'",
-    )
-      .bind(body.user_id)
-      .first<{ id: string }>();
-    if (!exists) return c.json({ error: "user_not_found" }, 404);
+    if (!targetUser) return c.json({ error: "user_not_found" }, 404);
     await c.env.DB.prepare(
       "INSERT INTO team_members (team_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)",
     )
       .bind(id, body.user_id, now)
       .run();
+    addedAsMember = true;
   }
 
   const statements = [
@@ -1661,7 +1975,22 @@ app.post("/:id/transfer-ownership", async (c) => {
   auditTeam(c, id, "team.ownership.transfer", {
     resourceType: "user",
     resourceId: body.user_id,
-    metadata: { from: currentOwner?.user_id ?? null, to: body.user_id },
+    resourceName: targetUser ? `@${targetUser.username}` : null,
+    extraTargets: [
+      { scope: "user", scopeId: body.user_id },
+      ...(currentOwner
+        ? [{ scope: "user" as const, scopeId: currentOwner.user_id }]
+        : []),
+    ],
+    metadata: {
+      from: currentOwner?.user_id ?? null,
+      from_username: currentOwner?.username ?? null,
+      to: body.user_id,
+      to_username: targetUser?.username ?? null,
+      to_previous_role: target?.role ?? null,
+      previous_owner_new_role: currentOwner ? "co-owner" : null,
+      added_as_member: addedAsMember,
+    },
   });
 
   return c.json({ ok: true });
@@ -1830,6 +2159,23 @@ app.post("/:id/apps", async (c) => {
   const row = await c.env.DB.prepare("SELECT * FROM oauth_apps WHERE id = ?")
     .bind(appId)
     .first<OAuthAppRow>();
+  auditTeam(c, id, "app.create", {
+    resourceType: "app",
+    resourceId: appId,
+    resourceName: body.name,
+    elevated: actedAsSiteAdmin(c, id),
+    metadata: {
+      name: body.name,
+      client_id: clientId,
+      is_public: !!body.is_public,
+      allowed_scopes: allowedScopes,
+      redirect_uris: redirectUris,
+      website_url: body.website_url ?? null,
+      team_id: id,
+      owner_id: appOwnerId,
+      ...(eff.inherited_from ? { inherited_from: eff.inherited_from } : {}),
+    },
+  });
   const isVerified = await computeIsVerified(
     c.env.DB,
     user.id,
@@ -1893,6 +2239,21 @@ app.post("/:id/apps/transfer", async (c) => {
       .run();
   }
 
+  auditTeam(c, id, "app.transfer", {
+    resourceType: "app",
+    resourceId: appRow.id,
+    resourceName: appRow.name,
+    extraTargets: [{ scope: "user", scopeId: appRow.owner_id }],
+    metadata: {
+      direction: "personal_to_team",
+      app_name: appRow.name,
+      client_id: appRow.client_id,
+      from_owner_id: appRow.owner_id,
+      to_team_id: id,
+      to_owner_id: teamUser?.id ?? appRow.owner_id,
+    },
+  });
+
   return c.json({ ok: true });
 });
 
@@ -1919,6 +2280,22 @@ app.delete("/:id/apps/:appId/transfer", async (c) => {
   )
     .bind(user.id, now, appId)
     .run();
+
+  auditTeam(c, id, "app.transfer", {
+    resourceType: "app",
+    resourceId: appRow.id,
+    resourceName: appRow.name,
+    extraTargets: [{ scope: "user", scopeId: user.id }],
+    metadata: {
+      direction: "team_to_personal",
+      app_name: appRow.name,
+      client_id: appRow.client_id,
+      from_team_id: id,
+      from_owner_id: appRow.owner_id,
+      to_owner_id: user.id,
+      to_owner_username: user.username,
+    },
+  });
 
   return c.json({ ok: true });
 });
