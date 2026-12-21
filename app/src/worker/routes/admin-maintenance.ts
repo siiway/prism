@@ -54,8 +54,8 @@ const JOBS: Job[] = [
   {
     key: "reverify-domains",
     writes: true,
-    run: async (env) => {
-      await runReverification(env.DB);
+    run: async (env, ctx) => {
+      await runReverification(env.DB, { env, ctx });
       return null;
     },
   },
@@ -136,7 +136,14 @@ app.post("/jobs/:key/run", async (c) => {
     action: error ? "admin.maintenance.error" : "admin.maintenance.run",
     resourceType: "job",
     resourceId: job.key,
-    metadata: { job: job.key, processed, duration_ms: durationMs, error },
+    resourceName: job.key,
+    metadata: {
+      job: job.key,
+      processed,
+      duration_ms: durationMs,
+      error,
+      site_admin: true,
+    },
   });
 
   if (error)

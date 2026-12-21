@@ -3,7 +3,14 @@
 
 import type { Context } from "hono";
 import type { CodedError } from "./apiError";
-import { auditRequestMeta, recordAudit, type AuditInput } from "./audit";
+import {
+  auditAuthContext,
+  auditRequestMeta,
+  dedupeAuditTargets,
+  recordAudit,
+  type AuditInput,
+  type AuditTarget,
+} from "./audit";
 import { getConfigValue } from "./config";
 import type { TeamMemberRow, TeamRow, Variables } from "../types";
 
@@ -261,7 +268,7 @@ export async function teamAuthority(
 }
 
 /** Did the site-admin override grant this request its authority over `teamId`? */
-function actedAsSiteAdmin(c: Context<AppEnv>, teamId: string): boolean {
+export function actedAsSiteAdmin(c: Context<AppEnv>, teamId: string): boolean {
   return c.get("teamElevation")?.get(teamId) === true;
 }
 
@@ -478,6 +485,21 @@ export function createTeamStatements(
   ];
 }
 
+export interface DissolutionSummary {
+  dissolved_teams: Array<{
+    id: string;
+    name: string;
+    parent_team_id: string | null;
+  }>;
+  reassigned_apps: Array<{
+    id: string;
+    name: string;
+    client_id: string;
+    from_team_id: string;
+    to_owner_id: string;
+  }>;
+}
+
 /**
  * Disband a team and all its sub-teams (cascade). For each team in the
  * subtree (deepest first) we reassign team-owned apps to a real-user
@@ -493,11 +515,19 @@ export async function dissolveTeam(
   db: D1Database,
   teamId: string,
   fallbackUserId: string,
-): Promise<void> {
+): Promise<DissolutionSummary> {
   const ids = await getDescendantTeamIds(db, teamId); // children-first
   const now = Math.floor(Date.now() / 1000);
+  const dissolved_teams: DissolutionSummary["dissolved_teams"] = [];
+  const reassigned_apps: DissolutionSummary["reassigned_apps"] = [];
 
   for (const id of ids) {
+    const teamRow = await db
+      .prepare("SELECT id, name, parent_team_id FROM teams WHERE id = ?")
+      .bind(id)
+      .first<{ id: string; name: string; parent_team_id: string | null }>();
+    if (teamRow) dissolved_teams.push(teamRow);
+
     const ownerRow = await db
       .prepare(
         "SELECT user_id FROM team_members WHERE team_id = ? AND role = 'owner' LIMIT 1",
@@ -505,6 +535,20 @@ export async function dissolveTeam(
       .bind(id)
       .first<{ user_id: string }>();
     const reassignTo = ownerRow?.user_id ?? fallbackUserId;
+
+    const { results: apps } = await db
+      .prepare("SELECT id, name, client_id FROM oauth_apps WHERE team_id = ?")
+      .bind(id)
+      .all<{ id: string; name: string; client_id: string }>();
+    for (const a of apps) {
+      reassigned_apps.push({
+        id: a.id,
+        name: a.name,
+        client_id: a.client_id,
+        from_team_id: id,
+        to_owner_id: reassignTo,
+      });
+    }
 
     await db
       .prepare(
@@ -522,6 +566,8 @@ export async function dissolveTeam(
 
     await db.prepare("DELETE FROM teams WHERE id = ?").bind(id).run();
   }
+
+  return { dissolved_teams, reassigned_apps };
 }
 
 // Record a team-scope audit event (Transparent Team Control).
@@ -534,15 +580,30 @@ export function auditTeam(
     resourceId?: string | null;
     resourceName?: string | null;
     metadata?: unknown;
+    elevated?: boolean;
+    extraTargets?: AuditTarget[];
   } = {},
 ): void {
   const actor = c.get("user");
   const meta = auditRequestMeta(c);
+  const authCtx = auditAuthContext(c);
   // An action taken through the site-admin override is the site acting on the
   // team, not one of its members — say so in the entry, or the team's own log
   // would show an outsider's change as if a member had made it.
-  const elevated = actedAsSiteAdmin(c, teamId);
-  const metadata = opts.metadata ?? {};
+  const elevated = opts.elevated ?? actedAsSiteAdmin(c, teamId);
+  const rawMeta = opts.metadata ?? {};
+  const mergedMeta =
+    rawMeta && typeof rawMeta === "object" && !Array.isArray(rawMeta)
+      ? {
+          ...authCtx,
+          ...(rawMeta as Record<string, unknown>),
+          ...(elevated ? { site_admin: true } : {}),
+        }
+      : {
+          ...authCtx,
+          value: rawMeta,
+          ...(elevated ? { site_admin: true } : {}),
+        };
   const base = {
     action,
     actorId: actor.id,
@@ -553,16 +614,16 @@ export function auditTeam(
     ip: meta.ip,
     userAgent: meta.userAgent,
     geo: meta.geo,
-    metadata:
-      elevated && metadata && typeof metadata === "object"
-        ? { ...(metadata as Record<string, unknown>), site_admin: true }
-        : elevated
-          ? { site_admin: true }
-          : metadata,
+    metadata: mergedMeta,
   };
-  const events: AuditInput[] = [{ ...base, scope: "team", scopeId: teamId }];
-  if (elevated) {
-    events.push({ ...base, scope: "platform" as const, scopeId: null });
-  }
+  const targets: AuditTarget[] = [
+    { scope: "team", scopeId: teamId },
+    ...(elevated ? [{ scope: "platform" as const, scopeId: null }] : []),
+    ...(opts.extraTargets ?? []),
+  ];
+  const events: AuditInput[] = dedupeAuditTargets(targets).map((t) => ({
+    ...base,
+    ...t,
+  }));
   c.executionCtx.waitUntil(recordAudit(c.env, c.executionCtx, events));
 }

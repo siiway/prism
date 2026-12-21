@@ -29,7 +29,13 @@ import { checkAppScopeOwnerRules } from "../lib/appScopeRules";
 import { getEffectiveMember, wantsNormalView } from "../lib/teams";
 import { canManageApp } from "../lib/appAccess";
 import { APP_EVENT_TYPES } from "../lib/app-events";
-import { recordAudit, auditRequestMeta, type AuditInput } from "../lib/audit";
+import {
+  auditAuthContext,
+  auditRequestMeta,
+  diffFields,
+  recordAudit,
+  type AuditInput,
+} from "../lib/audit";
 import {
   deliverUserEmailNotifications,
   notificationActorMetaFromHeaders,
@@ -51,7 +57,6 @@ import type {
   AppScopeAccessRuleRow,
   AppAccessRuleRow,
   Variables,
-  WaitUntilCtx,
 } from "../types";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
@@ -336,12 +341,28 @@ app.post("/", async (c) => {
     body.website_url ?? null,
     JSON.stringify(redirectUris),
   );
-  auditAppLifecycle(c, "app.create", {
-    id,
-    name: body.name,
-    owner_id: user.id,
-    team_id: null,
-  });
+  auditAppLifecycle(
+    c,
+    "app.create",
+    {
+      id,
+      name: body.name,
+      owner_id: user.id,
+      team_id: null,
+    },
+    {
+      metadata: {
+        name: body.name,
+        client_id: clientId,
+        is_public: !!body.is_public,
+        allowed_scopes: allowedScopes,
+        optional_scopes: optionalScopes,
+        oidc_fields: body.oidc_fields ?? [],
+        redirect_uris: redirectUris,
+        website_url: body.website_url ?? null,
+      },
+    },
+  );
   c.executionCtx.waitUntil(
     deliverUserEmailNotifications(
       c.env,
@@ -622,12 +643,97 @@ app.patch("/:id", async (c) => {
     updatedRow!.redirect_uris,
     row.team_id,
   );
-  auditAppLifecycle(c, "app.update", {
-    id,
+  const summarizeJwks = (raw: string | null | undefined) => {
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as {
+        keys?: Array<{ kid?: string; kty?: string }>;
+      };
+      const keys = Array.isArray(parsed.keys) ? parsed.keys : [];
+      return {
+        key_count: keys.length,
+        kids: keys.map((k) => k.kid ?? null).filter(Boolean),
+      };
+    } catch {
+      return { present: true };
+    }
+  };
+  const safeParseJson = (raw: string | null | undefined, fallback: unknown) => {
+    if (!raw) return fallback;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return fallback;
+    }
+  };
+  const beforeAppSnapshot = {
+    name: row.name,
+    description: row.description,
+    icon_url: row.icon_url,
+    website_url: row.website_url,
+    redirect_uris: parseRedirectUris(row.redirect_uris),
+    allowed_scopes: safeParseJson(row.allowed_scopes, []),
+    optional_scopes: safeParseJson(row.optional_scopes, []),
+    oidc_fields: safeParseJson(row.oidc_fields, []),
+    is_public: row.is_public === 1,
+    use_jwt_tokens: row.use_jwt_tokens === 1,
+    allow_self_manage_exported_permissions:
+      row.allow_self_manage_exported_permissions === 1,
+    access_whitelist_enabled: row.access_whitelist_enabled === 1,
+    post_logout_redirect_uris: safeParseJson(row.post_logout_redirect_uris, []),
+    backchannel_logout_uri:
+      (row as { backchannel_logout_uri?: string | null })
+        .backchannel_logout_uri ?? null,
+    token_endpoint_auth_method: row.token_endpoint_auth_method ?? null,
+    jwks: summarizeJwks(row.jwks),
+    jwks_uri: row.jwks_uri ?? null,
+  };
+  const afterAppSnapshot = {
     name: updated.name,
-    owner_id: row.owner_id,
-    team_id: row.team_id,
-  });
+    description: updated.description,
+    icon_url: updated.icon_url,
+    website_url: updated.website_url,
+    redirect_uris: parseRedirectUris(updated.redirect_uris),
+    allowed_scopes: safeParseJson(updated.allowed_scopes, []),
+    optional_scopes: safeParseJson(updated.optional_scopes, []),
+    oidc_fields: safeParseJson(updated.oidc_fields, []),
+    is_public: updated.is_public === 1,
+    use_jwt_tokens: updated.use_jwt_tokens === 1,
+    allow_self_manage_exported_permissions:
+      updated.allow_self_manage_exported_permissions === 1,
+    access_whitelist_enabled: updated.access_whitelist_enabled === 1,
+    post_logout_redirect_uris: safeParseJson(
+      updated.post_logout_redirect_uris,
+      [],
+    ),
+    backchannel_logout_uri: updated.backchannel_logout_uri,
+    token_endpoint_auth_method: updated.token_endpoint_auth_method,
+    jwks: summarizeJwks(updated.jwks),
+    jwks_uri: updated.jwks_uri,
+  };
+  const appDiff = diffFields(
+    beforeAppSnapshot,
+    afterAppSnapshot,
+    Object.keys(beforeAppSnapshot),
+  );
+  auditAppLifecycle(
+    c,
+    "app.update",
+    {
+      id,
+      name: updated.name,
+      owner_id: row.owner_id,
+      team_id: row.team_id,
+    },
+    {
+      metadata: {
+        name: updated.name,
+        client_id: row.client_id,
+        fields: appDiff.fields,
+        changes: appDiff.changes,
+      },
+    },
+  );
   c.executionCtx.waitUntil(
     deliverUserEmailNotifications(
       c.env,
@@ -663,6 +769,25 @@ app.post("/:id/rotate-secret", async (c) => {
     )
     .run();
 
+  auditAppLifecycle(
+    c,
+    "app.secret.rotate",
+    {
+      id,
+      name: row.name,
+      owner_id: row.owner_id,
+      team_id: row.team_id,
+    },
+    {
+      metadata: {
+        name: row.name,
+        client_id: row.client_id,
+        is_public: row.is_public === 1,
+        token_endpoint_auth_method: row.token_endpoint_auth_method ?? null,
+      },
+    },
+  );
+
   return c.json({ client_secret: newSecret });
 });
 
@@ -673,7 +798,7 @@ app.delete("/:id", async (c) => {
   const row = await loadApp(c, id, true);
   if (row instanceof Response) return row;
 
-  await c.env.DB.batch([
+  const batchResults = await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM oauth_tokens WHERE client_id = ?").bind(
       row.client_id,
     ),
@@ -700,12 +825,30 @@ app.delete("/:id", async (c) => {
     );
   }
 
-  auditAppLifecycle(c, "app.delete", {
-    id,
-    name: row.name,
-    owner_id: row.owner_id,
-    team_id: row.team_id,
-  });
+  auditAppLifecycle(
+    c,
+    "app.delete",
+    {
+      id,
+      name: row.name,
+      owner_id: row.owner_id,
+      team_id: row.team_id,
+    },
+    {
+      metadata: {
+        name: row.name,
+        client_id: row.client_id,
+        team_id: row.team_id,
+        owner_id: row.owner_id,
+        is_public: row.is_public === 1,
+        is_official: row.is_official === 1,
+        is_first_party: row.is_first_party === 1,
+        tokens_revoked: batchResults[0]?.meta.changes ?? 0,
+        codes_revoked: batchResults[1]?.meta.changes ?? 0,
+        consents_revoked: batchResults[4]?.meta.changes ?? 0,
+      },
+    },
+  );
   c.executionCtx.waitUntil(
     deliverUserEmailNotifications(
       c.env,
@@ -825,6 +968,26 @@ app.post("/:id/webhooks", async (c) => {
     .bind(whId, id, body.url, storedSecret, JSON.stringify(events), now, now)
     .run();
 
+  auditAppLifecycle(
+    c,
+    "app.webhook.create",
+    { id, name: row.name, owner_id: row.owner_id, team_id: row.team_id },
+    {
+      resourceType: "app_webhook",
+      resourceId: whId,
+      resourceName: body.url,
+      metadata: {
+        app_id: id,
+        app_name: row.name,
+        client_id: row.client_id,
+        webhook_id: whId,
+        url: body.url,
+        events,
+        custom_secret: !!body.secret?.trim(),
+      },
+    },
+  );
+
   return c.json(
     {
       id: whId,
@@ -895,6 +1058,39 @@ app.patch("/:id/webhooks/:wid", async (c) => {
     )
     .run();
 
+  const whDiff = diffFields(
+    {
+      url: wh.url,
+      events: JSON.parse(wh.events) as string[],
+      is_active: wh.is_active === 1,
+    },
+    {
+      url: updated.url,
+      events: JSON.parse(updated.events) as string[],
+      is_active: updated.is_active === 1,
+    },
+    ["url", "events", "is_active"],
+  );
+  auditAppLifecycle(
+    c,
+    "app.webhook.update",
+    { id, name: row.name, owner_id: row.owner_id, team_id: row.team_id },
+    {
+      resourceType: "app_webhook",
+      resourceId: wid,
+      resourceName: updated.url,
+      metadata: {
+        app_id: id,
+        app_name: row.name,
+        client_id: row.client_id,
+        webhook_id: wid,
+        fields: whDiff.fields,
+        changes: whDiff.changes,
+        secret_rotated: !!newSecret,
+      },
+    },
+  );
+
   return c.json({
     id: wid,
     app_id: id,
@@ -923,6 +1119,8 @@ app.delete("/:id/webhooks/:wid", async (c) => {
   // learn it was deleted. Sent regardless of the hook's event subscription —
   // it is a lifecycle event about the hook itself. Inactive hooks are
   // already silent, so they get none.
+  let farewellOutcome: { success: boolean; status: number | null } | null =
+    null;
   if (wh.is_active) {
     const { deliverOnce: deliver } = await import("../lib/webhooks");
     const now = Math.floor(Date.now() / 1000);
@@ -942,6 +1140,7 @@ app.delete("/:id/webhooks/:wid", async (c) => {
       event,
       payload,
     );
+    farewellOutcome = { success: result.success, status: result.status };
     await c.env.DB.prepare(
       `INSERT INTO app_webhook_deliveries
          (id, webhook_id, event_type, payload, response_status, response_body, success, delivered_at)
@@ -963,6 +1162,32 @@ app.delete("/:id/webhooks/:wid", async (c) => {
   await c.env.DB.prepare("DELETE FROM app_webhooks WHERE id = ?")
     .bind(wid)
     .run();
+  auditAppLifecycle(
+    c,
+    "app.webhook.delete",
+    { id, name: row.name, owner_id: row.owner_id, team_id: row.team_id },
+    {
+      resourceType: "app_webhook",
+      resourceId: wid,
+      resourceName: wh.url,
+      metadata: {
+        app_id: id,
+        app_name: row.name,
+        client_id: row.client_id,
+        webhook_id: wid,
+        url: wh.url,
+        events: JSON.parse(wh.events) as string[],
+        was_active: wh.is_active === 1,
+        farewell_sent: farewellOutcome !== null,
+        ...(farewellOutcome
+          ? {
+              farewell_success: farewellOutcome.success,
+              farewell_status: farewellOutcome.status,
+            }
+          : {}),
+      },
+    },
+  );
   return c.json({ ok: true });
 });
 
@@ -1011,6 +1236,27 @@ app.post("/:id/webhooks/:wid/test", async (c) => {
       now,
     )
     .run();
+
+  auditAppLifecycle(
+    c,
+    "app.webhook.test",
+    { id, name: row.name, owner_id: row.owner_id, team_id: row.team_id },
+    {
+      resourceType: "app_webhook",
+      resourceId: wid,
+      resourceName: wh.url,
+      metadata: {
+        app_id: id,
+        app_name: row.name,
+        client_id: row.client_id,
+        webhook_id: wid,
+        url: wh.url,
+        delivery_id: deliveryId,
+        success: result.success,
+        status: result.status,
+      },
+    },
+  );
 
   return c.json({ success: result.success, status: result.status });
 });
@@ -1287,6 +1533,12 @@ app.post("/:id/scope-definitions", async (c) => {
   if (!/^[a-zA-Z0-9_.-]+$/.test(body.scope.trim()))
     return c.json({ error: "scope_name_invalid" }, 400);
 
+  const existingDef = await c.env.DB.prepare(
+    "SELECT id, title, description FROM app_scope_definitions WHERE app_id = ? AND scope = ?",
+  )
+    .bind(row.id, body.scope.trim())
+    .first<{ id: string; title: string; description: string }>();
+
   const now = Math.floor(Date.now() / 1000);
   const defId = randomId();
 
@@ -1312,6 +1564,31 @@ app.post("/:id/scope-definitions", async (c) => {
     .bind(row.id, body.scope.trim())
     .first<AppScopeDefinitionRow>();
 
+  auditAppLifecycle(
+    c,
+    existingDef ? "app.scope_definition.update" : "app.scope_definition.create",
+    {
+      id: row.id,
+      name: row.name,
+      owner_id: row.owner_id,
+      team_id: row.team_id,
+    },
+    {
+      resourceType: "app_scope_definition",
+      resourceId: def?.id ?? defId,
+      resourceName: body.scope.trim(),
+      metadata: {
+        app_id: row.id,
+        app_name: row.name,
+        client_id: row.client_id,
+        scope: body.scope.trim(),
+        title: body.title.trim(),
+        description: body.description?.trim() ?? "",
+        updated_existing: !!existingDef,
+      },
+    },
+  );
+
   return c.json({ definition: def }, 201);
 });
 
@@ -1336,22 +1613,48 @@ app.patch("/:id/scope-definitions/:defId", async (c) => {
 
   const body = await c.req.json<{ title?: string; description?: string }>();
   const now = Math.floor(Date.now() / 1000);
+  const nextTitle = body.title?.trim() ?? def.title;
+  const nextDesc = body.description?.trim() ?? def.description;
   await c.env.DB.prepare(
     "UPDATE app_scope_definitions SET title=?, description=?, updated_at=? WHERE id=?",
   )
-    .bind(
-      body.title?.trim() ?? def.title,
-      body.description?.trim() ?? def.description,
-      now,
-      defId,
-    )
+    .bind(nextTitle, nextDesc, now, defId)
     .run();
+
+  const defDiff = diffFields(
+    { title: def.title, description: def.description },
+    { title: nextTitle, description: nextDesc },
+    ["title", "description"],
+  );
+  auditAppLifecycle(
+    c,
+    "app.scope_definition.update",
+    {
+      id: row.id,
+      name: row.name,
+      owner_id: row.owner_id,
+      team_id: row.team_id,
+    },
+    {
+      resourceType: "app_scope_definition",
+      resourceId: defId,
+      resourceName: def.scope,
+      metadata: {
+        app_id: row.id,
+        app_name: row.name,
+        client_id: row.client_id,
+        scope: def.scope,
+        fields: defDiff.fields,
+        changes: defDiff.changes,
+      },
+    },
+  );
 
   return c.json({
     definition: {
       ...def,
-      title: body.title?.trim() ?? def.title,
-      description: body.description?.trim() ?? def.description,
+      title: nextTitle,
+      description: nextDesc,
       updated_at: now,
     },
   });
@@ -1369,11 +1672,40 @@ app.delete("/:id/scope-definitions/:defId", async (c) => {
   const denied = await authorizeScopeDefsAccess(c, row, row.id, true);
   if (denied) return denied;
 
-  await c.env.DB.prepare(
+  const existing = await c.env.DB.prepare(
+    "SELECT id, scope, title FROM app_scope_definitions WHERE id = ? AND app_id = ?",
+  )
+    .bind(defId, row.id)
+    .first<{ id: string; scope: string; title: string }>();
+  const delRes = await c.env.DB.prepare(
     "DELETE FROM app_scope_definitions WHERE id = ? AND app_id = ?",
   )
     .bind(defId, row.id)
     .run();
+  if ((delRes.meta.changes ?? 0) > 0) {
+    auditAppLifecycle(
+      c,
+      "app.scope_definition.delete",
+      {
+        id: row.id,
+        name: row.name,
+        owner_id: row.owner_id,
+        team_id: row.team_id,
+      },
+      {
+        resourceType: "app_scope_definition",
+        resourceId: defId,
+        resourceName: existing?.scope ?? defId,
+        metadata: {
+          app_id: row.id,
+          app_name: row.name,
+          client_id: row.client_id,
+          scope: existing?.scope ?? null,
+          title: existing?.title ?? null,
+        },
+      },
+    );
+  }
   return c.json({ ok: true });
 });
 
@@ -1433,6 +1765,25 @@ app.post("/:id/scope-access-rules", async (c) => {
     return c.json({ error: "rule_exists" }, 409);
   }
 
+  auditAppLifecycle(
+    c,
+    "app.scope_access_rule.create",
+    { id, name: row.name, owner_id: row.owner_id, team_id: row.team_id },
+    {
+      resourceType: "app_scope_access_rule",
+      resourceId: ruleId,
+      resourceName: `${body.rule_type}:${body.target_id.trim()}`,
+      metadata: {
+        app_id: id,
+        app_name: row.name,
+        client_id: row.client_id,
+        rule_id: ruleId,
+        rule_type: body.rule_type,
+        target_id: body.target_id.trim(),
+      },
+    },
+  );
+
   return c.json(
     {
       rule: {
@@ -1453,11 +1804,38 @@ app.delete("/:id/scope-access-rules/:ruleId", async (c) => {
   const row = await loadApp(c, id, true);
   if (row instanceof Response) return row;
 
-  await c.env.DB.prepare(
+  const existing = await c.env.DB.prepare(
+    "SELECT id, rule_type, target_id FROM app_scope_access_rules WHERE id = ? AND app_id = ?",
+  )
+    .bind(ruleId, id)
+    .first<{ id: string; rule_type: string; target_id: string }>();
+  const delRes = await c.env.DB.prepare(
     "DELETE FROM app_scope_access_rules WHERE id = ? AND app_id = ?",
   )
     .bind(ruleId, id)
     .run();
+  if ((delRes.meta.changes ?? 0) > 0) {
+    auditAppLifecycle(
+      c,
+      "app.scope_access_rule.delete",
+      { id, name: row.name, owner_id: row.owner_id, team_id: row.team_id },
+      {
+        resourceType: "app_scope_access_rule",
+        resourceId: ruleId,
+        resourceName: existing
+          ? `${existing.rule_type}:${existing.target_id}`
+          : ruleId,
+        metadata: {
+          app_id: id,
+          app_name: row.name,
+          client_id: row.client_id,
+          rule_id: ruleId,
+          rule_type: existing?.rule_type ?? null,
+          target_id: existing?.target_id ?? null,
+        },
+      },
+    );
+  }
   return c.json({ ok: true });
 });
 
@@ -1528,6 +1906,27 @@ app.post("/:id/access-rules", async (c) => {
     .bind(ruleId, id, body.rule_type, body.target_id.trim(), minRole, now)
     .run();
 
+  auditAppLifecycle(
+    c,
+    "app.access_rule.create",
+    { id, name: row.name, owner_id: row.owner_id, team_id: row.team_id },
+    {
+      resourceType: "app_access_rule",
+      resourceId: ruleId,
+      resourceName: `${body.rule_type}:${body.target_id.trim()}`,
+      metadata: {
+        app_id: id,
+        app_name: row.name,
+        client_id: row.client_id,
+        rule_id: ruleId,
+        rule_type: body.rule_type,
+        target_id: body.target_id.trim(),
+        min_role: minRole,
+        access_whitelist_enabled: row.access_whitelist_enabled === 1,
+      },
+    },
+  );
+
   return c.json(
     {
       rule: {
@@ -1549,12 +1948,43 @@ app.delete("/:id/access-rules/:ruleId", async (c) => {
   const row = await loadApp(c, id, true);
   if (row instanceof Response) return row;
 
+  const existing = await c.env.DB.prepare(
+    "SELECT id, rule_type, target_id, min_role FROM app_access_rules WHERE id = ? AND app_id = ?",
+  )
+    .bind(ruleId, id)
+    .first<{
+      id: string;
+      rule_type: string;
+      target_id: string;
+      min_role: string | null;
+    }>();
   const result = await c.env.DB.prepare(
     "DELETE FROM app_access_rules WHERE id = ? AND app_id = ?",
   )
     .bind(ruleId, id)
     .run();
   if (!result.meta.changes) return c.json({ error: "not_found" }, 404);
+  auditAppLifecycle(
+    c,
+    "app.access_rule.delete",
+    { id, name: row.name, owner_id: row.owner_id, team_id: row.team_id },
+    {
+      resourceType: "app_access_rule",
+      resourceId: ruleId,
+      resourceName: existing
+        ? `${existing.rule_type}:${existing.target_id}`
+        : ruleId,
+      metadata: {
+        app_id: id,
+        app_name: row.name,
+        client_id: row.client_id,
+        rule_id: ruleId,
+        rule_type: existing?.rule_type ?? null,
+        target_id: existing?.target_id ?? null,
+        min_role: existing?.min_role ?? null,
+      },
+    },
+  );
   return c.json({ ok: true });
 });
 
@@ -1634,6 +2064,7 @@ app.put("/:id/saml", async (c) => {
   if ("error" in parsed) return c.json(parsed, 400);
   const s = parsed.value;
 
+  const priorSp = await getServiceProvider(c.env.DB, id);
   const now = Math.floor(Date.now() / 1000);
   let saved: SamlSpRow | null;
   try {
@@ -1671,12 +2102,62 @@ app.put("/:id/saml", async (c) => {
     throw err;
   }
 
-  auditAppLifecycle(c, "app.update", {
-    id,
-    name: row.name,
-    owner_id: row.owner_id,
-    team_id: row.team_id,
-  });
+  const spDiff = priorSp
+    ? diffFields(
+        {
+          entity_id: priorSp.entity_id,
+          acs_urls: parseAcsUrls(priorSp),
+          name_id_format: priorSp.name_id_format,
+          sign: priorSp.sign,
+          slo_url: priorSp.slo_url,
+          slo_binding: priorSp.slo_binding,
+          has_signing_cert: !!priorSp.signing_cert,
+        },
+        {
+          entity_id: s.entity_id,
+          acs_urls: s.acs_urls,
+          name_id_format: s.name_id_format,
+          sign: s.sign,
+          slo_url: s.slo_url,
+          slo_binding: s.slo_binding,
+          has_signing_cert: !!s.signing_cert,
+        },
+        [
+          "entity_id",
+          "acs_urls",
+          "name_id_format",
+          "sign",
+          "slo_url",
+          "slo_binding",
+          "has_signing_cert",
+        ],
+      )
+    : null;
+  auditAppLifecycle(
+    c,
+    "app.saml.configure",
+    {
+      id,
+      name: row.name,
+      owner_id: row.owner_id,
+      team_id: row.team_id,
+    },
+    {
+      metadata: {
+        name: row.name,
+        client_id: row.client_id,
+        created: !priorSp,
+        entity_id: s.entity_id,
+        acs_urls: s.acs_urls,
+        name_id_format: s.name_id_format,
+        sign: s.sign,
+        slo_url: s.slo_url,
+        slo_binding: s.slo_binding,
+        has_signing_cert: !!s.signing_cert,
+        ...(spDiff ? { fields: spDiff.fields, changes: spDiff.changes } : {}),
+      },
+    },
+  );
   return c.json({ saml: samlView(saved) });
 });
 
@@ -1686,65 +2167,80 @@ app.delete("/:id/saml", async (c) => {
   const row = await loadApp(c, id, true);
   if (row instanceof Response) return row;
 
+  const priorSp = await getServiceProvider(c.env.DB, id);
   const result = await c.env.DB.prepare(
     "DELETE FROM saml_service_providers WHERE app_id = ?",
   )
     .bind(id)
     .run();
   if (!result.meta.changes) return c.json({ error: "not_found" }, 404);
-  auditAppLifecycle(c, "app.update", {
-    id,
-    name: row.name,
-    owner_id: row.owner_id,
-    team_id: row.team_id,
-  });
+  auditAppLifecycle(
+    c,
+    "app.saml.delete",
+    {
+      id,
+      name: row.name,
+      owner_id: row.owner_id,
+      team_id: row.team_id,
+    },
+    {
+      metadata: {
+        name: row.name,
+        client_id: row.client_id,
+        entity_id: priorSp?.entity_id ?? null,
+        acs_urls: priorSp ? parseAcsUrls(priorSp) : [],
+        slo_url: priorSp?.slo_url ?? null,
+      },
+    },
+  );
   return c.json({ ok: true });
 });
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 // Record an app lifecycle event to the owning user's log and, for team apps,
-// the team's log too.
+// the team's log too. Supports session, PAT, and app-self Basic authentication.
 function auditAppLifecycle(
-  c: {
-    env: Env;
-    executionCtx: WaitUntilCtx;
-    req: { header: (h: string) => string | undefined; raw: Request };
-    get: {
-      (k: "user"): { id: string; username: string; role?: string };
-      (k: "patAuth"): boolean | undefined;
-    };
-  },
+  c: Context<AppEnv>,
   action: string,
   app: { id: string; name: string; owner_id: string; team_id: string | null },
+  opts: {
+    resourceType?: string;
+    resourceId?: string;
+    resourceName?: string;
+    metadata?: Record<string, unknown>;
+  } = {},
 ): void {
-  const actor = c.get("user");
+  const actor = c.get("user") as
+    { id: string; username: string; role?: string } | undefined;
+  const appSelf = c.get("appSelfAuth");
   const meta = auditRequestMeta(c);
+  const authCtx = auditAuthContext(c);
+  const elevated = actor?.role === "admin" && c.get("patAuth") !== true;
   const base = {
     action,
-    actorId: actor.id,
-    actorName: actor.username,
-    resourceType: "app",
-    resourceId: app.id,
-    resourceName: app.name,
+    actorId: actor?.id ?? appSelf?.appId ?? null,
+    actorName: actor?.username ?? appSelf?.clientId ?? null,
+    resourceType: opts.resourceType ?? "app",
+    resourceId: opts.resourceId ?? app.id,
+    resourceName: opts.resourceName ?? app.name,
     ip: meta.ip,
     userAgent: meta.userAgent,
     geo: meta.geo,
-    metadata: { name: app.name },
+    metadata: {
+      ...authCtx,
+      name: app.name,
+      ...(opts.metadata ?? {}),
+      ...(elevated ? { site_admin: true } : {}),
+    },
   };
-  const elevated =
-    (c.get("user") as { role?: string }).role === "admin" &&
-    c.get("patAuth") !== true;
-  const auditedBase = elevated
-    ? { ...base, metadata: { ...base.metadata, site_admin: true } }
-    : base;
   const events: AuditInput[] = [
     app.team_id
-      ? { ...auditedBase, scope: "team", scopeId: app.team_id }
-      : { ...auditedBase, scope: "user", scopeId: app.owner_id },
+      ? { ...base, scope: "team", scopeId: app.team_id }
+      : { ...base, scope: "user", scopeId: app.owner_id },
   ];
   if (elevated) {
-    events.push({ ...auditedBase, scope: "platform", scopeId: null });
+    events.push({ ...base, scope: "platform", scopeId: null });
   }
   c.executionCtx.waitUntil(recordAudit(c.env, c.executionCtx, events));
 }

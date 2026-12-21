@@ -12,7 +12,12 @@
 
 import { Hono } from "hono";
 import { randomId } from "../lib/crypto";
-import { auditRequestAction } from "../lib/audit";
+import {
+  PLATFORM_AUDIT,
+  auditRequestAction,
+  diffFields,
+  type AuditTarget,
+} from "../lib/audit";
 import { likePattern, readPage } from "../lib/pagination";
 import { optionalAuth } from "../middleware/auth";
 import { MIGRATIONS_PENDING, readWithFallback } from "../lib/schema";
@@ -129,21 +134,37 @@ readerRoutes.post("/:id/dismiss", async (c) => {
   // before a rollback is exactly the case that produces one of these.
   const notice = await readWithFallback(
     () =>
-      c.env.DB.prepare("SELECT id, is_dismissible FROM notices WHERE id = ?")
+      c.env.DB.prepare(
+        "SELECT id, title, is_dismissible FROM notices WHERE id = ?",
+      )
         .bind(c.req.param("id"))
-        .first<{ id: string; is_dismissible: number }>(),
+        .first<{ id: string; title: string; is_dismissible: number }>(),
     null,
   );
   if (!notice) return c.json({ error: "notice_not_found" }, 404);
   if (notice.is_dismissible !== 1)
     return c.json({ error: "notice_not_dismissible" }, 403);
 
-  await c.env.DB.prepare(
+  const inserted = await c.env.DB.prepare(
     `INSERT INTO notice_dismissals (notice_id, user_id, dismissed_at)
      VALUES (?, ?, ?) ON CONFLICT DO NOTHING`,
   )
     .bind(notice.id, user.id, Math.floor(Date.now() / 1000))
     .run();
+
+  if (inserted.meta.changes) {
+    auditRequestAction(
+      c,
+      {
+        action: "user.notice.dismiss",
+        resourceType: "notice",
+        resourceId: notice.id,
+        resourceName: notice.title,
+        metadata: { notice_id: notice.id },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
+  }
 
   return c.json({ ok: true });
 });
@@ -176,14 +197,19 @@ function auditNotice(
   action: string,
   notice: { id: string; title: string },
   metadata: Record<string, unknown> = {},
+  extraTargets: AuditTarget[] = [],
 ): void {
-  auditRequestAction(c, {
-    action,
-    resourceType: "notice",
-    resourceId: notice.id,
-    resourceName: notice.title,
-    metadata,
-  });
+  auditRequestAction(
+    c,
+    {
+      action,
+      resourceType: "notice",
+      resourceId: notice.id,
+      resourceName: notice.title,
+      metadata: { ...metadata, site_admin: true },
+    },
+    [PLATFORM_AUDIT, ...extraTargets],
+  );
 }
 
 /** Validate the writable fields. Returns an error string, or null. */
@@ -350,11 +376,22 @@ adminRoutes.post("/", async (c) => {
     )
     .run();
 
+  const teamTarget = audience === "team" ? (body.team_id ?? null) : null;
   auditNotice(
     c,
     body.is_published ? "admin.notice.publish" : "admin.notice.create",
     { id, title: body.title.trim() },
-    { audience, level: body.level ?? "info" },
+    {
+      audience,
+      level: body.level ?? "info",
+      team_id: teamTarget,
+      is_published: !!body.is_published,
+      starts_at: body.starts_at ?? null,
+      ends_at: body.ends_at ?? null,
+      is_dismissible: body.is_dismissible !== false,
+      pinned: !!body.pinned,
+    },
+    teamTarget ? [{ scope: "team", scopeId: teamTarget }] : [],
   );
 
   const created = await c.env.DB.prepare("SELECT * FROM notices WHERE id = ?")
@@ -456,6 +493,43 @@ adminRoutes.patch("/:id", async (c) => {
       .run();
   }
 
+  const updated = await c.env.DB.prepare("SELECT * FROM notices WHERE id = ?")
+    .bind(id)
+    .first<NoticeRow>();
+  const noticeKeys = [
+    "title",
+    "body",
+    "level",
+    "audience",
+    "team_id",
+    "is_published",
+    "starts_at",
+    "ends_at",
+    "is_dismissible",
+    "pinned",
+  ] as const;
+  const diff = updated
+    ? diffFields(
+        existing as unknown as Record<string, unknown>,
+        updated as unknown as Record<string, unknown>,
+        noticeKeys,
+      )
+    : {
+        fields: [] as string[],
+        changes: {} as Record<string, { from: unknown; to: unknown }>,
+      };
+  if (diff.changes.body) {
+    diff.changes.body = {
+      from_bytes: new TextEncoder().encode(existing.body).byteLength,
+      to_bytes: new TextEncoder().encode(updated!.body).byteLength,
+    } as unknown as { from: unknown; to: unknown };
+  }
+  const extraTargets: AuditTarget[] = [];
+  if (existing.audience === "team" && existing.team_id)
+    extraTargets.push({ scope: "team", scopeId: existing.team_id });
+  if (updated?.audience === "team" && updated.team_id)
+    extraTargets.push({ scope: "team", scopeId: updated.team_id });
+
   const wasPublished = existing.is_published === 1;
   const nowPublished = body.is_published ?? wasPublished;
   auditNotice(
@@ -465,27 +539,49 @@ adminRoutes.patch("/:id", async (c) => {
       : wasPublished && !nowPublished
         ? "admin.notice.unpublish"
         : "admin.notice.update",
-    { id, title: body.title?.trim() ?? existing.title },
-    { fields: Object.keys(body), dismissals_reset: resetCount },
+    { id, title: updated?.title ?? existing.title },
+    {
+      fields: diff.fields,
+      changes: diff.changes,
+      dismissals_reset: resetCount,
+    },
+    extraTargets,
   );
 
-  const updated = await c.env.DB.prepare("SELECT * FROM notices WHERE id = ?")
-    .bind(id)
-    .first<NoticeRow>();
   return c.json({ notice: serialize(updated!), dismissals_reset: resetCount });
 });
 
 adminRoutes.delete("/:id", async (c) => {
   const id = c.req.param("id");
   const existing = await c.env.DB.prepare(
-    "SELECT id, title FROM notices WHERE id = ?",
+    "SELECT id, title, audience, level, team_id, is_published FROM notices WHERE id = ?",
   )
     .bind(id)
-    .first<{ id: string; title: string }>();
+    .first<{
+      id: string;
+      title: string;
+      audience: string;
+      level: string;
+      team_id: string | null;
+      is_published: number;
+    }>();
   if (!existing) return c.json({ error: "notice_not_found" }, 404);
 
   // Dismissals go with it through ON DELETE CASCADE.
   await c.env.DB.prepare("DELETE FROM notices WHERE id = ?").bind(id).run();
-  auditNotice(c, "admin.notice.delete", existing);
+  auditNotice(
+    c,
+    "admin.notice.delete",
+    existing,
+    {
+      audience: existing.audience,
+      level: existing.level,
+      team_id: existing.team_id,
+      was_published: existing.is_published === 1,
+    },
+    existing.audience === "team" && existing.team_id
+      ? [{ scope: "team", scopeId: existing.team_id }]
+      : [],
+  );
   return c.json({ ok: true });
 });

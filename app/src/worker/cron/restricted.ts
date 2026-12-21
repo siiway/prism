@@ -14,7 +14,7 @@
 // So each tick does a bounded slice and leaves the rest for the next one.
 
 import { getConfigValue } from "../lib/config";
-import { recordAccountDeletion } from "../lib/audit";
+import { recordAccountDeletion, recordAudit } from "../lib/audit";
 import { dissolveTeam } from "../lib/teams";
 
 /** Accounts deleted per tick, per job. Small enough that a tick stays well
@@ -24,6 +24,7 @@ const BATCH_SIZE = 50;
 interface DoomedAccount {
   id: string;
   username: string;
+  origin_team_id?: string | null;
 }
 
 /**
@@ -44,9 +45,10 @@ async function deleteAccounts(
   env: Env,
   ctx: { waitUntil: (p: Promise<unknown>) => void },
   accounts: DoomedAccount[],
-  cause: "self" | "admin" | "team_dissolved",
+  cause: "self" | "admin" | "team_dissolved" | "pending_expired",
   /** Extra predicate the row must still satisfy, ANDed onto the delete. */
   stillEligible: string,
+  extraMeta?: (account: DoomedAccount) => Record<string, unknown>,
 ): Promise<number> {
   let deleted = 0;
   for (const account of accounts) {
@@ -68,6 +70,13 @@ async function deleteAccounts(
     await recordAccountDeletion(env, ctx, account, {
       cause,
       teamIds: results.map((r) => r.team_id),
+      extraTeamIds: account.origin_team_id ? [account.origin_team_id] : [],
+      metadata: {
+        ...(account.origin_team_id
+          ? { origin_team_id: account.origin_team_id }
+          : {}),
+        ...(extraMeta ? extraMeta(account) : {}),
+      },
     });
   }
   return deleted;
@@ -89,7 +98,7 @@ export async function reapPendingRegistrations(
   const cutoff = Math.floor(Date.now() / 1000) - ttlHours * 3600;
 
   const { results } = await env.DB.prepare(
-    `SELECT id, username FROM users
+    `SELECT id, username, origin_team_id FROM users
       WHERE origin_team_id IS NOT NULL
         AND converted_at IS NULL
         AND origin_join_completed = 0
@@ -103,10 +112,11 @@ export async function reapPendingRegistrations(
     env,
     ctx,
     results,
-    "admin",
+    "pending_expired",
     // Still restricted, still unfinished — someone who completed the join
     // while this batch was in flight is no longer a candidate.
     "origin_team_id IS NOT NULL AND converted_at IS NULL AND origin_join_completed = 0",
+    () => ({ ttl_hours: ttlHours }),
   );
 }
 
@@ -134,10 +144,10 @@ export async function reapDissolvedTeams(
   const cutoff = Math.floor(Date.now() / 1000) - graceHours * 3600;
 
   const { results: teams } = await env.DB.prepare(
-    "SELECT id FROM teams WHERE dissolving_at IS NOT NULL AND dissolving_at < ? LIMIT 5",
+    "SELECT id, name FROM teams WHERE dissolving_at IS NOT NULL AND dissolving_at < ? LIMIT 5",
   )
     .bind(cutoff)
-    .all<{ id: string }>();
+    .all<{ id: string; name: string }>();
 
   let deleted = 0;
   for (const team of teams) {
@@ -145,7 +155,7 @@ export async function reapDissolvedTeams(
     // ordinary users and may by now own teams and apps of their own. The
     // team they came from ceasing to exist is no reason to delete them.
     const { results: accounts } = await env.DB.prepare(
-      `SELECT id, username FROM users
+      `SELECT id, username, origin_team_id FROM users
         WHERE origin_team_id = ? AND converted_at IS NULL
         LIMIT ?`,
     )
@@ -161,6 +171,10 @@ export async function reapDissolvedTeams(
         accounts,
         "team_dissolved",
         "converted_at IS NULL",
+        () => ({
+          dissolved_team_id: team.id,
+          dissolved_team_name: team.name,
+        }),
       );
       // Leave the team row alone — more accounts remain for the next tick.
       continue;
@@ -173,7 +187,46 @@ export async function reapDissolvedTeams(
     )
       .bind(team.id)
       .first<{ user_id: string }>();
-    await dissolveTeam(env.DB, team.id, owner?.user_id ?? "");
+    const summary = await dissolveTeam(env.DB, team.id, owner?.user_id ?? "");
+    const completedMeta = {
+      team_id: team.id,
+      team_name: team.name,
+      grace_hours: graceHours,
+      dissolved_teams: summary.dissolved_teams,
+      reassigned_apps: summary.reassigned_apps,
+    };
+    const completedBase = {
+      action: "admin.team.dissolve_completed",
+      actorId: null,
+      actorName: null,
+      resourceType: "team",
+      resourceId: team.id,
+      resourceName: team.name,
+      metadata: completedMeta,
+    };
+    await recordAudit(env, ctx, [
+      { scope: "platform", scopeId: null, ...completedBase },
+      { scope: "team", scopeId: team.id, ...completedBase },
+      ...summary.reassigned_apps
+        .filter((a) => a.to_owner_id)
+        .map((a) => ({
+          scope: "user" as const,
+          scopeId: a.to_owner_id,
+          action: "app.transfer",
+          actorId: null,
+          actorName: null,
+          resourceType: "app",
+          resourceId: a.id,
+          resourceName: a.name,
+          metadata: {
+            direction: "team_to_personal",
+            reason: "team_dissolved",
+            client_id: a.client_id,
+            from_team_id: a.from_team_id,
+            to_owner_id: a.to_owner_id,
+          },
+        })),
+    ]);
   }
 
   return deleted;

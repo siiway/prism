@@ -11,7 +11,13 @@ import {
 } from "../lib/domains";
 import { readPage, likePattern } from "../lib/pagination";
 import type { DomainRow, Variables } from "../types";
-import { getTeamAncestors, hasRole, teamAuthority } from "../lib/teams";
+import {
+  actedAsSiteAdmin,
+  auditTeam,
+  getTeamAncestors,
+  hasRole,
+  teamAuthority,
+} from "../lib/teams";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
 const app = new Hono<AppEnv>();
@@ -150,12 +156,25 @@ app.post(":id/domains", async (c) => {
     domain: body.domain,
   });
   if (!added.ok) return c.json(added.body, added.status);
+  auditTeam(c, id, "domain.add", {
+    resourceType: "domain",
+    resourceId: added.created.id,
+    resourceName: added.created.domain,
+    metadata: {
+      domain: added.created.domain,
+      verified: added.created.verified,
+      ...(added.created.verified_by_parent
+        ? { verified_by_parent: added.created.verified_by_parent }
+        : {}),
+    },
+  });
   return c.json(added.created, 201);
 });
 
 // Verify team domain. Body: { method?: "dns-txt" | "http-file" | "html-meta" }
 // If method is omitted, every method is tried until one succeeds.
 app.post(":id/domains/:domainId/verify", async (c) => {
+  const id = c.req.param("id");
   const row = await loadTeamDomain(c, true);
   if (row instanceof Response) return row;
 
@@ -163,20 +182,61 @@ app.post(":id/domains/:domainId/verify", async (c) => {
   if (method === "invalid")
     return c.json({ error: "verification_method_invalid" }, 400);
 
-  return c.json(await verifyDomain(c.env.DB, row, method));
+  const outcome = await verifyDomain(c.env.DB, row, method);
+  if (outcome.verified) {
+    auditTeam(c, id, "domain.verify", {
+      resourceType: "domain",
+      resourceId: row.id,
+      resourceName: row.domain,
+      metadata: {
+        domain: row.domain,
+        requested_method: method,
+        ...("verification_method" in outcome
+          ? { verification_method: outcome.verification_method }
+          : { verified_by_parent: outcome.verified_by_parent }),
+        verified_at: outcome.verified_at,
+        next_reverify_at: outcome.next_reverify_at,
+        already_verified: row.verified === 1,
+      },
+    });
+  } else {
+    auditTeam(c, id, "domain.verify_failed", {
+      resourceType: "domain",
+      resourceId: row.id,
+      resourceName: row.domain,
+      metadata: {
+        domain: row.domain,
+        requested_method: method,
+      },
+    });
+  }
+  return c.json(outcome);
 });
 
 // Delete team domain
 app.delete(":id/domains/:domainId", async (c) => {
+  const id = c.req.param("id");
   const row = await loadTeamDomain(c, true);
   if (row instanceof Response) return row;
 
   await c.env.DB.prepare("DELETE FROM domains WHERE id = ?").bind(row.id).run();
+  auditTeam(c, id, "domain.delete", {
+    resourceType: "domain",
+    resourceId: row.id,
+    resourceName: row.domain,
+    metadata: {
+      domain: row.domain,
+      was_verified: row.verified === 1,
+      verification_method: row.verification_method ?? null,
+      created_by: row.created_by ?? null,
+    },
+  });
   return c.json({ ok: true });
 });
 
 // Return team domain to its creator's personal domains
 app.post(":id/domains/:domainId/to-personal", async (c) => {
+  const id = c.req.param("id");
   const row = await loadTeamDomain(c, true);
   if (row instanceof Response) return row;
 
@@ -186,11 +246,25 @@ app.post(":id/domains/:domainId/to-personal", async (c) => {
   await c.env.DB.prepare("UPDATE domains SET team_id = NULL WHERE id = ?")
     .bind(row.id)
     .run();
+  auditTeam(c, id, "domain.transfer", {
+    resourceType: "domain",
+    resourceId: row.id,
+    resourceName: row.domain,
+    metadata: {
+      direction: "team_to_personal",
+      domain: row.domain,
+      from_team_id: id,
+      to_user_id: row.user_id,
+      verified: row.verified === 1,
+    },
+    extraTargets: [{ scope: "user", scopeId: row.user_id }],
+  });
   return c.json({ ok: true });
 });
 
 // Share team domain to another team (copy — keeps source, creates new row in target)
 app.post(":id/domains/:domainId/share-to-team", async (c) => {
+  const id = c.req.param("id");
   const row = await loadTeamDomain(c, true);
   if (row instanceof Response) return row;
 
@@ -215,16 +289,32 @@ app.post(":id/domains/:domainId/share-to-team", async (c) => {
     .first();
   if (conflict) return c.json({ error: "team_has_domain" }, 409);
 
-  return c.json(
-    await copyDomain(c.env.DB, row, {
-      userId: c.get("user").id,
-      teamId: body.team_id,
-    }),
-  );
+  const copied = await copyDomain(c.env.DB, row, {
+    userId: c.get("user").id,
+    teamId: body.team_id,
+  });
+  auditTeam(c, id, "domain.share", {
+    resourceType: "domain",
+    resourceId: row.id,
+    resourceName: row.domain,
+    elevated: actedAsSiteAdmin(c, id) || actedAsSiteAdmin(c, body.team_id),
+    extraTargets: [{ scope: "team", scopeId: body.team_id }],
+    metadata: {
+      direction: "team_to_team",
+      domain: row.domain,
+      source_domain_id: row.id,
+      new_domain_id: copied.id,
+      from_team_id: id,
+      to_team_id: body.team_id,
+      verified: copied.verified,
+    },
+  });
+  return c.json(copied);
 });
 
 // Share team domain to personal (copy — keeps team source, creates personal row for requester)
 app.post(":id/domains/:domainId/share-to-personal", async (c) => {
+  const id = c.req.param("id");
   const user = c.get("user");
   const row = await loadTeamDomain(c, true);
   if (row instanceof Response) return row;
@@ -232,9 +322,26 @@ app.post(":id/domains/:domainId/share-to-personal", async (c) => {
   if (await ownsPersonally(c.env.DB, user.id, row.domain))
     return c.json({ error: "domain_already_yours" }, 409);
 
-  return c.json(
-    await copyDomain(c.env.DB, row, { userId: user.id, teamId: null }),
-  );
+  const copied = await copyDomain(c.env.DB, row, {
+    userId: user.id,
+    teamId: null,
+  });
+  auditTeam(c, id, "domain.share", {
+    resourceType: "domain",
+    resourceId: row.id,
+    resourceName: row.domain,
+    extraTargets: [{ scope: "user", scopeId: user.id }],
+    metadata: {
+      direction: "team_to_personal",
+      domain: row.domain,
+      source_domain_id: row.id,
+      new_domain_id: copied.id,
+      from_team_id: id,
+      to_user_id: user.id,
+      verified: copied.verified,
+    },
+  });
+  return c.json(copied);
 });
 
 export default app;

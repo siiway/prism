@@ -26,6 +26,7 @@ import {
   type ProfileApp,
   type SamlProfileRow,
 } from "../lib/saml/profiles";
+import { auditRequestAction } from "../lib/audit";
 import type { Variables } from "../types";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
@@ -112,6 +113,17 @@ app.post("/", async (c) => {
   )
     .bind(profile.id, userId, profile.name_id, profile.name, now, now)
     .run();
+  auditRequestAction(
+    c,
+    {
+      action: "saml.profile.create",
+      resourceType: "saml_profile",
+      resourceId: profile.id,
+      resourceName: profile.name,
+      metadata: { name: profile.name, kind: "shared" },
+    },
+    [{ scope: "user", scopeId: userId }],
+  );
   return c.json({ profile: view({ ...profile, apps: [] }) }, 201);
 });
 
@@ -132,6 +144,21 @@ app.patch("/:id", async (c) => {
   )
     .bind(read.name, now, profile.id, profile.user_id)
     .run();
+  auditRequestAction(
+    c,
+    {
+      action: "saml.profile.update",
+      resourceType: "saml_profile",
+      resourceId: profile.id,
+      resourceName: read.name,
+      metadata: {
+        old_name: profile.name,
+        new_name: read.name,
+        app_count: profile.apps.length,
+      },
+    },
+    [{ scope: "user", scopeId: profile.user_id }],
+  );
   return c.json({
     profile: view({ ...profile, name: read.name, updated_at: now }),
   });
@@ -154,6 +181,21 @@ app.post("/:id/share", async (c) => {
   )
     .bind(read.name, now, profile.id, profile.user_id)
     .run();
+  auditRequestAction(
+    c,
+    {
+      action: "saml.profile.share",
+      resourceType: "saml_profile",
+      resourceId: profile.id,
+      resourceName: read.name,
+      metadata: {
+        previous_app_id: profile.app_id,
+        name: read.name,
+        linked_app_ids: profile.apps.map((a) => a.id),
+      },
+    },
+    [{ scope: "user", scopeId: profile.user_id }],
+  );
   return c.json({
     profile: view({
       ...profile,
@@ -177,12 +219,25 @@ app.delete("/:id", async (c) => {
       },
       409,
     );
-  await c.env.DB.prepare(
+  const del = await c.env.DB.prepare(
     `DELETE FROM saml_profiles WHERE id = ? AND user_id = ? AND app_id IS NULL
        AND NOT EXISTS (SELECT 1 FROM saml_profile_apps WHERE profile_id = saml_profiles.id)`,
   )
     .bind(profile.id, profile.user_id)
     .run();
+  if (del.meta.changes) {
+    auditRequestAction(
+      c,
+      {
+        action: "saml.profile.delete",
+        resourceType: "saml_profile",
+        resourceId: profile.id,
+        resourceName: profile.name,
+        metadata: { name: profile.name },
+      },
+      [{ scope: "user", scopeId: profile.user_id }],
+    );
+  }
   return c.json({ ok: true });
 });
 

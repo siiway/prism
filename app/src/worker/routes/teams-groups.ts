@@ -25,6 +25,7 @@ import {
   validateGroupSlug,
 } from "../lib/teamGroups";
 import { getMember, hasRole, teamAuthority, auditTeam } from "../lib/teams";
+import { diffFields } from "../lib/audit";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
 const app = new Hono<AppEnv>();
@@ -215,7 +216,14 @@ app.post("/:id/groups", async (c) => {
     resourceType: "team_group",
     resourceId: groupId,
     resourceName: slug,
-    metadata: { slug, name },
+    metadata: {
+      slug,
+      name,
+      description,
+      color: color || null,
+      admin_assignable:
+        body.admin_assignable === undefined ? null : body.admin_assignable,
+    },
   });
 
   const created = await c.env.DB.prepare(
@@ -304,18 +312,25 @@ app.patch("/:id/groups/:groupId", async (c) => {
     .bind(...values)
     .run();
 
-  auditTeam(c, id, "team.group.update", {
-    resourceType: "team_group",
-    resourceId: groupId,
-    resourceName: group.slug,
-    metadata: { fields: updates.map((u) => u.split(" = ")[0]) },
-  });
-
   const updated = await c.env.DB.prepare(
     "SELECT * FROM team_groups WHERE id = ?",
   )
     .bind(groupId)
     .first<TeamGroupRow>();
+
+  const beforeGroup = serializeTeamGroup(group);
+  const afterGroup = updated ? serializeTeamGroup(updated) : beforeGroup;
+  const { fields, changes } = diffFields(
+    beforeGroup as unknown as Record<string, unknown>,
+    afterGroup as unknown as Record<string, unknown>,
+    ["name", "description", "color", "admin_assignable"],
+  );
+  auditTeam(c, id, "team.group.update", {
+    resourceType: "team_group",
+    resourceId: groupId,
+    resourceName: group.slug,
+    metadata: { slug: group.slug, fields, changes },
+  });
 
   return c.json({ group: serializeTeamGroup(updated!) });
 });
@@ -330,17 +345,39 @@ app.delete("/:id/groups/:groupId", async (c) => {
   const group = await findGroup(c.env.DB, id, groupId);
   if (!group) return c.json({ error: "group_not_found" }, 404);
 
+  const [memberCountRow, inviteCountRow] = await Promise.all([
+    c.env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM team_member_groups WHERE group_id = ?",
+    )
+      .bind(groupId)
+      .first<{ n: number }>(),
+    c.env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM team_invite_groups WHERE group_id = ?",
+    )
+      .bind(groupId)
+      .first<{ n: number }>(),
+  ]);
+
   // Assignments go with it via ON DELETE CASCADE — downstream apps stop
   // seeing the label on their next token refresh.
   await c.env.DB.prepare("DELETE FROM team_groups WHERE id = ?")
     .bind(groupId)
     .run();
 
+  const serializedGroup = serializeTeamGroup(group);
   auditTeam(c, id, "team.group.delete", {
     resourceType: "team_group",
     resourceId: groupId,
     resourceName: group.slug,
-    metadata: { slug: group.slug, name: group.name },
+    metadata: {
+      slug: group.slug,
+      name: group.name,
+      description: serializedGroup.description,
+      color: serializedGroup.color,
+      admin_assignable: serializedGroup.admin_assignable,
+      affected_member_count: memberCountRow?.n ?? 0,
+      affected_invite_count: inviteCountRow?.n ?? 0,
+    },
   });
 
   return c.json({ ok: true });
@@ -436,10 +473,21 @@ app.put("/:id/members/:userId/groups", async (c) => {
   ];
   if (stmts.length > 0) await c.env.DB.batch(stmts);
 
+  const targetUser = await c.env.DB.prepare(
+    "SELECT username FROM users WHERE id = ?",
+  )
+    .bind(targetUserId)
+    .first<{ username: string }>();
   auditTeam(c, id, "team.member.groups_change", {
     resourceType: "user",
     resourceId: targetUserId,
+    resourceName: targetUser ? `@${targetUser.username}` : null,
+    extraTargets: [{ scope: "user", scopeId: targetUserId }],
     metadata: {
+      team_id: id,
+      team_name: ctx.team.name,
+      before: [...current].map((gid) => byId.get(gid)?.slug ?? gid),
+      after: requested.map((gid) => byId.get(gid)?.slug ?? gid),
       added: added.map((gid) => byId.get(gid)?.slug ?? gid),
       removed: removed.map((gid) => byId.get(gid)?.slug ?? gid),
     },

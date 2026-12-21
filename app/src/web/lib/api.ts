@@ -82,6 +82,7 @@ import type {
   AuditQuery,
   AuditWebhook,
   AuditWebhookInput,
+  AuditWebhookTestResponse,
   VerificationMethod,
   Domain,
   DomainAddResponse,
@@ -1510,13 +1511,21 @@ const buildApi = (request: ApiRequest, getToken: () => string | undefined) => ({
   // `base` is one of: "me", "team/<id>", "platform".
   auditEvents: (base: string, params: AuditQuery = {}) => {
     const qs = new URLSearchParams();
+    if (params.q) qs.set("q", params.q);
+    if (params.filters) qs.set("filters", params.filters);
     if (params.from) qs.set("from", String(params.from));
     if (params.to) qs.set("to", String(params.to));
     if (params.action) qs.set("action", params.action);
     if (params.actor_id) qs.set("actor_id", params.actor_id);
+    if (params.actor) qs.set("actor", params.actor);
     if (params.resource_type) qs.set("resource_type", params.resource_type);
     if (params.resource_id) qs.set("resource_id", params.resource_id);
+    if (params.resource) qs.set("resource", params.resource);
+    if (params.auth_via) qs.set("auth_via", params.auth_via);
+    if (params.site_admin) qs.set("site_admin", "1");
     if (params.page) qs.set("page", String(params.page));
+    if (params.limit) qs.set("limit", String(params.limit));
+    if (params.sort) qs.set("sort", params.sort);
     const q = qs.toString();
     return request<AuditEventsResponse>(
       "GET",
@@ -1551,6 +1560,13 @@ const buildApi = (request: ApiRequest, getToken: () => string | undefined) => ({
       "DELETE",
       `/audit/${base}/webhooks/${id}`,
       undefined,
+      getToken(),
+    ),
+  testAuditWebhook: (base: string, id: string) =>
+    request<AuditWebhookTestResponse>(
+      "POST",
+      `/audit/${base}/webhooks/${id}/test`,
+      {},
       getToken(),
     ),
   migrateLegacyWebhooks: () =>
@@ -2456,10 +2472,14 @@ const buildApi = (request: ApiRequest, getToken: () => string | undefined) => ({
     params: AuditQuery = {},
   ): Promise<void> => {
     const qs = new URLSearchParams({ format });
-    for (const [k, v] of Object.entries(params))
-      if (v !== undefined && v !== "") qs.set(k, String(v));
+    for (const [k, v] of Object.entries(params)) {
+      if (v === undefined || v === "" || v === false) continue;
+      qs.set(k, v === true ? "1" : String(v));
+    }
+    const token = getToken();
     const res = await fetch(`${BASE}/audit/${base}/export?${qs}`, {
       credentials: "include",
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     });
     if (!res.ok) throw new ApiError(res.status, "Export failed");
     const blob = await res.blob();

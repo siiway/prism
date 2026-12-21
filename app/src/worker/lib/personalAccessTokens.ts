@@ -6,6 +6,7 @@ import type { WaitUntilCtx } from "../types";
 export interface PersonalAccessToken {
   id: string;
   user_id: string;
+  name: string;
   scopes: string[];
   expires_at: number | null;
 }
@@ -21,12 +22,13 @@ export async function findPersonalAccessToken(
   const lookupHash = await hashLookupCandidate(env, raw);
   if (!lookupHash) return null;
   const row = await env.DB.prepare(
-    "SELECT id, user_id, scopes, expires_at FROM personal_access_tokens WHERE token = ? OR token = ?",
+    "SELECT id, user_id, name, scopes, expires_at FROM personal_access_tokens WHERE token = ? OR token = ?",
   )
     .bind(raw, lookupHash)
     .first<{
       id: string;
       user_id: string;
+      name: string;
       scopes: string;
       expires_at: number | null;
     }>();

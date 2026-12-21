@@ -11,7 +11,14 @@ import {
   CLIENT_ASSERTION_TYPE,
   verifyClientAssertion,
 } from "./clientAssertion";
-import { auditRequestMeta, recordAudit, type AuditInput } from "./audit";
+import {
+  auditAuthContext,
+  auditRequestMeta,
+  dedupeAuditTargets,
+  recordAudit,
+  type AuditInput,
+  type AuditTarget,
+} from "./audit";
 import {
   deliverUserEmailNotifications,
   notificationActorMetaFromHeaders,
@@ -198,6 +205,15 @@ export function pkceMethodInvalid(
   return !!challenge && method !== "S256" && method !== "plain";
 }
 
+/** Audit scope that owns `app`: its team when team-owned, else its owner user. */
+export function appOwnerAuditTarget(
+  app: Pick<OAuthAppRow, "owner_id" | "team_id">,
+): AuditTarget {
+  return app.team_id
+    ? { scope: "team", scopeId: app.team_id }
+    : { scope: "user", scopeId: app.owner_id };
+}
+
 /**
  * Check a PKCE verifier presented by `app`. Requests are refused without a
  * method (pkceMethodInvalid), so a missing one only comes from codes issued
@@ -211,6 +227,7 @@ export async function verifyAppPkce(
   verifier: string,
   challenge: string,
   method: string | null,
+  c?: Context<AppEnv>,
 ): Promise<boolean> {
   const resolved = method ?? "S256";
   const ok = await verifyPkce(verifier, challenge, resolved);
@@ -218,7 +235,7 @@ export async function verifyAppPkce(
     const now = Math.floor(Date.now() / 1000);
     // Only a warning: if it can't be written (no column yet, or any other
     // database error), the exchange still goes through.
-    await db
+    const res = await db
       .prepare(
         `UPDATE oauth_apps SET pkce_plain_used_at = ?
           WHERE id = ?
@@ -226,7 +243,25 @@ export async function verifyAppPkce(
       )
       .bind(now, app.id, now - PLAIN_PKCE_NOTE_INTERVAL)
       .run()
-      .catch(() => {});
+      .catch(() => null);
+    if (c && res?.meta.changes) {
+      const meta = auditRequestMeta(c);
+      c.executionCtx.waitUntil(
+        recordAudit(c.env, c.executionCtx, {
+          ...appOwnerAuditTarget(app),
+          action: "app.oauth.pkce_plain_used",
+          actorId: app.id,
+          actorName: app.client_id,
+          resourceType: "app",
+          resourceId: app.id,
+          resourceName: app.name,
+          ip: meta.ip,
+          userAgent: meta.userAgent,
+          geo: meta.geo,
+          metadata: { client_id: app.client_id, pkce_method: "plain" },
+        }),
+      );
+    }
   }
   return ok;
 }
@@ -246,9 +281,10 @@ export async function recordAppAuthorization(
     scopes: string[];
     auto: boolean;
     protocol?: "saml";
+    details?: Record<string, unknown>;
   },
 ): Promise<void> {
-  const { user, app, scopes, protocol } = opts;
+  const { user, app, scopes, protocol, details } = opts;
   let notify = !opts.auto;
   if (!notify && !app.is_first_party) {
     const prefs = await c.env.DB.prepare(
@@ -277,6 +313,7 @@ export async function recordAppAuthorization(
   // their own log; the app's owner (user or team) sees it as an
   // app-authorization.
   const meta = auditRequestMeta(c);
+  const authCtx = auditAuthContext(c);
   const base = {
     actorId: user.id,
     actorName: user.username,
@@ -287,22 +324,31 @@ export async function recordAppAuthorization(
     userAgent: meta.userAgent,
     geo: meta.geo,
   };
-  const via = protocol ? { protocol } : {};
+  const sharedMeta: Record<string, unknown> = {
+    ...authCtx,
+    scopes,
+    client_id: app.client_id,
+    protocol: protocol ?? "oauth",
+    auto_authorized: !!opts.auto,
+    ...(details ?? {}),
+  };
+  const ownerTarget = appOwnerAuditTarget(app);
   const events: AuditInput[] = [
     {
       ...base,
       scope: "user",
       scopeId: user.id,
       action: "oauth.authorize",
-      metadata: { scopes, client_id: app.client_id, ...via },
+      metadata: sharedMeta,
     },
     {
       ...base,
-      scope: app.team_id ? "team" : "user",
-      scopeId: app.team_id ?? app.owner_id,
+      ...ownerTarget,
       action: "app.authorized",
-      metadata: { scopes, user_id: user.id, ...via },
+      metadata: { ...sharedMeta, user_id: user.id },
     },
   ];
   c.executionCtx.waitUntil(recordAudit(c.env, c.executionCtx, events));
 }
+
+export { dedupeAuditTargets };

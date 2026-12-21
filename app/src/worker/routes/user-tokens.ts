@@ -10,6 +10,7 @@ import {
 } from "../lib/notifications";
 import { readPage, likePattern } from "../lib/pagination";
 import { hashSecret } from "../lib/secretCrypto";
+import { auditRequestAction } from "../lib/audit";
 import type { Variables } from "../types";
 import { USER_GRANTABLE_SCOPES } from "../../shared/scopes";
 
@@ -155,6 +156,25 @@ app.post("/tokens", async (c) => {
     ).catch(() => {}),
   );
 
+  auditRequestAction(
+    c,
+    {
+      action: "user.token.create",
+      resourceType: "personal_access_token",
+      resourceId: id,
+      resourceName: body.name.trim(),
+      metadata: {
+        token_id: id,
+        name: body.name.trim(),
+        scopes,
+        expires_in_days: days ?? null,
+        expires_at: expiresAt,
+        never_expires: expiresAt === null,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
+
   return c.json(
     {
       id,
@@ -174,16 +194,46 @@ app.delete("/tokens/:id", async (c) => {
   const id = c.req.param("id");
 
   const row = await c.env.DB.prepare(
-    "SELECT id, name FROM personal_access_tokens WHERE id = ? AND user_id = ?",
+    "SELECT id, name, scopes, expires_at, last_used_at FROM personal_access_tokens WHERE id = ? AND user_id = ?",
   )
     .bind(id, user.id)
-    .first<{ id: string; name: string }>();
+    .first<{
+      id: string;
+      name: string;
+      scopes: string;
+      expires_at: number | null;
+      last_used_at: number | null;
+    }>();
 
   if (!row) return c.json({ error: "token_not_found" }, 404);
 
   await c.env.DB.prepare("DELETE FROM personal_access_tokens WHERE id = ?")
     .bind(id)
     .run();
+
+  let parsedScopes: string[] = [];
+  try {
+    parsedScopes = JSON.parse(row.scopes) as string[];
+  } catch {
+    /* ignore */
+  }
+  auditRequestAction(
+    c,
+    {
+      action: "user.token.revoke",
+      resourceType: "personal_access_token",
+      resourceId: row.id,
+      resourceName: row.name,
+      metadata: {
+        token_id: row.id,
+        name: row.name,
+        scopes: parsedScopes,
+        expires_at: row.expires_at,
+        last_used_at: row.last_used_at,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
 
   c.executionCtx.waitUntil(
     deliverUserEmailNotifications(

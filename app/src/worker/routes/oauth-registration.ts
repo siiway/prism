@@ -28,7 +28,14 @@ import { validateOutboundUrl } from "../lib/safeFetch";
 import {
   DEVICE_GRANT_TYPE,
   TOKEN_EXCHANGE_GRANT_TYPE,
+  appOwnerAuditTarget,
 } from "../lib/oauthClients";
+import {
+  auditRequestAction,
+  auditRequestMeta,
+  diffFields,
+  recordAudit,
+} from "../lib/audit";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
 const app = new Hono<AppEnv>();
@@ -290,6 +297,29 @@ app.post(
     const app = await c.env.DB.prepare("SELECT * FROM oauth_apps WHERE id = ?")
       .bind(id)
       .first<OAuthAppRow>();
+    auditRequestAction(
+      c,
+      {
+        action: "app.create",
+        resourceType: "app",
+        resourceId: id,
+        resourceName: app!.name,
+        metadata: {
+          dcr: true,
+          client_id: clientId,
+          token_endpoint_auth_method: norm.authMethod,
+          is_public: norm.isPublic === 1,
+          allowed_scopes: norm.scopes,
+          redirect_uris: norm.redirectUris.map((r) => r.value),
+          post_logout_redirect_uris: norm.postLogout,
+          jwks_uri: norm.jwksUri,
+          has_jwks: !!norm.jwks,
+          backchannel_logout_uri: norm.backchannelLogoutUri,
+          website_url: body.client_uri ?? null,
+        },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
     const doc = buildClientInfoDoc(c.env, app!, regToken);
     // This creation response is the only time the generated client secret is
     // disclosed. Subsequent RFC 7592 GET/PUT responses contain metadata only.
@@ -388,6 +418,61 @@ app.put("/register/:client_id", async (c) => {
   )
     .bind(app.id)
     .first<OAuthAppRow>();
+  const beforeSnap: Record<string, unknown> = {
+    name: app.name,
+    website_url: app.website_url,
+    icon_url: app.icon_url,
+    redirect_uris: parseRedirectUris(app.redirect_uris).map((r) => r.value),
+    allowed_scopes: JSON.parse(app.allowed_scopes),
+    is_public: app.is_public === 1,
+    post_logout_redirect_uris: JSON.parse(
+      app.post_logout_redirect_uris ?? "[]",
+    ),
+    token_endpoint_auth_method: app.token_endpoint_auth_method,
+    jwks_uri: app.jwks_uri,
+    has_jwks: !!app.jwks,
+    backchannel_logout_uri: app.backchannel_logout_uri,
+  };
+  const afterSnap: Record<string, unknown> = {
+    name: updated!.name,
+    website_url: updated!.website_url,
+    icon_url: updated!.icon_url,
+    redirect_uris: parseRedirectUris(updated!.redirect_uris).map(
+      (r) => r.value,
+    ),
+    allowed_scopes: JSON.parse(updated!.allowed_scopes),
+    is_public: updated!.is_public === 1,
+    post_logout_redirect_uris: JSON.parse(
+      updated!.post_logout_redirect_uris ?? "[]",
+    ),
+    token_endpoint_auth_method: updated!.token_endpoint_auth_method,
+    jwks_uri: updated!.jwks_uri,
+    has_jwks: !!updated!.jwks,
+    backchannel_logout_uri: updated!.backchannel_logout_uri,
+  };
+  const diff = diffFields(beforeSnap, afterSnap, Object.keys(beforeSnap));
+  const meta = auditRequestMeta(c);
+  c.executionCtx.waitUntil(
+    recordAudit(c.env, c.executionCtx, {
+      ...appOwnerAuditTarget(app),
+      action: "app.update",
+      actorId: app.id,
+      actorName: app.client_id,
+      resourceType: "app",
+      resourceId: app.id,
+      resourceName: updated!.name,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      geo: meta.geo,
+      metadata: {
+        dcr: true,
+        auth_via: "registration_access_token",
+        client_id: app.client_id,
+        fields: diff.fields,
+        changes: diff.changes,
+      },
+    }),
+  );
   return c.json(buildClientInfoDoc(c.env, updated!, null));
 });
 
@@ -398,6 +483,27 @@ app.delete("/register/:client_id", async (c) => {
   await c.env.DB.prepare("DELETE FROM oauth_apps WHERE id = ?")
     .bind(app.id)
     .run();
+  const meta = auditRequestMeta(c);
+  c.executionCtx.waitUntil(
+    recordAudit(c.env, c.executionCtx, {
+      ...appOwnerAuditTarget(app),
+      action: "app.delete",
+      actorId: app.id,
+      actorName: app.client_id,
+      resourceType: "app",
+      resourceId: app.id,
+      resourceName: app.name,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      geo: meta.geo,
+      metadata: {
+        dcr: true,
+        auth_via: "registration_access_token",
+        client_id: app.client_id,
+        name: app.name,
+      },
+    }),
+  );
   return new Response(null, { status: 204 });
 });
 

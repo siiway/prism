@@ -42,9 +42,16 @@ import {
 import { randomBase64url, randomId, sha256Hex } from "../lib/crypto";
 import { computeIsVerified } from "../lib/domainVerify";
 import {
+  appOwnerAuditTarget,
   buildConsentAppSummary,
   recordAppAuthorization,
 } from "../lib/oauthClients";
+import {
+  auditRequestAction,
+  auditRequestMeta,
+  dedupeAuditTargets,
+  recordAudit,
+} from "../lib/audit";
 import {
   resolveRequestedScopes,
   type ResolvedAppScope,
@@ -825,7 +832,43 @@ samlApiRoutes.post("/requests/:token", async (c) => {
     saml_response: samlResponse,
     relay_state: pending.relay_state,
   });
-  if (!approved) return reply;
+  if (!approved) {
+    const meta = auditRequestMeta(c);
+    const targets = dedupeAuditTargets([
+      ...(user ? [{ scope: "user" as const, scopeId: user.id }] : []),
+      appOwnerAuditTarget(app),
+    ]);
+    c.executionCtx.waitUntil(
+      recordAudit(
+        c.env,
+        c.executionCtx,
+        targets.map((t) => ({
+          ...t,
+          action: "saml.authorize.deny",
+          actorId: user?.id ?? null,
+          actorName: user?.username ?? null,
+          resourceType: "app",
+          resourceId: app.id,
+          resourceName: app.name,
+          ip: meta.ip,
+          userAgent: meta.userAgent,
+          geo: meta.geo,
+          metadata: {
+            action,
+            status: action === "decline" ? ev.status : "RequestDenied",
+            reason: ev.error ?? null,
+            client_id: app.client_id,
+            sp_entity_id: sp.entity_id,
+            acs_url: pending.acs_url,
+            in_response_to: pending.request_id,
+            force_authn: pending.force_authn === 1,
+            is_passive: pending.is_passive === 1,
+          },
+        })),
+      ),
+    );
+    return reply;
+  }
 
   // The request is used up: whatever fails from here on, the SP still gets
   // its response, or the user would be left with no way to sign in.
@@ -851,6 +894,27 @@ samlApiRoutes.post("/requests/:token", async (c) => {
       scopes: ev.scopes,
       auto: ev.next !== "consent",
       protocol: "saml",
+      details: {
+        sp_entity_id: sp.entity_id,
+        acs_url: pending.acs_url,
+        assertion_id: assertionId,
+        in_response_to: pending.request_id,
+        name_id_format: sp.name_id_format,
+        profile_id: profile?.id ?? null,
+        profile_kind: profile?.app_id ? "per_app" : "shared",
+        profile_name: profile?.name ?? null,
+        authorization_mode:
+          ev.next === "consent"
+            ? body.authorization_mode === "always" && !app.is_first_party
+              ? "always"
+              : "once"
+            : null,
+        force_authn: pending.force_authn === 1,
+        is_passive: pending.is_passive === 1,
+        assertion_grant_issued: !!grant,
+        sign_mode: sp.sign,
+        amr: ev.session?.amr ?? [],
+      },
     });
   } catch (err) {
     console.error("[saml] recording a sign-in failed:", err);
@@ -922,7 +986,41 @@ samlApiRoutes.post("/logout", async (c) => {
       if (!row) return expired();
     } else {
       // The SPs to visit were listed as it began.
-      if (outcome === "end") await endBrowserSession(c);
+      if (outcome === "end") {
+        await endBrowserSession(c, undefined, {
+          trigger: row.origin_request_id
+            ? "saml_slo"
+            : "oidc_end_session_confirm",
+          origin_app_id: row.origin_app_id ?? null,
+          verified: row.verified === 1,
+        });
+      }
+      if (account && (outcome === "end" || action === "cancel")) {
+        let participantCount: number;
+        try {
+          participantCount = (JSON.parse(row.pending) as unknown[]).length;
+        } catch {
+          participantCount = 0;
+        }
+        auditRequestAction(
+          c,
+          {
+            action: "saml.logout",
+            resourceType: row.origin_app_id ? "app" : "session",
+            resourceId: row.origin_app_id ?? sessionId ?? null,
+            resourceName: null,
+            metadata: {
+              outcome: outcome === "end" ? "ended" : "cancelled",
+              status: row.status,
+              origin_app_id: row.origin_app_id ?? null,
+              from_sp: row.origin_request_id !== null,
+              verified: row.verified === 1,
+              participant_count: participantCount,
+            },
+          },
+          [{ scope: "user", scopeId: account.id }],
+        );
+      }
       begunHere = true;
     }
   } else if (bound !== token) return expired();

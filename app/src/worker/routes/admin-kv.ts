@@ -104,11 +104,20 @@ function auditKv(
   action: string,
   metadata: Record<string, unknown>,
 ): void {
+  const resourceId =
+    typeof metadata.key === "string"
+      ? metadata.key
+      : typeof metadata.prefix === "string"
+        ? metadata.prefix
+        : null;
+  const resourceName =
+    typeof metadata.namespace === "string" ? metadata.namespace : null;
   auditRequestAction(c, {
     action,
     resourceType: "kv",
-    resourceId: String(metadata.key ?? null),
-    metadata,
+    resourceId,
+    resourceName,
+    metadata: { ...metadata, site_admin: true },
   });
 }
 

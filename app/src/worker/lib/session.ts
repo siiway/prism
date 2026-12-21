@@ -26,12 +26,15 @@ import type { UserRow, Variables, WaitUntilCtx } from "../types";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
 
-/** `amr` lists RFC 8176 authentication methods (e.g. `["pwd"]`, `["ext"]`). */
+/** `amr` lists RFC 8176 authentication methods (e.g. `["pwd"]`, `["ext"]`).
+ *  `auditMeta` adds flow-specific details (method, provider, captcha, etc.)
+ *  to the `user.login` audit event. */
 export async function issueSession(
   c: Context<AppEnv>,
   user: UserRow,
   ttlSeconds: number,
   amr?: string[],
+  auditMeta?: Record<string, unknown>,
 ): Promise<void> {
   const db = c.env.DB;
   const secret = await getJwtSecret(c.env.KV_SESSIONS);
@@ -95,10 +98,15 @@ export async function issueSession(
       resourceType: "session",
       resourceId: sessionId,
       resourceName: `@${user.username}`,
-      ip: meta.ip,
+      ip: meta.ip ?? ip,
       userAgent: meta.userAgent,
       geo: meta.geo,
-      metadata: {},
+      metadata: {
+        session_id: sessionId,
+        ttl_seconds: ttlSeconds,
+        amr: amr ?? [],
+        ...(auditMeta ?? {}),
+      },
     }),
   );
 }
@@ -115,11 +123,17 @@ export async function issueSession(
 export async function endBrowserSession(
   c: Context<AppEnv>,
   finishUrl: string,
+  auditMeta?: Record<string, unknown>,
 ): Promise<string>;
-export async function endBrowserSession(c: Context<AppEnv>): Promise<void>;
+export async function endBrowserSession(
+  c: Context<AppEnv>,
+  finishUrl?: undefined,
+  auditMeta?: Record<string, unknown>,
+): Promise<void>;
 export async function endBrowserSession(
   c: Context<AppEnv>,
   finishUrl?: string,
+  auditMeta?: Record<string, unknown>,
 ): Promise<string | void> {
   const sessionId = c.get("sessionId");
   const user = c.get("user");
@@ -135,7 +149,40 @@ export async function endBrowserSession(
       .bind(sessionId)
       .run();
   clearSessionCookie(c);
+  if (user) {
+    const meta = auditRequestMeta(c);
+    c.executionCtx.waitUntil(
+      recordAudit(c.env, c.executionCtx, {
+        scope: "user",
+        scopeId: user.id,
+        action: "user.logout",
+        actorId: user.id,
+        actorName: user.username,
+        resourceType: "session",
+        resourceId: sessionId ?? null,
+        resourceName: `@${user.username}`,
+        ip: meta.ip ?? getIp(c),
+        userAgent: meta.userAgent,
+        geo: meta.geo,
+        metadata: {
+          session_id: sessionId ?? null,
+          saml_slo_started: !!samlLogout,
+          backchannel_logout_triggered: true,
+          ...(finishUrl !== undefined ? { finish_url: finishUrl } : {}),
+          ...(auditMeta ?? {}),
+        },
+      }),
+    );
+  }
   return samlLogout ? "/logout" : finishUrl;
+}
+
+export interface SignOutCounts {
+  sessions_revoked: number;
+  oauth_tokens_revoked: number;
+  oauth_codes_revoked: number;
+  device_codes_revoked: number;
+  stepup_codes_revoked: number;
 }
 
 /**
@@ -157,9 +204,9 @@ export async function signOutEverywhere(
   userId: string,
   keepSessionId: string | null,
   alongWith: D1PreparedStatement[] = [],
-): Promise<void> {
+): Promise<SignOutCounts> {
   const db = env.DB;
-  await db.batch([
+  const results = await db.batch([
     ...alongWith,
     db
       .prepare("DELETE FROM sessions WHERE user_id = ? AND id != ?")
@@ -170,4 +217,12 @@ export async function signOutEverywhere(
     db.prepare("DELETE FROM oauth_2fa_codes WHERE user_id = ?").bind(userId),
   ]);
   await deliverBackChannelLogout(env, ctx, userId, null).catch(() => {});
+  const offset = alongWith.length;
+  return {
+    sessions_revoked: results[offset]?.meta.changes ?? 0,
+    oauth_tokens_revoked: results[offset + 1]?.meta.changes ?? 0,
+    oauth_codes_revoked: results[offset + 2]?.meta.changes ?? 0,
+    device_codes_revoked: results[offset + 3]?.meta.changes ?? 0,
+    stepup_codes_revoked: results[offset + 4]?.meta.changes ?? 0,
+  };
 }

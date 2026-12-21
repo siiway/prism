@@ -6,8 +6,16 @@ import { emailOwnedElsewhere } from "../lib/accountEmails";
 import { getConfig } from "../lib/config";
 import { pollVerifyEmails } from "../lib/imap";
 import { decryptSecret, hashLookupCandidate } from "../lib/secretCrypto";
+import { recordAudit } from "../lib/audit";
+import type { WaitUntilCtx } from "../types";
 
-export async function runImapPoll(env: Env, kv: KVNamespace): Promise<void> {
+const NOOP_CTX: WaitUntilCtx = { waitUntil: () => {} };
+
+export async function runImapPoll(
+  env: Env,
+  kv: KVNamespace,
+  ctx: WaitUntilCtx = NOOP_CTX,
+): Promise<void> {
   const db = env.DB;
   const config = await getConfig(db);
 
@@ -29,7 +37,7 @@ export async function runImapPoll(env: Env, kv: KVNamespace): Promise<void> {
   // not stop the rest from being read.
   for (const msg of messages) {
     try {
-      await verifyFromMessage(env, kv, msg);
+      await verifyFromMessage(env, kv, ctx, msg);
     } catch (err) {
       console.error("[imap-poll] Failed to process a message", err);
     }
@@ -39,6 +47,7 @@ export async function runImapPoll(env: Env, kv: KVNamespace): Promise<void> {
 async function verifyFromMessage(
   env: Env,
   kv: KVNamespace,
+  ctx: WaitUntilCtx,
   msg: { from: string; subject: string },
 ): Promise<void> {
   const db = env.DB;
@@ -87,6 +96,21 @@ async function verifyFromMessage(
       )
       .bind(now, user.id)
       .run();
+    await recordAudit(env, ctx, {
+      scope: "user",
+      scopeId: user.id,
+      action: "user.email.verified",
+      actorId: user.id,
+      actorName: null,
+      resourceType: "user",
+      resourceId: user.id,
+      resourceName: user.email,
+      metadata: {
+        email: user.email,
+        target: "primary",
+        method: "inbound_imap",
+      },
+    });
     console.log(`[imap-poll] Verified email for user ${user.id}`);
     return;
   }
@@ -112,6 +136,22 @@ async function verifyFromMessage(
       )
       .bind(now, altEmail.id)
       .run();
+    await recordAudit(env, ctx, {
+      scope: "user",
+      scopeId: altEmail.user_id,
+      action: "user.email.verified",
+      actorId: altEmail.user_id,
+      actorName: null,
+      resourceType: "user_email",
+      resourceId: altEmail.id,
+      resourceName: senderEmail,
+      metadata: {
+        email_id: altEmail.id,
+        email: senderEmail,
+        target: "alternate",
+        method: "inbound_imap",
+      },
+    });
     console.log(`[imap-poll] Verified alternate email ${altEmail.id}`);
   }
 }

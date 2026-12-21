@@ -5,7 +5,7 @@ import {
   samlOverrideValue,
   samlOwnerSetting,
 } from "../lib/saml/serviceProviders";
-import { getConfig } from "../lib/config";
+import { configBag, getConfig } from "../lib/config";
 import { emailInUse, emailOwnedElsewhere } from "../lib/accountEmails";
 import {
   ADMIN_CONFIG_KEYS,
@@ -136,15 +136,21 @@ app.patch("/config", async (c) => {
   );
   if ("refused" in prepared) return c.json(prepared.refused, 400);
   const { updates } = prepared;
+  const beforeConfig = await getConfig(c.env.DB);
   await saveConfigUpdates(c.env, updates);
 
-  auditAdmin(
-    c,
-    "admin.config.update",
-    "site_config",
-    null,
-    auditableConfigUpdates(updates),
+  const beforeBag = configBag(beforeConfig);
+  const previous = auditableConfigUpdates(
+    Object.fromEntries(
+      Object.keys(updates)
+        .filter((k) => k in beforeBag)
+        .map((k) => [k, beforeBag[k]]),
+    ),
   );
+  auditAdmin(c, "admin.config.update", "site_config", null, {
+    ...auditableConfigUpdates(updates),
+    previous,
+  });
   return c.json({ updated: Object.keys(updates) });
 });
 
@@ -283,13 +289,17 @@ app.patch("/users/:id", async (c) => {
   }>();
 
   const user = await c.env.DB.prepare(
-    "SELECT id, username, email, email_verified FROM users WHERE id = ?",
+    "SELECT id, username, email, display_name, avatar_url, role, is_active, email_verified FROM users WHERE id = ?",
   )
     .bind(id)
     .first<{
       id: string;
       username: string;
       email: string;
+      display_name: string;
+      avatar_url: string | null;
+      role: string;
+      is_active: number;
       email_verified: number;
     }>();
   if (!user) return c.json({ error: "user_not_found" }, 404);
@@ -449,7 +459,29 @@ app.patch("/users/:id", async (c) => {
     throw err;
   }
 
-  auditAdmin(c, "admin.user.update", "user", id, applied, user.username);
+  const beforeMap: Record<string, unknown> = {
+    role: user.role,
+    is_active: user.is_active,
+    email_verified: user.email_verified,
+    username: user.username,
+    email: user.email,
+    display_name: user.display_name,
+    avatar_url: user.avatar_url,
+  };
+  const previous = Object.fromEntries(
+    Object.keys(applied)
+      .filter((k) => k in beforeMap)
+      .map((k) => [k, beforeMap[k]]),
+  );
+  auditAdmin(
+    c,
+    "admin.user.update",
+    "user",
+    id,
+    { ...applied, previous },
+    user.username,
+    [{ scope: "user", scopeId: id }],
+  );
   return c.json({ ok: true });
 });
 
@@ -460,10 +492,16 @@ app.delete("/users/:id", async (c) => {
   if (id === admin.id) return c.json({ error: "cannot_delete_self" }, 400);
 
   const user = await c.env.DB.prepare(
-    "SELECT id, username FROM users WHERE id = ?",
+    "SELECT id, username, email, role, origin_team_id FROM users WHERE id = ?",
   )
     .bind(id)
-    .first<{ id: string; username: string }>();
+    .first<{
+      id: string;
+      username: string;
+      email: string;
+      role: string;
+      origin_team_id: string | null;
+    }>();
   if (!user) return c.json({ error: "user_not_found" }, 404);
 
   if (isUserLocked(c.env, user.username)) {
@@ -473,6 +511,11 @@ app.delete("/users/:id", async (c) => {
   // Before the delete, so the team fan-out can still read memberships.
   // This also reaches team owners, which the platform-scope auditAdmin below
   // does not — webhook delivery matches on (scope, scope_id).
+  const userMeta = {
+    email: user.email,
+    role: user.role,
+    origin_team_id: user.origin_team_id,
+  };
   await recordAccountDeletion(
     c.env,
     c.executionCtx,
@@ -481,6 +524,7 @@ app.delete("/users/:id", async (c) => {
       actorId: admin.id,
       actorName: admin.username,
       cause: "admin",
+      metadata: userMeta,
       ...auditRequestMeta(c),
     },
   );
@@ -492,7 +536,14 @@ app.delete("/users/:id", async (c) => {
   c.executionCtx.waitUntil(
     sweepOrphanedImageProxyMappings(c.env.DB).catch(() => {}),
   );
-  auditAdmin(c, "admin.user.delete", "user", id, {}, user.username);
+  auditAdmin(
+    c,
+    "admin.user.delete",
+    "user",
+    id,
+    { username: user.username, ...userMeta },
+    user.username,
+  );
   return c.json({ ok: true });
 });
 
@@ -639,30 +690,42 @@ app.patch("/apps/:id", async (c) => {
   }>();
 
   const app = await c.env.DB.prepare(
-    "SELECT id, name, owner_id, team_id FROM oauth_apps WHERE id = ?",
+    "SELECT id, name, client_id, owner_id, team_id, is_active, is_official, is_first_party FROM oauth_apps WHERE id = ?",
   )
     .bind(id)
     .first<{
       id: string;
       name: string;
+      client_id: string;
       owner_id: string;
       team_id: string | null;
+      is_active: number;
+      is_official: number;
+      is_first_party: number;
     }>();
   if (!app) return c.json({ error: "app_not_found" }, 404);
 
   const updates: string[] = [];
   const values: unknown[] = [];
+  const applied: Record<string, boolean> = {};
+  const previous: Record<string, boolean> = {};
   if (body.is_active !== undefined) {
     updates.push("is_active = ?");
     values.push(body.is_active ? 1 : 0);
+    applied.is_active = !!body.is_active;
+    previous.is_active = app.is_active === 1;
   }
   if (body.is_official !== undefined) {
     updates.push("is_official = ?");
     values.push(body.is_official ? 1 : 0);
+    applied.is_official = !!body.is_official;
+    previous.is_official = app.is_official === 1;
   }
   if (body.is_first_party !== undefined) {
     updates.push("is_first_party = ?");
     values.push(body.is_first_party ? 1 : 0);
+    applied.is_first_party = !!body.is_first_party;
+    previous.is_first_party = app.is_first_party === 1;
   }
   if (updates.length === 0) return c.json({ error: "nothing_to_update" }, 400);
 
@@ -681,7 +744,12 @@ app.patch("/apps/:id", async (c) => {
       resourceType: "app",
       resourceId: id,
       resourceName: app.name,
-      metadata: { ...body, site_admin: true },
+      metadata: {
+        client_id: app.client_id,
+        ...applied,
+        previous,
+        site_admin: true,
+      },
     },
     [
       PLATFORM_AUDIT,
@@ -726,12 +794,24 @@ app.post("/test-email", async (c) => {
         smtpPassword: config.smtp_password,
       },
     );
+    auditAdmin(c, "admin.test_email", "email", null, {
+      to: admin.email,
+      provider: config.email_provider,
+      success: true,
+    });
     return c.json({ ok: true });
   } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    auditAdmin(c, "admin.test_email", "email", null, {
+      to: admin.email,
+      provider: config.email_provider,
+      success: false,
+      error: detail,
+    });
     return c.json(
       {
         error: "email_send_failed",
-        params: { detail: err instanceof Error ? err.message : String(err) },
+        params: { detail },
       },
       500,
     );
@@ -796,14 +876,28 @@ app.post("/test-email-receiving", async (c) => {
       },
     );
 
+    auditAdmin(c, "admin.test_email_receiving", "email", null, {
+      to: toAddress,
+      receive_provider: config.email_receive_provider,
+      send_provider: config.email_provider,
+      success: true,
+    });
     return c.json({
       address: toAddress,
     });
   } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    auditAdmin(c, "admin.test_email_receiving", "email", null, {
+      to: toAddress,
+      receive_provider: config.email_receive_provider,
+      send_provider: config.email_provider,
+      success: false,
+      error: detail,
+    });
     return c.json(
       {
         error: "email_send_failed",
-        params: { detail: err instanceof Error ? err.message : String(err) },
+        params: { detail },
       },
       500,
     );
@@ -1115,6 +1209,11 @@ app.post("/migrate-recovery-codes", async (c) => {
 
   if (stmts.length > 0) await c.env.DB.batch(stmts);
 
+  auditAdmin(c, "admin.migrate_recovery_codes", "user_totp_recovery", null, {
+    migrated,
+    total: rows.results.length,
+  });
+
   return c.json({ migrated });
 });
 
@@ -1218,7 +1317,7 @@ app.delete("/teams/:id", async (c) => {
       409,
     );
 
-  await dissolveTeam(c.env.DB, id, admin.id);
+  const summary = await dissolveTeam(c.env.DB, id, admin.id);
 
   // Dissolving a team takes its avatar and all of its apps' icons out
   // of circulation — sweep so the proxy stops serving those URLs now.
@@ -1226,7 +1325,37 @@ app.delete("/teams/:id", async (c) => {
     sweepOrphanedImageProxyMappings(c.env.DB).catch(() => {}),
   );
 
-  auditAdmin(c, "admin.team.delete", "team", id, {}, team.name);
+  auditAdmin(
+    c,
+    "admin.team.delete",
+    "team",
+    id,
+    {
+      name: team.name,
+      dissolved_teams: summary.dissolved_teams,
+      reassigned_apps: summary.reassigned_apps,
+    },
+    team.name,
+  );
+  for (const appInfo of summary.reassigned_apps) {
+    auditRequestAction(
+      c,
+      {
+        action: "app.transfer",
+        resourceType: "app",
+        resourceId: appInfo.id,
+        resourceName: appInfo.name,
+        metadata: {
+          client_id: appInfo.client_id,
+          reason: "team_dissolved",
+          from_team_id: appInfo.from_team_id,
+          to_owner_id: appInfo.to_owner_id,
+          site_admin: true,
+        },
+      },
+      [{ scope: "user", scopeId: appInfo.to_owner_id }],
+    );
+  }
   return c.json({ ok: true });
 });
 
@@ -1268,10 +1397,15 @@ app.get("/users/:id/saml", async (c) => {
 app.patch("/users/:id/saml", async (c) => {
   const id = c.req.param("id");
   const user = await c.env.DB.prepare(
-    "SELECT username, display_name, kind FROM users WHERE id = ?",
+    "SELECT username, display_name, kind, saml_override FROM users WHERE id = ?",
   )
     .bind(id)
-    .first<{ username: string; display_name: string; kind: string }>();
+    .first<{
+      username: string;
+      display_name: string;
+      kind: string;
+      saml_override: number | null;
+    }>();
   if (!user) return c.json({ error: "user_not_found" }, 404);
   const read = await readSamlOverride(c);
   if ("error" in read) return read.error;
@@ -1282,15 +1416,20 @@ app.patch("/users/:id/saml", async (c) => {
   )
     .bind(storedOverride(override), Math.floor(Date.now() / 1000), id)
     .run();
-  // A team's row is the team, so it goes on the team's log too.
+  // A team's row is the team, so it goes on the team's log too; a user's goes on the user's log.
   const isTeam = user.kind === "team";
   auditAdmin(
     c,
     isTeam ? "admin.team.saml" : "admin.user.saml",
     isTeam ? "team" : "user",
     id,
-    { override },
+    {
+      override,
+      from: samlOverrideValue(user.saml_override),
+      to: override,
+    },
     isTeam ? user.display_name : user.username,
+    isTeam ? [] : [{ scope: "user", scopeId: id }],
   );
   return c.json(await samlOwnerSetting(c.env.DB, id));
 });
@@ -1320,10 +1459,16 @@ app.get("/apps/:id/saml", async (c) => {
 app.patch("/apps/:id/saml", async (c) => {
   const id = c.req.param("id");
   const row = await c.env.DB.prepare(
-    "SELECT name, owner_id FROM oauth_apps WHERE id = ?",
+    "SELECT name, client_id, owner_id, team_id, saml_override FROM oauth_apps WHERE id = ?",
   )
     .bind(id)
-    .first<{ name: string; owner_id: string }>();
+    .first<{
+      name: string;
+      client_id: string;
+      owner_id: string;
+      team_id: string | null;
+      saml_override: number | null;
+    }>();
   if (!row) return c.json({ error: "app_not_found" }, 404);
   const read = await readSamlOverride(c);
   if ("error" in read) return read.error;
@@ -1335,7 +1480,24 @@ app.patch("/apps/:id/saml", async (c) => {
   )
     .bind(stored, Math.floor(Date.now() / 1000), id)
     .run();
-  auditAdmin(c, "admin.app.saml", "app", id, { override }, row.name);
+  auditAdmin(
+    c,
+    "admin.app.saml",
+    "app",
+    id,
+    {
+      client_id: row.client_id,
+      override,
+      from: samlOverrideValue(row.saml_override),
+      to: override,
+    },
+    row.name,
+    [
+      row.team_id
+        ? { scope: "team", scopeId: row.team_id }
+        : { scope: "user", scopeId: row.owner_id },
+    ],
+  );
   return c.json(
     await appSamlSetting(c.env.DB, { ...row, saml_override: stored }),
   );
@@ -1350,9 +1512,17 @@ app.patch("/apps/:id/saml", async (c) => {
 app.patch("/teams/:id/invite-registration", async (c) => {
   const id = c.req.param("id");
 
-  const team = await c.env.DB.prepare("SELECT id, name FROM teams WHERE id = ?")
+  const team = await c.env.DB.prepare(
+    "SELECT id, name, invite_registration_granted, invite_registration_exemptions, invite_registration_allow_convert FROM teams WHERE id = ?",
+  )
     .bind(id)
-    .first<{ id: string; name: string }>();
+    .first<{
+      id: string;
+      name: string;
+      invite_registration_granted: number;
+      invite_registration_exemptions: string | null;
+      invite_registration_allow_convert: number | null;
+    }>();
   if (!team) return c.json({ error: "team_not_found" }, 404);
 
   const body = await c.req.json<{
@@ -1364,6 +1534,7 @@ app.patch("/teams/:id/invite-registration", async (c) => {
 
   const updates: string[] = ["updated_at = ?"];
   const values: unknown[] = [Math.floor(Date.now() / 1000)];
+  let cleanedExemptions: { email_verification?: boolean } | undefined;
 
   if (body.granted !== undefined) {
     updates.push("invite_registration_granted = ?");
@@ -1376,6 +1547,7 @@ app.patch("/teams/:id/invite-registration", async (c) => {
     const cleaned: { email_verification?: boolean } = {};
     if (typeof body.exemptions?.email_verification === "boolean")
       cleaned.email_verification = body.exemptions.email_verification;
+    cleanedExemptions = cleaned;
     updates.push("invite_registration_exemptions = ?");
     values.push(Object.keys(cleaned).length ? JSON.stringify(cleaned) : null);
   }
@@ -1403,9 +1575,23 @@ app.patch("/teams/:id/invite-registration", async (c) => {
     "team",
     id,
     {
-      granted: body.granted,
-      exemptions: body.exemptions,
-      allow_convert: body.allow_convert,
+      ...(body.granted !== undefined ? { granted: !!body.granted } : {}),
+      ...(cleanedExemptions !== undefined
+        ? { exemptions: cleanedExemptions }
+        : {}),
+      ...(body.allow_convert !== undefined
+        ? { allow_convert: body.allow_convert }
+        : {}),
+      previous: {
+        granted: team.invite_registration_granted === 1,
+        exemptions: parseInviteRegistrationExemptions(
+          team.invite_registration_exemptions,
+        ),
+        allow_convert:
+          team.invite_registration_allow_convert == null
+            ? null
+            : team.invite_registration_allow_convert === 1,
+      },
     },
     team.name,
   );
@@ -1484,13 +1670,15 @@ app.post("/teams/:id/dissolve", async (c) => {
 app.post("/teams/:id/dissolve/cancel", async (c) => {
   const id = c.req.param("id");
 
-  const team = await c.env.DB.prepare("SELECT id, name FROM teams WHERE id = ?")
+  const team = await c.env.DB.prepare(
+    "SELECT id, name, dissolving_at FROM teams WHERE id = ?",
+  )
     .bind(id)
-    .first<{ id: string; name: string }>();
+    .first<{ id: string; name: string; dissolving_at: number | null }>();
   if (!team) return c.json({ error: "team_not_found" }, 404);
 
   const now = Math.floor(Date.now() / 1000);
-  await c.env.DB.batch([
+  const [, usersRes] = await c.env.DB.batch([
     c.env.DB.prepare(
       "UPDATE teams SET dissolving_at = NULL WHERE id = ? AND dissolving_at IS NOT NULL",
     ).bind(id),
@@ -1499,7 +1687,17 @@ app.post("/teams/:id/dissolve/cancel", async (c) => {
     ).bind(now, id),
   ]);
 
-  auditAdmin(c, "admin.team.dissolve_cancelled", "team", id, {}, team.name);
+  auditAdmin(
+    c,
+    "admin.team.dissolve_cancelled",
+    "team",
+    id,
+    {
+      was_dissolving: team.dissolving_at !== null,
+      reactivated_accounts: usersRes.meta.changes ?? 0,
+    },
+    team.name,
+  );
   return c.json({ ok: true });
 });
 

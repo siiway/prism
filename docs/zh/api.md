@@ -447,25 +447,27 @@ OAuth 令牌等价端点：`GET /api/oauth/me/social-connections`（`social:read
 
 所有管理端点都需要具有管理员角色的用户。管理面板为每个管理操作使用对应的 `/api/admin/*` 端点；主要端点如下：
 
-| 路径                                                                                            | 用途                                                                      |
-| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `GET` / `PATCH /api/admin/config`                                                               | 读取或更新设置。密钥会被脱敏，并在写入时加密                              |
-| `GET /api/admin/stats`                                                                          | 总计                                                                      |
-| `GET /api/admin/users`, `GET` / `PATCH` / `DELETE /api/admin/users/:id`                         | 列出、读取、更新（角色、启用状态、邮箱、按用户令牌有效期）或删除用户      |
-| `DELETE /api/admin/users/:id/sessions`                                                          | 撤销用户的所有会话                                                        |
-| `POST /api/admin/users/bulk`                                                                    | `{ user_ids, action }` — `activate`、`deactivate` 或 `delete`；最多 50 个 |
-| `GET` / `PATCH /api/admin/apps[/:id]`                                                           | 验证或停用应用                                                            |
-| `POST /api/admin/apps/:id/transfer`                                                             | `{ owner_id }` 或 `{ team_id }`                                           |
-| `GET` / `POST` / `PATCH` / `DELETE /api/admin/oauth-sources[/:id]`                              | 管理 OAuth 来源                                                           |
-| `GET /api/admin/oauth-sources/discover`                                                         | 获取颁发者的 OIDC discovery                                               |
-| `GET` / `POST` / `DELETE /api/admin/invites[/:id]`                                              | 站点邀请                                                                  |
-| `GET /api/admin/teams`, `DELETE /api/admin/teams/:id`                                           | 列出或解散团队                                                            |
-| `GET /api/admin/domains`, `POST /api/admin/domains/:id/verify`, `DELETE /api/admin/domains/:id` | 域名，包括强制验证                                                        |
-| `GET /api/admin/audit-log`                                                                      | 平台审计日志                                                              |
-| `GET /api/audit/:scope/export`                                                                  | 导出你有权读取的审计日志：`?format=csv\|json`，最多 10,000 个事件         |
-| `GET /api/admin/login-errors`                                                                   | 失败的登录                                                                |
-| `POST /api/admin/test-email`                                                                    | 发送测试邮件                                                              |
-| `GET /api/notices`, `POST /api/notices/:id/dismiss`                                             | 当前查看者的公告（公开公告在未登录时也可用）                              |
+| 路径                                                                                            | 用途                                                                                |
+| ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `GET` / `PATCH /api/admin/config`                                                               | 读取或更新设置。密钥会被脱敏，并在写入时加密                                        |
+| `GET /api/admin/stats`                                                                          | 总计                                                                                |
+| `GET /api/admin/users`, `GET` / `PATCH` / `DELETE /api/admin/users/:id`                         | 列出、读取、更新（角色、启用状态、邮箱、按用户令牌有效期）或删除用户                |
+| `DELETE /api/admin/users/:id/sessions`                                                          | 撤销用户的所有会话                                                                  |
+| `POST /api/admin/users/bulk`                                                                    | `{ user_ids, action }` — `activate`、`deactivate` 或 `delete`；最多 50 个           |
+| `GET` / `PATCH /api/admin/apps[/:id]`                                                           | 验证或停用应用                                                                      |
+| `POST /api/admin/apps/:id/transfer`                                                             | `{ owner_id }` 或 `{ team_id }`                                                     |
+| `GET` / `POST` / `PATCH` / `DELETE /api/admin/oauth-sources[/:id]`                              | 管理 OAuth 来源                                                                     |
+| `GET /api/admin/oauth-sources/discover`                                                         | 获取颁发者的 OIDC discovery                                                         |
+| `GET` / `POST` / `DELETE /api/admin/invites[/:id]`                                              | 站点邀请                                                                            |
+| `GET /api/admin/teams`, `DELETE /api/admin/teams/:id`                                           | 列出或解散团队                                                                      |
+| `GET /api/admin/domains`, `POST /api/admin/domains/:id/verify`, `DELETE /api/admin/domains/:id` | 域名，包括强制验证                                                                  |
+| `GET /api/admin/audit-log`                                                                      | 平台审计日志                                                                        |
+| `GET /api/audit/:scope/events`                                                                  | 查询审计日志（支持 `q`、`action`、`actor`、`resource`、`filters`、`limit`、`sort`） |
+| `GET /api/audit/:scope/export`                                                                  | 导出你有权读取的审计日志：`?format=csv\|json`，最多 10,000 个事件                   |
+| `POST /api/audit/:scope/webhooks/:id/test`                                                      | 向审计 Webhook 发送实时 `webhook.test` 测试推送                                     |
+| `GET /api/admin/login-errors`                                                                   | 失败的登录                                                                          |
+| `POST /api/admin/test-email`                                                                    | 发送测试邮件                                                                        |
+| `GET /api/notices`, `POST /api/notices/:id/dismiss`                                             | 当前查看者的公告（公开公告在未登录时也可用）                                        |
 
 数据库控制台、键值浏览器、密钥迁移、公告编辑器、scope 授权和其他维护工具均由管理面板驱动；参见[管理指南](admin.md)。
 

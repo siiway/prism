@@ -31,7 +31,12 @@ import {
   finishPasskeyRegistration,
   rowToPasskey,
 } from "../lib/webauthn";
-import { captchaRefusal } from "../middleware/captcha";
+import { verifyCaptcha } from "../middleware/captcha";
+import {
+  auditRequestAction,
+  auditRequestMeta,
+  recordAudit,
+} from "../lib/audit";
 import type { TurnstileVariant } from "../lib/turnstile";
 import { issueCapChallenge, redeemCapChallenge } from "../lib/cap";
 import { rateLimitIp } from "../middleware/rateLimit";
@@ -73,6 +78,7 @@ const app = new Hono<AppEnv>();
 
 app.post("/register", async (c) => {
   const ip = getIp(c);
+  const reqMeta = auditRequestMeta(c);
   const config = await getConfig(c.env.DB);
   const rl = await rateLimitIp(
     c.env.DB,
@@ -83,8 +89,41 @@ app.post("/register", async (c) => {
     config.ipv6_rate_limit_prefix,
   );
   if (!rl.allowed) return c.json({ error: "too_many_requests" }, 429);
-  if (!config.allow_registration)
+
+  const auditRegisterFailure = (
+    reason: string,
+    extra: Record<string, unknown> = {},
+  ) => {
+    c.executionCtx.waitUntil(
+      recordAudit(c.env, c.executionCtx, {
+        scope: "platform",
+        scopeId: null,
+        action: "user.register.failed",
+        actorId: null,
+        actorName: null,
+        resourceType: "user",
+        resourceId: null,
+        resourceName:
+          typeof extra.username === "string" && extra.username
+            ? `@${extra.username}`
+            : null,
+        ip: reqMeta.ip ?? ip,
+        userAgent: reqMeta.userAgent,
+        geo: reqMeta.geo,
+        metadata: {
+          method: "password",
+          reason,
+          invite_only: config.invite_only,
+          ...extra,
+        },
+      }),
+    );
+  };
+
+  if (!config.allow_registration) {
+    auditRegisterFailure("registration_disabled");
     return c.json({ error: "registration_disabled" }, 403);
+  }
 
   const body = await c.req.json<{
     email: string;
@@ -96,6 +135,11 @@ app.post("/register", async (c) => {
     captcha_variant?: TurnstileVariant;
   }>();
 
+  const normalizedEmail =
+    typeof body.email === "string" ? body.email.toLowerCase().trim() : "";
+  const normalizedUsername =
+    typeof body.username === "string" ? body.username.toLowerCase().trim() : "";
+
   // Invite-only mode: validate the invite token before anything else.
   // Shared with the social/OAuth registration path (routes/connections.ts)
   // via validateSiteInvite so both entry points enforce invites identically.
@@ -106,12 +150,27 @@ app.post("/register", async (c) => {
       body.invite_token,
       body.email,
     );
-    if (!result.ok) return c.json({ error: result.error }, result.status);
+    if (!result.ok) {
+      auditRegisterFailure(result.error, {
+        email: normalizedEmail || null,
+        username: normalizedUsername || null,
+        invite_provided: !!body.invite_token,
+      });
+      return c.json({ error: result.error }, result.status);
+    }
     usedInvite = result.invite;
   }
 
-  const captchaErr = await captchaRefusal(c, body);
-  if (captchaErr) return c.json({ error: captchaErr }, 400);
+  const captcha = await verifyCaptcha(c, body);
+  if (captcha.error) {
+    auditRegisterFailure(captcha.error, {
+      email: normalizedEmail || null,
+      username: normalizedUsername || null,
+      invite_id: usedInvite?.id ?? null,
+      captcha: captcha.audit,
+    });
+    return c.json({ error: captcha.error }, 400);
+  }
 
   if (!body.email || !body.username || !body.password)
     return c.json(
@@ -136,15 +195,30 @@ app.post("/register", async (c) => {
     ? newEmailVerifyToken()
     : null;
   const storedVerifyToken = await hashSecret(c.env, verifyToken);
+  const resolvedDisplayName = displayName.name ?? body.username;
 
-  if (await emailInUse(c.env.DB, body.email.toLowerCase().trim()))
+  if (await emailInUse(c.env.DB, normalizedEmail)) {
+    auditRegisterFailure("email_or_username_taken", {
+      email: normalizedEmail,
+      username: normalizedUsername,
+      invite_id: usedInvite?.id ?? null,
+      captcha: captcha.audit,
+    });
     return c.json({ error: "email_or_username_taken" }, 409);
+  }
 
   // Take the invite use before creating the account, so concurrent
   // registrations cannot all pass the earlier check and overrun the cap. The
   // claim is released below if the insert is rejected.
-  if (usedInvite && !(await claimSiteInvite(c.env, usedInvite)))
+  if (usedInvite && !(await claimSiteInvite(c.env, usedInvite))) {
+    auditRegisterFailure("invite_used_up", {
+      email: normalizedEmail,
+      username: normalizedUsername,
+      invite_id: usedInvite.id,
+      captcha: captcha.audit,
+    });
     return c.json({ error: "invite_used_up" }, 403);
+  }
 
   try {
     await c.env.DB.prepare(
@@ -153,10 +227,10 @@ app.post("/register", async (c) => {
     )
       .bind(
         userId,
-        body.email.toLowerCase().trim(),
-        body.username.toLowerCase().trim(),
+        normalizedEmail,
+        normalizedUsername,
         passwordHash,
-        displayName.name ?? body.username,
+        resolvedDisplayName,
         config.require_email_verification ? 0 : 1,
         storedVerifyToken,
         now,
@@ -166,11 +240,21 @@ app.post("/register", async (c) => {
   } catch (err) {
     if (usedInvite) await releaseSiteInvite(c.env, usedInvite);
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("UNIQUE"))
+    if (msg.includes("UNIQUE")) {
+      auditRegisterFailure("email_or_username_taken", {
+        email: normalizedEmail,
+        username: normalizedUsername,
+        invite_id: usedInvite?.id ?? null,
+        captcha: captcha.audit,
+      });
       return c.json({ error: "email_or_username_taken" }, 409);
+    }
     throw err;
   }
 
+  const verificationEmailSent = !!(
+    verifyToken && config.email_provider !== "none"
+  );
   if (verifyToken && config.email_provider !== "none") {
     const verifyUrl = `${c.env.APP_URL}/api/auth/verify-email?token=${verifyToken}`;
     const tmpl = verifyEmailTemplate(config.site_name, verifyUrl);
@@ -185,6 +269,45 @@ app.post("/register", async (c) => {
     );
   }
 
+  const registerAuditBase = {
+    action: "user.register",
+    actorId: userId,
+    actorName: normalizedUsername,
+    resourceType: "user",
+    resourceId: userId,
+    resourceName: `@${normalizedUsername}`,
+    ip: reqMeta.ip ?? ip,
+    userAgent: reqMeta.userAgent,
+    geo: reqMeta.geo,
+    metadata: {
+      method: "password",
+      username: normalizedUsername,
+      email: normalizedEmail,
+      display_name: resolvedDisplayName,
+      email_verified: !config.require_email_verification,
+      require_email_verification: config.require_email_verification,
+      verification_email_sent: verificationEmailSent,
+      email_provider: verificationEmailSent ? config.email_provider : null,
+      invite_only: config.invite_only,
+      invite: usedInvite
+        ? {
+            id: usedInvite.id,
+            email: usedInvite.email,
+            note: usedInvite.note,
+            use_count: usedInvite.use_count + 1,
+            max_uses: usedInvite.max_uses,
+          }
+        : null,
+      captcha: captcha.audit,
+    },
+  };
+  c.executionCtx.waitUntil(
+    recordAudit(c.env, c.executionCtx, [
+      { scope: "user", scopeId: userId, ...registerAuditBase },
+      { scope: "platform", scopeId: null, ...registerAuditBase },
+    ]),
+  );
+
   if (config.require_email_verification) {
     return c.json({ ok: true }, 201);
   }
@@ -195,7 +318,11 @@ app.post("/register", async (c) => {
   if (!user) return c.json({ error: "user_create_failed" }, 500);
 
   const ttl = config.session_ttl_days * 24 * 60 * 60;
-  await issueSession(c, user, ttl, ["pwd"]);
+  await issueSession(c, user, ttl, ["pwd"], {
+    method: "register",
+    registration: true,
+    captcha: captcha.audit,
+  });
   return c.json(
     { user: await toSessionUser(c.env.APP_URL, c.env.DB, user) },
     201,
@@ -243,8 +370,8 @@ app.post("/login", async (c) => {
   // credential-attempt budget and pushing a legitimate user into "Too many
   // requests". Captcha tokens are single-use, so the client must submit a fresh
   // one on each attempt — including the TOTP follow-up step below.
-  const captchaErr = await captchaRefusal(c, body);
-  if (captchaErr) {
+  const captcha = await verifyCaptcha(c, body);
+  if (captcha.error) {
     c.executionCtx.waitUntil(
       logLoginError(
         c.env.DB,
@@ -253,10 +380,10 @@ app.post("/login", async (c) => {
         ip,
         ua,
         geoJson(c),
-        {},
+        { captcha: captcha.audit },
       ).catch(() => {}),
     );
-    return c.json({ error: captchaErr }, 400);
+    return c.json({ error: captcha.error }, 400);
   }
 
   if (
@@ -317,6 +444,36 @@ app.post("/login", async (c) => {
       .first<UserRow>();
   }
 
+  const loginMeta = auditRequestMeta(c);
+  const auditKnownLoginFailure = (
+    target: UserRow,
+    reason: string,
+    extra: Record<string, unknown> = {},
+  ) => {
+    c.executionCtx.waitUntil(
+      recordAudit(c.env, c.executionCtx, {
+        scope: "user",
+        scopeId: target.id,
+        action: "user.login.failed",
+        actorId: null,
+        actorName: null,
+        resourceType: "user",
+        resourceId: target.id,
+        resourceName: `@${target.username}`,
+        ip: loginMeta.ip ?? ip,
+        userAgent: loginMeta.userAgent,
+        geo: loginMeta.geo,
+        metadata: {
+          method: "password",
+          reason,
+          identifier_type: isEmail ? "email" : "username",
+          captcha: captcha.audit,
+          ...extra,
+        },
+      }),
+    );
+  };
+
   if (!user || !user.password_hash) {
     c.executionCtx.waitUntil(
       logLoginError(
@@ -326,9 +483,10 @@ app.post("/login", async (c) => {
         ip,
         ua,
         geoJson(c),
-        {},
+        { ...(user ? { user_id: user.id } : {}), captcha: captcha.audit },
       ).catch(() => {}),
     );
+    if (user) auditKnownLoginFailure(user, "no_password_set");
     return c.json({ error: "invalid_credentials" }, 401);
   }
   if (!user.is_active) {
@@ -340,9 +498,10 @@ app.post("/login", async (c) => {
         ip,
         ua,
         geoJson(c),
-        { user_id: user.id },
+        { user_id: user.id, captcha: captcha.audit },
       ).catch(() => {}),
     );
+    auditKnownLoginFailure(user, "account_disabled");
     return c.json({ error: "account_disabled" }, 403);
   }
 
@@ -356,9 +515,10 @@ app.post("/login", async (c) => {
         ip,
         ua,
         geoJson(c),
-        { user_id: user.id },
+        { user_id: user.id, captcha: captcha.audit },
       ).catch(() => {}),
     );
+    auditKnownLoginFailure(user, "invalid_credentials");
     return c.json({ error: "invalid_credentials" }, 401);
   }
 
@@ -382,9 +542,10 @@ app.post("/login", async (c) => {
           ip,
           ua,
           geoJson(c),
-          { user_id: user.id, factor: "totp" },
+          { user_id: user.id, factor: "totp", captcha: captcha.audit },
         ).catch(() => {}),
       );
+      auditKnownLoginFailure(user, "totp_rate_limited", { factor: "totp" });
       return c.json({ error: "too_many_requests" }, 429);
     }
     const ok = await verifyAnyTotp(c.env, user.id, body.totp_code);
@@ -397,9 +558,10 @@ app.post("/login", async (c) => {
           ip,
           ua,
           geoJson(c),
-          { user_id: user.id },
+          { user_id: user.id, captcha: captcha.audit },
         ).catch(() => {}),
       );
+      auditKnownLoginFailure(user, "totp_invalid", { factor: "totp" });
       return c.json({ error: "totp_invalid" }, 401);
     }
   }
@@ -408,7 +570,13 @@ app.post("/login", async (c) => {
   const ttl = config.session_ttl_days * 24 * 60 * 60;
   // RFC 8176: password, plus OTP/MFA when a TOTP factor was verified above.
   const usedTotp = (totpCount?.n ?? 0) > 0;
-  await issueSession(c, user, ttl, usedTotp ? ["pwd", "otp", "mfa"] : ["pwd"]);
+  await issueSession(c, user, ttl, usedTotp ? ["pwd", "otp", "mfa"] : ["pwd"], {
+    method: "password",
+    identifier_type: isEmail ? "email" : "username",
+    used_alt_email: isEmail && user.email !== identifier,
+    used_totp: usedTotp,
+    captcha: captcha.audit,
+  });
   return c.json({
     user: await toSessionUser(c.env.APP_URL, c.env.DB, user),
   });
@@ -419,7 +587,10 @@ app.post("/login", async (c) => {
 // `next`: the page to go to, /logout first when the session's SAML apps are
 // signed out on the way.
 app.post("/logout", requireAuth, async (c) =>
-  c.json({ ok: true, next: await endBrowserSession(c, "/login") }),
+  c.json({
+    ok: true,
+    next: await endBrowserSession(c, "/login", { trigger: "user" }),
+  }),
 );
 
 // ─── Email verification ───────────────────────────────────────────────────────
@@ -477,6 +648,30 @@ app.get("/verify-email", optionalAuth, async (c) => {
       throw err;
     }
 
+    const verifyMeta = auditRequestMeta(c);
+    c.executionCtx.waitUntil(
+      recordAudit(c.env, c.executionCtx, {
+        scope: "user",
+        scopeId: altEmail.user_id,
+        action: "user.email.verified",
+        actorId: viewer.id,
+        actorName: viewer.username,
+        resourceType: "user_email",
+        resourceId: altEmail.id,
+        resourceName: altEmail.email,
+        ip: verifyMeta.ip ?? getIp(c),
+        userAgent: verifyMeta.userAgent,
+        geo: verifyMeta.geo,
+        metadata: {
+          email: altEmail.email,
+          target: "alternate",
+          email_id: altEmail.id,
+          method: "link",
+          previously_verified: altEmail.verified === 1,
+        },
+      }),
+    );
+
     return c.redirect(`${c.env.APP_URL}/verify-email?status=success`);
   }
 
@@ -506,6 +701,29 @@ app.get("/verify-email", optionalAuth, async (c) => {
       return c.redirect(`${c.env.APP_URL}/verify-email?status=taken`);
     throw err;
   }
+
+  const verifyMeta = auditRequestMeta(c);
+  c.executionCtx.waitUntil(
+    recordAudit(c.env, c.executionCtx, {
+      scope: "user",
+      scopeId: user.id,
+      action: "user.email.verified",
+      actorId: user.id,
+      actorName: user.username,
+      resourceType: "user",
+      resourceId: user.id,
+      resourceName: user.email,
+      ip: verifyMeta.ip ?? getIp(c),
+      userAgent: verifyMeta.userAgent,
+      geo: verifyMeta.geo,
+      metadata: {
+        email: user.email,
+        target: "primary",
+        method: "link",
+        previously_verified: user.email_verified === 1,
+      },
+    }),
+  );
 
   return c.redirect(`${c.env.APP_URL}/verify-email?status=success`);
 });
@@ -569,12 +787,38 @@ app.post("/passkey/register/finish", requireAuth, async (c) => {
   } catch (err) {
     // The library's reason is for operators, not the person signing in.
     console.warn("[passkey] registration failed:", err);
-    if (failedUserVerification(err))
-      return c.json({ error: "passkey_user_verification_required" }, 400);
-    return c.json({ error: "passkey_registration_failed" }, 400);
+    const reason = failedUserVerification(err)
+      ? "passkey_user_verification_required"
+      : "passkey_registration_failed";
+    auditRequestAction(
+      c,
+      {
+        action: "user.passkey.add_failed",
+        resourceType: "passkey",
+        resourceId: null,
+        resourceName: body.name ?? "Passkey",
+        metadata: { reason, name: body.name ?? "Passkey" },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
+    return c.json({ error: reason }, 400);
   }
 
   if (!verification.verified || !verification.registrationInfo) {
+    auditRequestAction(
+      c,
+      {
+        action: "user.passkey.add_failed",
+        resourceType: "passkey",
+        resourceId: null,
+        resourceName: body.name ?? "Passkey",
+        metadata: {
+          reason: "verification_failed",
+          name: body.name ?? "Passkey",
+        },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
     return c.json({ error: "verification_failed" }, 400);
   }
 
@@ -621,6 +865,24 @@ app.post("/passkey/register/finish", requireAuth, async (c) => {
       },
       c.env.APP_URL,
     ).catch(() => {}),
+  );
+
+  auditRequestAction(
+    c,
+    {
+      action: "user.passkey.add",
+      resourceType: "passkey",
+      resourceId: passkeyId,
+      resourceName: name,
+      metadata: {
+        passkey_id: passkeyId,
+        name,
+        device_type: credentialDeviceType,
+        backed_up: credentialBackedUp,
+        transports: credential.transports ?? [],
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
   );
 
   return c.json({ id: passkeyId });
@@ -708,6 +970,31 @@ app.post("/passkey/auth/finish", async (c) => {
     .first<PasskeyRow>();
   if (!passkeyRow) return c.json({ error: "passkey_not_found" }, 400);
 
+  const passkeyAuthMeta = auditRequestMeta(c);
+  const auditPasskeyLoginFailure = (reason: string) => {
+    c.executionCtx.waitUntil(
+      recordAudit(c.env, c.executionCtx, {
+        scope: "user",
+        scopeId: passkeyRow.user_id,
+        action: "user.login.failed",
+        actorId: null,
+        actorName: null,
+        resourceType: "passkey",
+        resourceId: passkeyRow.id,
+        resourceName: passkeyRow.name ?? passkeyRow.id,
+        ip: passkeyAuthMeta.ip ?? getIp(c),
+        userAgent: passkeyAuthMeta.userAgent,
+        geo: passkeyAuthMeta.geo,
+        metadata: {
+          method: "passkey",
+          reason,
+          passkey_id: passkeyRow.id,
+          passkey_name: passkeyRow.name,
+        },
+      }),
+    );
+  };
+
   let verification;
   try {
     verification = await finishPasskeyAuthentication(
@@ -720,13 +1007,17 @@ app.post("/passkey/auth/finish", async (c) => {
     );
   } catch (err) {
     console.warn("[passkey] authentication failed:", err);
-    if (failedUserVerification(err))
-      return c.json({ error: "passkey_user_verification_required" }, 400);
-    return c.json({ error: "passkey_auth_failed" }, 400);
+    const reason = failedUserVerification(err)
+      ? "passkey_user_verification_required"
+      : "passkey_auth_failed";
+    auditPasskeyLoginFailure(reason);
+    return c.json({ error: reason }, 400);
   }
 
-  if (!verification.verified)
+  if (!verification.verified) {
+    auditPasskeyLoginFailure("verification_failed");
     return c.json({ error: "verification_failed" }, 400);
+  }
 
   // Update counter
   const now = Math.floor(Date.now() / 1000);
@@ -739,15 +1030,24 @@ app.post("/passkey/auth/finish", async (c) => {
   const user = await c.env.DB.prepare("SELECT * FROM users WHERE id = ?")
     .bind(passkeyRow.user_id)
     .first<UserRow>();
-  if (!user || !user.is_active)
+  if (!user || !user.is_active) {
+    if (user) auditPasskeyLoginFailure("account_disabled");
     return c.json({ error: "account_not_found_or_disabled" }, 400);
+  }
 
   const config = await getConfig(c.env.DB);
   const ttl = config.session_ttl_days * 24 * 60 * 60;
   // Passkey sign-in is a hardware/software cryptographic authenticator.
   // The authenticator verified the user (PIN or biometric) on top of
   // holding the key: two factors.
-  await issueSession(c, user, ttl, ["webauthn", "mfa"]);
+  await issueSession(c, user, ttl, ["webauthn", "mfa"], {
+    method: "passkey",
+    passkey_id: passkeyRow.id,
+    passkey_name: passkeyRow.name,
+    device_type: passkeyRow.device_type,
+    backed_up: passkeyRow.backed_up === 1,
+    new_counter: verification.authenticationInfo.newCounter,
+  });
   return c.json({
     user: await toSessionUser(c.env.APP_URL, c.env.DB, user),
   });
@@ -829,11 +1129,42 @@ app.post("/passkey/verify/finish", requireAuth, async (c) => {
     );
   } catch (err) {
     console.warn("[passkey] verification failed:", err);
+    auditRequestAction(
+      c,
+      {
+        action: "user.passkey.verify_failed",
+        resourceType: "passkey",
+        resourceId: passkeyRow.id,
+        resourceName: passkeyRow.name ?? passkeyRow.id,
+        metadata: {
+          passkey_id: passkeyRow.id,
+          purpose: "stepup",
+          reason: "verification_failed",
+        },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
     return c.json({ error: "verification_failed" }, 400);
   }
 
-  if (!verification.verified)
+  if (!verification.verified) {
+    auditRequestAction(
+      c,
+      {
+        action: "user.passkey.verify_failed",
+        resourceType: "passkey",
+        resourceId: passkeyRow.id,
+        resourceName: passkeyRow.name ?? passkeyRow.id,
+        metadata: {
+          passkey_id: passkeyRow.id,
+          purpose: "stepup",
+          reason: "verification_failed",
+        },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
     return c.json({ error: "verification_failed" }, 400);
+  }
 
   // Update counter
   const now = Math.floor(Date.now() / 1000);
@@ -850,6 +1181,23 @@ app.post("/passkey/verify/finish", requireAuth, async (c) => {
     `passkey_site_verify:${user.id}:${verifyToken}`,
     "1",
     { expirationTtl: 300 },
+  );
+
+  auditRequestAction(
+    c,
+    {
+      action: "user.passkey.verify",
+      resourceType: "passkey",
+      resourceId: passkeyRow.id,
+      resourceName: passkeyRow.name ?? passkeyRow.id,
+      metadata: {
+        passkey_id: passkeyRow.id,
+        passkey_name: passkeyRow.name,
+        purpose: "stepup",
+        new_counter: verification.authenticationInfo.newCounter,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
   );
 
   return c.json({ verify_token: verifyToken });
@@ -881,10 +1229,10 @@ app.delete("/passkeys/:id", requireAuth, async (c) => {
   const user = c.get("user");
   const id = c.req.param("id");
   const row = await c.env.DB.prepare(
-    "SELECT name FROM passkeys WHERE id = ? AND user_id = ?",
+    "SELECT name, device_type, backed_up FROM passkeys WHERE id = ? AND user_id = ?",
   )
     .bind(id, user.id)
-    .first<{ name: string }>();
+    .first<{ name: string; device_type: string; backed_up: number }>();
   if (!row) return c.json({ error: "passkey_not_found" }, 404);
 
   const otherPasskey = await c.env.DB.prepare(
@@ -928,6 +1276,23 @@ app.delete("/passkeys/:id", requireAuth, async (c) => {
       },
       c.env.APP_URL,
     ).catch(() => {}),
+  );
+  auditRequestAction(
+    c,
+    {
+      action: "user.passkey.remove",
+      resourceType: "passkey",
+      resourceId: id,
+      resourceName: row.name,
+      metadata: {
+        passkey_id: id,
+        name: row.name,
+        device_type: row.device_type,
+        backed_up: row.backed_up === 1,
+        has_2fa_remaining: has2faAfter,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
   );
   return c.json({ ok: true });
 });
@@ -1097,17 +1462,64 @@ app.delete("/sessions", requireAuth, async (c) => {
   )
     .bind(user.id, currentSessionId ?? "")
     .run();
+  const revoked = result.meta.changes ?? 0;
+  auditRequestAction(
+    c,
+    {
+      action: "user.sessions.revoke_all",
+      resourceType: "session",
+      resourceId: null,
+      resourceName: `@${user.username}`,
+      metadata: {
+        revoked,
+        kept_session_id: currentSessionId ?? null,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
   return c.json({
-    revoked: result.meta.changes ?? 0,
+    revoked,
   });
 });
 
 app.delete("/sessions/:id", requireAuth, async (c) => {
   const user = c.get("user");
+  const currentSessionId = c.get("sessionId");
   const id = c.req.param("id");
-  await c.env.DB.prepare("DELETE FROM sessions WHERE id = ? AND user_id = ?")
+  const existing = await c.env.DB.prepare(
+    "SELECT id, ip_address, user_agent, created_at FROM sessions WHERE id = ? AND user_id = ?",
+  )
+    .bind(id, user.id)
+    .first<{
+      id: string;
+      ip_address: string | null;
+      user_agent: string | null;
+      created_at: number;
+    }>();
+  const res = await c.env.DB.prepare(
+    "DELETE FROM sessions WHERE id = ? AND user_id = ?",
+  )
     .bind(id, user.id)
     .run();
+  if ((res.meta.changes ?? 0) > 0) {
+    auditRequestAction(
+      c,
+      {
+        action: "user.session.revoke",
+        resourceType: "session",
+        resourceId: id,
+        resourceName: `@${user.username}`,
+        metadata: {
+          revoked_session_id: id,
+          is_current: id === currentSessionId,
+          target_ip: redactIp(existing?.ip_address),
+          target_user_agent: existing?.user_agent ?? null,
+          session_created_at: existing?.created_at ?? null,
+        },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
+  }
   return c.json({ ok: true });
 });
 

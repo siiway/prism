@@ -1,0 +1,512 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { Hono } from "hono";
+import auditRoutes from "../src/worker/routes/audit";
+import {
+  auditFilterWhere,
+  parseAuditFilters,
+} from "../src/worker/lib/auditFilters";
+import { signJWT } from "../src/worker/lib/jwt";
+import { SESSION_COOKIE } from "../src/worker/lib/cookies";
+import { d1, executionCtx, migratedDatabase } from "./setup/d1";
+
+const JWT_SECRET = "test-jwt-secret-audit-filters";
+
+class MemoryKv {
+  private store: Map<string, string>;
+  constructor(initial: Record<string, string> = {}) {
+    this.store = new Map(Object.entries(initial));
+  }
+  async get(key: string) {
+    return this.store.get(key) ?? null;
+  }
+  async put(key: string, value: string) {
+    this.store.set(key, value);
+  }
+  async delete(key: string) {
+    this.store.delete(key);
+  }
+}
+
+let sqlite: Database;
+let env: Env;
+let app: Hono;
+const originalFetch = globalThis.fetch;
+
+async function seedUser(opts: {
+  id: string;
+  username: string;
+  email: string;
+  role?: "admin" | "user";
+}): Promise<string> {
+  const role = opts.role ?? "user";
+  const sessionId = `sess-${opts.id}`;
+  sqlite
+    .prepare(
+      `INSERT INTO users (id, email, username, display_name, password_hash, role, email_verified, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, ?, NULL, ?, 1, 1, 1000, 1000)`,
+    )
+    .run(opts.id, opts.email, opts.username, opts.username, role);
+  sqlite
+    .prepare(
+      `INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at)
+       VALUES (?, ?, ?, 9999999999, 1000)`,
+    )
+    .run(sessionId, opts.id, `tok-${sessionId}`);
+  const jwt = await signJWT(
+    {
+      sub: opts.id,
+      role,
+      sessionId,
+      email: opts.email,
+      username: opts.username,
+      display_name: opts.username,
+      avatar_url: null,
+    },
+    JWT_SECRET,
+    3600,
+  );
+  return `${SESSION_COOKIE}=${jwt}`;
+}
+
+function insertEvent(row: {
+  id: string;
+  scope?: "user" | "team" | "platform";
+  scope_id?: string | null;
+  action: string;
+  actor_id?: string | null;
+  actor_name?: string | null;
+  resource_type?: string | null;
+  resource_id?: string | null;
+  resource_name?: string | null;
+  ip?: string | null;
+  user_agent?: string | null;
+  ip_geo?: string | null;
+  metadata?: Record<string, unknown>;
+  created_at: number;
+}) {
+  sqlite
+    .prepare(
+      `INSERT INTO audit_events
+         (id, scope, scope_id, action, actor_id, actor_name, resource_type, resource_id, resource_name, ip, user_agent, ip_geo, metadata, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      row.id,
+      row.scope ?? "platform",
+      row.scope_id ?? null,
+      row.action,
+      row.actor_id ?? null,
+      row.actor_name ?? null,
+      row.resource_type ?? null,
+      row.resource_id ?? null,
+      row.resource_name ?? null,
+      row.ip ?? "203.0.*",
+      row.user_agent ?? "PrismTest/1.0",
+      row.ip_geo ?? null,
+      JSON.stringify(row.metadata ?? {}),
+      row.created_at,
+    );
+}
+
+async function req(
+  path: string,
+  init: RequestInit & { cookie?: string; cf?: Record<string, unknown> } = {},
+): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (init.cookie) headers.set("Cookie", init.cookie);
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  headers.set("CF-Connecting-IP", "198.51.100.7");
+  headers.set("User-Agent", "PrismAuditFilterTest/1.0");
+  const request = new Request(`https://prism.example${path}`, {
+    ...init,
+    headers,
+  });
+  if (init.cf) {
+    Object.defineProperty(request, "cf", { value: init.cf });
+  }
+  return app.fetch(request, env, executionCtx);
+}
+
+beforeEach(() => {
+  sqlite = migratedDatabase();
+  env = {
+    DB: d1(sqlite),
+    APP_URL: "https://prism.example",
+    KV_CACHE: new MemoryKv() as unknown as KVNamespace,
+    KV_SESSIONS: new MemoryKv({
+      "system:jwt_secret": JWT_SECRET,
+    }) as unknown as KVNamespace,
+  } as unknown as Env;
+  app = new Hono();
+  app.route("/api/audit", auditRoutes);
+});
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  sqlite.close();
+});
+
+describe("auditFilters unit tests", () => {
+  test("parses valid structured filters and rejects malformed ones", () => {
+    expect(parseAuditFilters(undefined)).toEqual([]);
+    expect(
+      parseAuditFilters(
+        JSON.stringify([
+          { field: "action", operator: "wildcard", values: ["oauth.*"] },
+          { field: "actor", operator: "empty", values: [] },
+        ]),
+      ),
+    ).toHaveLength(2);
+
+    expect(parseAuditFilters("not-json")).toBeNull();
+    expect(parseAuditFilters("{}")).toBeNull();
+    expect(
+      parseAuditFilters(
+        JSON.stringify([{ field: "unknown", operator: "eq", values: ["x"] }]),
+      ),
+    ).toBeNull();
+    expect(
+      parseAuditFilters(
+        JSON.stringify([{ field: "action", operator: "empty", values: ["x"] }]),
+      ),
+    ).toBeNull();
+    expect(
+      parseAuditFilters(
+        JSON.stringify([{ field: "action", operator: "eq", values: [] }]),
+      ),
+    ).toBeNull();
+  });
+
+  test("escapes LIKE metacharacters while translating * and ? globs", () => {
+    const res = auditFilterWhere([
+      { field: "action", operator: "wildcard", values: ["user_100%.*"] },
+    ]);
+    expect(res.clauses).toHaveLength(1);
+    expect(res.args).toEqual(["user!_100!%.%"]);
+  });
+});
+
+describe("audit query filtering, sorting, paging, and export auditing", () => {
+  test("supports q, wildcard action, actor, resource, auth_via, site_admin, filters, limit, and sort", async () => {
+    const adminCookie = await seedUser({
+      id: "admin1",
+      username: "admin1",
+      email: "admin1@example.com",
+      role: "admin",
+    });
+    const userCookie = await seedUser({
+      id: "u1",
+      username: "alice",
+      email: "alice@example.com",
+    });
+
+    insertEvent({
+      id: "e1",
+      scope: "user",
+      scope_id: "u1",
+      action: "user.login",
+      actor_id: "u1",
+      actor_name: "alice",
+      resource_type: "session",
+      resource_id: "s1",
+      resource_name: "Chrome",
+      metadata: { auth_via: "session", method: "password" },
+      created_at: 100,
+    });
+    insertEvent({
+      id: "e2",
+      scope: "user",
+      scope_id: "u1",
+      action: "user.profile.update",
+      actor_id: "u1",
+      actor_name: "alice",
+      resource_type: "user",
+      resource_id: "u1",
+      resource_name: "@alice",
+      metadata: { auth_via: "pat", pat_name: "Deploy Bot" },
+      created_at: 200,
+    });
+    insertEvent({
+      id: "e3",
+      scope: "user",
+      scope_id: "u1",
+      action: "admin.user.update",
+      actor_id: "admin1",
+      actor_name: "admin1",
+      resource_type: "user",
+      resource_id: "u1",
+      resource_name: "@alice",
+      metadata: { auth_via: "session", site_admin: true, reason: "support" },
+      created_at: 300,
+    });
+    insertEvent({
+      id: "e4",
+      scope: "user",
+      scope_id: "u1",
+      action: "user.login.failed",
+      actor_id: null,
+      actor_name: "unknown_bot",
+      metadata: { reason: "invalid_credentials" },
+      created_at: 400,
+    });
+
+    // Wildcard action filter
+    const wcRes = await req("/api/audit/me/events?action=user.login*", {
+      cookie: userCookie,
+    });
+    expect(wcRes.status).toBe(200);
+    const wcData = (await wcRes.json()) as {
+      events: Array<{ id: string }>;
+      total: number;
+      page_size: number;
+    };
+    expect(wcData.events.map((e) => e.id)).toEqual(["e4", "e1"]);
+    expect(wcData.page_size).toBe(50);
+
+    // Free-text search q matches metadata content
+    const qRes = await req("/api/audit/me/events?q=Deploy%20Bot", {
+      cookie: userCookie,
+    });
+    expect(qRes.status).toBe(200);
+    const qData = (await qRes.json()) as { events: Array<{ id: string }> };
+    expect(qData.events.map((e) => e.id)).toEqual(["e2"]);
+
+    // auth_via filter
+    const patRes = await req("/api/audit/me/events?auth_via=pat", {
+      cookie: userCookie,
+    });
+    const patData = (await patRes.json()) as { events: Array<{ id: string }> };
+    expect(patData.events.map((e) => e.id)).toEqual(["e2"]);
+
+    // site_admin=1 filter
+    const saRes = await req("/api/audit/me/events?site_admin=1", {
+      cookie: userCookie,
+    });
+    const saData = (await saRes.json()) as { events: Array<{ id: string }> };
+    expect(saData.events.map((e) => e.id)).toEqual(["e3"]);
+
+    // actor filter by name (works even when actor_id is null)
+    const actorRes = await req("/api/audit/me/events?actor=unknown_*", {
+      cookie: userCookie,
+    });
+    const actorData = (await actorRes.json()) as {
+      events: Array<{ id: string }>;
+    };
+    expect(actorData.events.map((e) => e.id)).toEqual(["e4"]);
+
+    // sort=asc + limit=2
+    const pageRes = await req("/api/audit/me/events?sort=asc&limit=2&page=1", {
+      cookie: userCookie,
+    });
+    const pageData = (await pageRes.json()) as {
+      events: Array<{ id: string }>;
+      total: number;
+      page_size: number;
+    };
+    expect(pageData.events.map((e) => e.id)).toEqual(["e1", "e2"]);
+    expect(pageData.total).toBe(4);
+    expect(pageData.page_size).toBe(2);
+
+    // Structured filters JSON + malformed filter rejection
+    const filtersParam = encodeURIComponent(
+      JSON.stringify([
+        { field: "action", operator: "notContains", values: ["login"] },
+      ]),
+    );
+    const fRes = await req(`/api/audit/me/events?filters=${filtersParam}`, {
+      cookie: userCookie,
+    });
+    expect(fRes.status).toBe(200);
+    const fData = (await fRes.json()) as { events: Array<{ id: string }> };
+    expect(fData.events.map((e) => e.id)).toEqual(["e3", "e2"]);
+
+    const badRes = await req("/api/audit/me/events?filters=bad-json", {
+      cookie: userCookie,
+    });
+    expect(badRes.status).toBe(400);
+
+    // Export as admin on another user's log records audit.export in user AND platform scopes
+    const expRes = await req(
+      "/api/audit/user/u1/export?format=json&action=user.login*&sort=asc",
+      { cookie: adminCookie },
+    );
+    expect(expRes.status).toBe(200);
+    const exported = (await expRes.json()) as Array<{ id: string }>;
+    expect(exported.map((e) => e.id)).toEqual(["e1", "e4"]);
+
+    await Bun.sleep(25);
+    const exportAuditRows = sqlite
+      .query(
+        "SELECT scope, scope_id, action, metadata FROM audit_events WHERE action = 'audit.export' ORDER BY scope ASC",
+      )
+      .all() as Array<{
+      scope: string;
+      scope_id: string | null;
+      action: string;
+      metadata: string;
+    }>;
+    expect(exportAuditRows.map((r) => r.scope)).toEqual(["platform", "user"]);
+    expect(exportAuditRows[1]!.scope_id).toBe("u1");
+    const expMeta = JSON.parse(exportAuditRows[0]!.metadata);
+    expect(expMeta).toMatchObject({
+      format: "json",
+      count: 2,
+      truncated: false,
+      site_admin: true,
+      filters: { action: "user.login*", sort: "asc" },
+    });
+  });
+});
+
+describe("audit webhook test endpoint, diffing, and enriched payloads", () => {
+  test("POST /webhooks/:id/test delivers directly to inactive webhooks and interpolates location/context", async () => {
+    const adminCookie = await seedUser({
+      id: "admin1",
+      username: "admin1",
+      email: "admin1@example.com",
+      role: "admin",
+    });
+
+    const sent: Array<{ url: string; body: string }> = [];
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("https://cloudflare-dns.com/dns-query")) {
+        const parsed = new URL(url);
+        const type = parsed.searchParams.get("type");
+        return new Response(
+          JSON.stringify({
+            Status: 0,
+            Answer: type === "A" ? [{ type: 1, data: "93.184.216.34" }] : [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/dns-json" } },
+        );
+      }
+      sent.push({
+        url,
+        body: typeof init?.body === "string" ? init.body : "",
+      });
+      return new Response("ok", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    // 1. Create an INACTIVE Discord webhook — should NOT fire on create
+    const createDiscord = await req("/api/audit/platform/webhooks", {
+      method: "POST",
+      cookie: adminCookie,
+      cf: { city: "Tokyo", region: "Tokyo", country: "JP" },
+      body: JSON.stringify({
+        name: "Ops Discord",
+        kind: "discord",
+        is_active: false,
+        events: ["admin.*"],
+        config: { webhook_url: "https://discord.com/api/webhooks/1/secret" },
+      }),
+    });
+    expect(createDiscord.status).toBe(201);
+    const { webhook: discordHook } = (await createDiscord.json()) as {
+      webhook: { id: string; is_active: boolean };
+    };
+    expect(discordHook.is_active).toBe(false);
+    expect(sent).toHaveLength(0);
+
+    // 2. Test the inactive Discord webhook directly — delivers once with Location + Via + green color
+    const testDiscord = await req(
+      `/api/audit/platform/webhooks/${discordHook.id}/test`,
+      {
+        method: "POST",
+        cookie: adminCookie,
+        cf: { city: "Tokyo", region: "Tokyo", country: "JP" },
+      },
+    );
+    expect(testDiscord.status).toBe(200);
+    const testData = (await testDiscord.json()) as {
+      delivery: { success: boolean; status: number };
+      webhook: { last_delivery: { success: boolean; status: number } };
+    };
+    expect(testData.delivery.success).toBe(true);
+    expect(testData.delivery.status).toBe(200);
+    expect(testData.webhook.last_delivery.success).toBe(true);
+    expect(sent).toHaveLength(1);
+    const discordPayload = JSON.parse(sent[0]!.body) as {
+      embeds: Array<{
+        color: number;
+        fields: Array<{ name: string; value: string }>;
+      }>;
+    };
+    expect(discordPayload.embeds[0]!.color).toBe(0x57f287);
+    const fieldMap = Object.fromEntries(
+      discordPayload.embeds[0]!.fields.map((f) => [f.name, f.value]),
+    );
+    expect(fieldMap.Action).toBe("webhook.test");
+    expect(fieldMap.Location).toBe("Tokyo, JP");
+    expect(fieldMap.Via).toContain("site_admin");
+
+    // 3. Patch the webhook and verify non-secret diff in webhook.update audit event
+    const patchRes = await req(
+      `/api/audit/platform/webhooks/${discordHook.id}`,
+      {
+        method: "PATCH",
+        cookie: adminCookie,
+        body: JSON.stringify({
+          name: "Ops Discord v2",
+          is_active: true,
+        }),
+      },
+    );
+    expect(patchRes.status).toBe(200);
+    const updateAudit = sqlite
+      .query(
+        "SELECT metadata FROM audit_events WHERE action = 'webhook.update' ORDER BY rowid DESC LIMIT 1",
+      )
+      .get() as { metadata: string };
+    const updateMeta = JSON.parse(updateAudit.metadata);
+    expect(updateMeta.changed_fields).toEqual(["name", "is_active"]);
+    expect(updateMeta.changes).toEqual({
+      name: { from: "Ops Discord", to: "Ops Discord v2" },
+      is_active: { from: false, to: true },
+    });
+    expect(updateMeta.config_changed).toBe(false);
+    expect(updateAudit.metadata).not.toContain("webhooks/1/secret");
+
+    // 4. Create + test a General webhook using {scope}, {location}, and {ip_geo}
+    sent.length = 0;
+    const createGen = await req("/api/audit/platform/webhooks", {
+      method: "POST",
+      cookie: adminCookie,
+      cf: { city: "Osaka", region: "Osaka", country: "JP" },
+      body: JSON.stringify({
+        name: "SIEM Hook",
+        kind: "general",
+        is_active: false,
+        events: ["*"],
+        config: {
+          url: "https://siem.example.com/ingest",
+          method: "POST",
+          headers: { "X-Scope": "{scope}" },
+          body: "action={action};loc={location};geo={ip_geo}",
+        },
+      }),
+    });
+    expect(createGen.status).toBe(201);
+    const { webhook: genHook } = (await createGen.json()) as {
+      webhook: { id: string };
+    };
+    const testGen = await req(
+      `/api/audit/platform/webhooks/${genHook.id}/test`,
+      {
+        method: "POST",
+        cookie: adminCookie,
+        cf: { city: "Osaka", region: "Osaka", country: "JP" },
+      },
+    );
+    expect(testGen.status).toBe(200);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.body).toContain("action=webhook.test;loc=Osaka, JP;");
+    expect(sent[0]!.body).toContain('"country":"JP"');
+  });
+});
