@@ -113,17 +113,27 @@ adminRoutes.put("/:doc", async (c) => {
 
   await upsertLegalDocument(c.env.DB, doc, content, admin.id);
 
-  auditRequestAction(c, {
-    action: !content
-      ? "admin.legal.unpublish"
-      : wasPublished
-        ? "admin.legal.update"
-        : "admin.legal.publish",
-    resourceType: "legal_document",
-    resourceId: doc,
-    resourceName: doc,
-    metadata: { bytes: new TextEncoder().encode(content).byteLength },
-  });
+  const bytes = new TextEncoder().encode(content).byteLength;
+  const previousBytes = before?.content
+    ? new TextEncoder().encode(before.content).byteLength
+    : 0;
+  if (content || wasPublished) {
+    auditRequestAction(c, {
+      action: !content
+        ? "admin.legal.unpublish"
+        : wasPublished
+          ? "admin.legal.update"
+          : "admin.legal.publish",
+      resourceType: "legal_document",
+      resourceId: doc,
+      resourceName: doc,
+      metadata: {
+        bytes,
+        previous_bytes: previousBytes,
+        site_admin: true,
+      },
+    });
+  }
 
   const row = await getLegalDocument(c.env.DB, doc);
   return c.json(serialize(doc, row?.content ?? "", row?.updated_at ?? null));

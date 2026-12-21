@@ -7,7 +7,7 @@ import { configBag, getConfig } from "../lib/config";
 import { encryptSecret } from "../lib/secretCrypto";
 import { readPage, likePattern } from "../lib/pagination";
 import { randomId } from "../lib/crypto";
-import { auditAdmin } from "../lib/audit";
+import { auditAdmin, diffFields } from "../lib/audit";
 import type { OAuthSourceRow, Variables } from "../types";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
@@ -196,6 +196,12 @@ app.post("/oauth-sources/migrate", async (c) => {
     migrated.push(slug);
   }
 
+  auditAdmin(c, "oauth_source.migrate", "oauth_source", null, {
+    migrated: migrated.length,
+    slugs: migrated,
+    skipped,
+  });
+
   return c.json({ migrated, skipped });
 });
 
@@ -301,7 +307,18 @@ app.post("/oauth-sources", async (c) => {
     "oauth_source.create",
     "oauth_source",
     id,
-    { slug: body.slug, provider: body.provider },
+    {
+      slug: body.slug,
+      provider: body.provider,
+      name: body.name,
+      trusted: body.trusted !== false,
+      enabled: true,
+      auth_url: body.auth_url ?? null,
+      token_url: body.token_url ?? null,
+      userinfo_url: body.userinfo_url ?? null,
+      issuer_url: body.issuer_url ?? null,
+      scopes: body.scopes ?? null,
+    },
     body.slug,
   );
   return c.json(
@@ -322,10 +339,12 @@ app.patch("/oauth-sources/:id", async (c) => {
   const { id } = c.req.param();
 
   const existing = await c.env.DB.prepare(
-    "SELECT id, slug FROM oauth_sources WHERE id = ?",
+    `SELECT id, slug, provider, name, client_id, enabled, auth_url, token_url,
+            userinfo_url, scopes, issuer_url, icon_url, show_icon, icon_only, trusted
+       FROM oauth_sources WHERE id = ?`,
   )
     .bind(id)
-    .first<{ id: string; slug: string }>();
+    .first<Omit<OAuthSourceRow, "client_secret" | "created_at">>();
   if (!existing) return c.json({ error: "source_not_found" }, 404);
 
   const body = await c.req.json<{
@@ -410,7 +429,58 @@ app.patch("/oauth-sources/:id", async (c) => {
     .bind(...vals)
     .run();
 
-  auditAdmin(c, "oauth_source.update", "oauth_source", id, {}, existing.slug);
+  const updated = await c.env.DB.prepare(
+    `SELECT id, slug, provider, name, client_id, enabled, auth_url, token_url,
+            userinfo_url, scopes, issuer_url, icon_url, show_icon, icon_only, trusted
+       FROM oauth_sources WHERE id = ?`,
+  )
+    .bind(id)
+    .first<Omit<OAuthSourceRow, "client_secret" | "created_at">>();
+  const keys = [
+    "name",
+    "client_id",
+    "enabled",
+    "auth_url",
+    "token_url",
+    "userinfo_url",
+    "scopes",
+    "issuer_url",
+    "icon_url",
+    "show_icon",
+    "icon_only",
+    "trusted",
+  ] as const;
+  const diff = updated
+    ? diffFields(
+        existing as unknown as Record<string, unknown>,
+        updated as unknown as Record<string, unknown>,
+        keys,
+      )
+    : {
+        fields: [] as string[],
+        changes: {} as Record<string, { from: unknown; to: unknown }>,
+      };
+  if (body.client_secret !== undefined) {
+    diff.fields.push("client_secret");
+    diff.changes.client_secret = {
+      from: "***",
+      to: body.client_secret ? "***" : "",
+    };
+  }
+
+  auditAdmin(
+    c,
+    "oauth_source.update",
+    "oauth_source",
+    id,
+    {
+      slug: existing.slug,
+      provider: existing.provider,
+      fields: diff.fields,
+      changes: diff.changes,
+    },
+    existing.slug,
+  );
   return c.json({ ok: true });
 });
 
@@ -418,10 +488,10 @@ app.delete("/oauth-sources/:id", async (c) => {
   const { id } = c.req.param();
 
   const existing = await c.env.DB.prepare(
-    "SELECT slug FROM oauth_sources WHERE id = ?",
+    "SELECT slug, provider, name, trusted FROM oauth_sources WHERE id = ?",
   )
     .bind(id)
-    .first<{ slug: string }>();
+    .first<{ slug: string; provider: string; name: string; trusted: number }>();
   if (!existing) return c.json({ error: "source_not_found" }, 404);
 
   await c.env.DB.prepare("DELETE FROM oauth_sources WHERE id = ?")
@@ -432,7 +502,12 @@ app.delete("/oauth-sources/:id", async (c) => {
     "oauth_source.delete",
     "oauth_source",
     id,
-    { slug: existing.slug },
+    {
+      slug: existing.slug,
+      provider: existing.provider,
+      name: existing.name,
+      trusted: existing.trusted === 1,
+    },
     existing.slug,
   );
   return c.json({ ok: true });

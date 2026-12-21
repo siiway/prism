@@ -41,7 +41,14 @@ import {
   getRestrictionState,
 } from "../lib/userCapabilities";
 import { getGroupsForUserByTeam } from "../lib/teamGroups";
-import { recordAudit, auditRequestMeta } from "../lib/audit";
+import {
+  recordAudit,
+  auditRequestMeta,
+  auditAuthContext,
+  auditRequestAction,
+  dedupeAuditTargets,
+  type AuditInput,
+} from "../lib/audit";
 import { getEffectiveMember, listEffectiveTeamMemberships } from "../lib/teams";
 import { canManageApp, checkAccessWhitelist } from "../lib/appAccess";
 import {
@@ -79,6 +86,7 @@ import {
   DEVICE_GRANT_TYPE,
   TOKEN_EXCHANGE_GRANT_TYPE,
   TOKEN_TYPE_ACCESS_TOKEN,
+  appOwnerAuditTarget,
   authenticateClient,
   buildConsentAppSummary,
   pkceMethodInvalid,
@@ -413,11 +421,67 @@ app.get("/consents", requireAuth, async (c) => {
 app.delete("/me/tokens/:id", requireAuth, async (c) => {
   const user = c.get("user");
   const tokenId = c.req.param("id");
-  await c.env.DB.prepare(
+  const tokenRow = await c.env.DB.prepare(
+    `SELECT t.id, t.client_id, t.scopes, t.refresh_expires_at, t.dpop_jkt,
+            a.id AS app_id, a.name AS app_name, a.owner_id AS app_owner_id, a.team_id AS app_team_id
+     FROM oauth_tokens t
+     LEFT JOIN oauth_apps a ON a.client_id = t.client_id
+     WHERE t.id = ? AND t.user_id = ?`,
+  )
+    .bind(tokenId, user.id)
+    .first<{
+      id: string;
+      client_id: string;
+      scopes: string;
+      refresh_expires_at: number | null;
+      dpop_jkt: string | null;
+      app_id: string | null;
+      app_name: string | null;
+      app_owner_id: string | null;
+      app_team_id: string | null;
+    }>();
+  const del = await c.env.DB.prepare(
     "DELETE FROM oauth_tokens WHERE id = ? AND user_id = ?",
   )
     .bind(tokenId, user.id)
     .run();
+  if (del.meta.changes && tokenRow) {
+    let parsedScopes: string[];
+    try {
+      parsedScopes = JSON.parse(tokenRow.scopes) as string[];
+    } catch {
+      parsedScopes = [];
+    }
+    auditRequestAction(
+      c,
+      {
+        action: "oauth.token.revoke",
+        resourceType: "oauth_token",
+        resourceId: tokenId,
+        resourceName: tokenRow.app_name ?? tokenRow.client_id,
+        metadata: {
+          token_id: tokenId,
+          client_id: tokenRow.client_id,
+          app_id: tokenRow.app_id,
+          scopes: parsedScopes,
+          is_persistent: tokenRow.refresh_expires_at !== null,
+          dpop_bound: !!tokenRow.dpop_jkt,
+          revoked_by: "user",
+        },
+      },
+      [
+        { scope: "user", scopeId: user.id },
+        ...(tokenRow.app_id && tokenRow.app_owner_id
+          ? [
+              appOwnerAuditTarget({
+                owner_id: tokenRow.app_owner_id,
+                team_id: tokenRow.app_team_id,
+              }),
+            ]
+          : []),
+      ],
+    );
+  }
   return c.json({ ok: true });
 });
 
@@ -426,29 +490,58 @@ app.delete("/consents/:client_id", requireAuth, async (c) => {
   const user = c.get("user");
   const clientId = c.req.param("client_id");
 
-  // Look up app id and name before deleting so we can notify
-  const appRow = await c.env.DB.prepare(
-    "SELECT id, name FROM oauth_apps WHERE client_id = ?",
-  )
-    .bind(clientId)
-    .first<{ id: string; name: string }>();
-
-  await c.env.DB.batch([
+  // Look up app and existing consent before deleting so we can notify and audit.
+  const [appRow, priorConsent] = await Promise.all([
     c.env.DB.prepare(
-      "DELETE FROM oauth_consents WHERE user_id = ? AND client_id = ?",
-    ).bind(user.id, clientId),
+      "SELECT id, name, owner_id, team_id FROM oauth_apps WHERE client_id = ?",
+    )
+      .bind(clientId)
+      .first<{
+        id: string;
+        name: string;
+        owner_id: string;
+        team_id: string | null;
+      }>(),
     c.env.DB.prepare(
-      "DELETE FROM oauth_tokens WHERE user_id = ? AND client_id = ?",
-    ).bind(user.id, clientId),
-    // Codes the app hasn't redeemed yet would still turn into tokens: the
-    // code and device grants don't look at the approval again.
-    c.env.DB.prepare(
-      "DELETE FROM oauth_codes WHERE user_id = ? AND client_id = ?",
-    ).bind(user.id, clientId),
-    c.env.DB.prepare(
-      "DELETE FROM oauth_device_codes WHERE user_id = ? AND client_id = ?",
-    ).bind(user.id, clientId),
+      "SELECT scopes, auto_authorize FROM oauth_consents WHERE user_id = ? AND client_id = ?",
+    )
+      .bind(user.id, clientId)
+      .first<{ scopes: string; auto_authorize: number }>(),
   ]);
+
+  const [consentRes, tokensRes, codesRes, deviceCodesRes] =
+    await c.env.DB.batch([
+      c.env.DB.prepare(
+        "DELETE FROM oauth_consents WHERE user_id = ? AND client_id = ?",
+      ).bind(user.id, clientId),
+      c.env.DB.prepare(
+        "DELETE FROM oauth_tokens WHERE user_id = ? AND client_id = ?",
+      ).bind(user.id, clientId),
+      // Codes the app hasn't redeemed yet would still turn into tokens: the
+      // code and device grants don't look at the approval again.
+      c.env.DB.prepare(
+        "DELETE FROM oauth_codes WHERE user_id = ? AND client_id = ?",
+      ).bind(user.id, clientId),
+      c.env.DB.prepare(
+        "DELETE FROM oauth_device_codes WHERE user_id = ? AND client_id = ?",
+      ).bind(user.id, clientId),
+    ]);
+
+  let priorScopes: string[] = [];
+  if (priorConsent) {
+    try {
+      priorScopes = JSON.parse(priorConsent.scopes) as string[];
+    } catch {
+      priorScopes = [];
+    }
+  }
+  const revokeCounts = {
+    consent_revoked: (consentRes.meta.changes ?? 0) > 0,
+    tokens_revoked: tokensRes.meta.changes ?? 0,
+    codes_revoked: codesRes.meta.changes ?? 0,
+    device_codes_revoked: deviceCodesRes.meta.changes ?? 0,
+  };
+  const authCtx = auditAuthContext(c);
 
   if (appRow) {
     c.executionCtx.waitUntil(
@@ -469,21 +562,61 @@ app.delete("/consents/:client_id", requireAuth, async (c) => {
       ]),
     );
     const meta = auditRequestMeta(c);
-    c.executionCtx.waitUntil(
-      recordAudit(c.env, c.executionCtx, {
+    const base = {
+      actorId: user.id,
+      actorName: user.username,
+      resourceType: "app",
+      resourceId: appRow.id,
+      resourceName: appRow.name,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      geo: meta.geo,
+    };
+    const sharedMeta = {
+      ...authCtx,
+      client_id: clientId,
+      app_id: appRow.id,
+      scopes: priorScopes,
+      auto_authorize: priorConsent?.auto_authorize === 1,
+      ...revokeCounts,
+    };
+    const auditEvents: AuditInput[] = [
+      {
+        ...base,
         scope: "user",
         scopeId: user.id,
         action: "oauth.revoke",
-        actorId: user.id,
-        actorName: user.username,
+        metadata: sharedMeta,
+      },
+      {
+        ...base,
+        ...appOwnerAuditTarget(appRow),
+        action: "app.revoked",
+        metadata: { ...sharedMeta, user_id: user.id },
+      },
+    ];
+    c.executionCtx.waitUntil(recordAudit(c.env, c.executionCtx, auditEvents));
+  } else if (
+    revokeCounts.consent_revoked ||
+    revokeCounts.tokens_revoked > 0 ||
+    revokeCounts.codes_revoked > 0 ||
+    revokeCounts.device_codes_revoked > 0
+  ) {
+    auditRequestAction(
+      c,
+      {
+        action: "oauth.revoke",
         resourceType: "app",
-        resourceId: appRow.id,
-        resourceName: appRow.name,
-        ip: meta.ip,
-        userAgent: meta.userAgent,
-        geo: meta.geo,
-        metadata: { client_id: clientId },
-      }),
+        resourceId: clientId,
+        resourceName: clientId,
+        metadata: {
+          client_id: clientId,
+          scopes: priorScopes,
+          auto_authorize: priorConsent?.auto_authorize === 1,
+          ...revokeCounts,
+        },
+      },
+      [{ scope: "user", scopeId: user.id }],
     );
   }
 
@@ -505,11 +638,41 @@ app.patch("/consents/:clientId", requireAuth, async (c) => {
         400,
       );
     }
-    await c.env.DB.prepare(
+    const [prior, appRow] = await Promise.all([
+      c.env.DB.prepare(
+        "SELECT auto_authorize FROM oauth_consents WHERE user_id = ? AND client_id = ?",
+      )
+        .bind(user.id, clientId)
+        .first<{ auto_authorize: number }>(),
+      c.env.DB.prepare("SELECT id, name FROM oauth_apps WHERE client_id = ?")
+        .bind(clientId)
+        .first<{ id: string; name: string }>(),
+    ]);
+    const res = await c.env.DB.prepare(
       "UPDATE oauth_consents SET auto_authorize = 0 WHERE user_id = ? AND client_id = ?",
     )
       .bind(user.id, clientId)
       .run();
+    if (res.meta.changes) {
+      auditRequestAction(
+        c,
+        {
+          action: "oauth.consent.update",
+          resourceType: "app",
+          resourceId: appRow?.id ?? clientId,
+          resourceName: appRow?.name ?? clientId,
+          metadata: {
+            client_id: clientId,
+            app_id: appRow?.id ?? null,
+            auto_authorize: {
+              from: prior?.auto_authorize === 1,
+              to: false,
+            },
+          },
+        },
+        [{ scope: "user", scopeId: user.id }],
+      );
+    }
   }
 
   return c.json({ ok: true });
@@ -932,6 +1095,23 @@ app.post("/authorize", requireAuth, async (c) => {
   }
 
   if (body.action === "deny") {
+    auditRequestAction(
+      c,
+      {
+        action: "oauth.authorize.deny",
+        resourceType: "app",
+        resourceId: oauthApp.id,
+        resourceName: oauthApp.name,
+        metadata: {
+          client_id: oauthApp.client_id,
+          app_id: oauthApp.id,
+          requested_scopes: parseScopeParam(body.scope),
+          used_par: !!body.request_uri,
+          redirect_uri: body.redirect_uri,
+        },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
     const url = new URL(body.redirect_uri);
     url.searchParams.set("error", "access_denied");
     if (body.state) url.searchParams.set("state", body.state);
@@ -1028,6 +1208,24 @@ app.post("/authorize", requireAuth, async (c) => {
         grantNow,
       )
       .run();
+    auditRequestAction(
+      c,
+      {
+        action: "team.oauth.scope_grant",
+        resourceType: "app",
+        resourceId: oauthApp.id,
+        resourceName: oauthApp.name,
+        metadata: {
+          client_id: oauthApp.client_id,
+          app_id: oauthApp.id,
+          team_id: body.team_id,
+          permissions: grantedPerms,
+          scopes: boundScopes,
+          grantor_role: effective.role,
+        },
+      },
+      [{ scope: "team", scopeId: body.team_id }],
+    );
   }
 
   // Look up prior consent before inserting/updating
@@ -1176,7 +1374,13 @@ app.post("/authorize", requireAuth, async (c) => {
   // the first safe redirect URI pinned as an `equals` entry, locking it to
   // that value going forward. The guarded WHERE avoids clobbering a value a
   // concurrent authorization may have already learned.
-  if (parseRedirectUris(oauthApp.redirect_uris).length === 0) {
+  const learnedRedirectUri =
+    parseRedirectUris(oauthApp.redirect_uris).length === 0;
+  if (learnedRedirectUri) {
+    const learnActor = c.get("user");
+    const learnMeta = auditRequestMeta(c);
+    const learnAuthCtx = auditAuthContext(c);
+    const learnTarget = appOwnerAuditTarget(oauthApp);
     c.executionCtx.waitUntil(
       c.env.DB.prepare(
         "UPDATE oauth_apps SET redirect_uris = ?, updated_at = ? WHERE id = ? AND (redirect_uris IS NULL OR redirect_uris = '[]' OR redirect_uris = '')",
@@ -1187,19 +1391,42 @@ app.post("/authorize", requireAuth, async (c) => {
           oauthApp.id,
         )
         .run()
-        .then(() => {})
+        .then((res) => {
+          if (res.meta.changes) {
+            return recordAudit(c.env, c.executionCtx, {
+              ...learnTarget,
+              action: "app.update",
+              actorId: learnActor?.id ?? null,
+              actorName: learnActor?.username ?? null,
+              resourceType: "app",
+              resourceId: oauthApp.id,
+              resourceName: oauthApp.name,
+              ip: learnMeta.ip,
+              userAgent: learnMeta.userAgent,
+              geo: learnMeta.geo,
+              metadata: {
+                ...learnAuthCtx,
+                client_id: oauthApp.client_id,
+                fields: ["redirect_uris"],
+                learned_redirect_uri: body.redirect_uri,
+              },
+            });
+          }
+        })
         .catch(() => {}),
     );
   }
 
   // Now that the new auth code is safely committed, drop the prior tokens if
   // the user opted into "log back in" with matching scopes.
+  let revokedOldTokensCount = 0;
   if (shouldRevokeOldTokens) {
-    await c.env.DB.prepare(
+    const rev = await c.env.DB.prepare(
       "DELETE FROM oauth_tokens WHERE user_id = ? AND client_id = ?",
     )
       .bind(user.id, body.client_id)
       .run();
+    revokedOldTokensCount = rev.meta.changes ?? 0;
   }
 
   const url = new URL(body.redirect_uri);
@@ -1226,6 +1453,28 @@ app.post("/authorize", requireAuth, async (c) => {
     app: oauthApp,
     scopes: boundScopes,
     auto: !!isAutoAuthorized,
+    details: {
+      authorization_mode: body.authorization_mode ?? null,
+      auto_authorize_enabled:
+        autoAuthorizeFlag === 1
+          ? true
+          : autoAuthorizeFlag === 0
+            ? false
+            : priorConsentRow?.auto_authorize === 1,
+      used_par: !!body.request_uri,
+      pkce_method: body.code_challenge
+        ? (body.code_challenge_method ?? "S256")
+        : null,
+      resources: requestResources,
+      redirect_uri: body.redirect_uri,
+      redirect_uri_learned: learnedRedirectUri,
+      revoke_existing_tokens: shouldRevokeOldTokens,
+      ...(shouldRevokeOldTokens
+        ? { revoked_existing_tokens: revokedOldTokensCount }
+        : {}),
+      is_first_party: oauthApp.is_first_party === 1,
+      ...(body.team_id ? { team_id: body.team_id } : {}),
+    },
   });
 
   return c.json({ redirect: url.toString() });
@@ -1339,6 +1588,7 @@ app.post("/token", rejectRepeatedParams, async (c) => {
         code_verifier,
         codeRow.code_challenge,
         codeRow.code_challenge_method,
+        c,
       );
       if (!pkceOk)
         return c.json(
@@ -1433,6 +1683,24 @@ app.post("/token", rejectRepeatedParams, async (c) => {
         },
       );
     }
+    auditTokenIssue(c, oauthApp, user, {
+      grant_type: "authorization_code",
+      jti,
+      scopes,
+      resources,
+      token_type: dpopJkt ? "DPoP" : "Bearer",
+      dpop: !!dpopJkt,
+      client_auth_method: auth.method,
+      expires_in: atTtl,
+      issued_refresh_token: !!refreshToken,
+      issued_id_token: scopes.includes("openid"),
+      jwt_access_token: !!oauthApp.use_jwt_tokens,
+      pkce_method: codeRow.code_challenge
+        ? (codeRow.code_challenge_method ?? "S256")
+        : null,
+      amr: codeRow.amr ? (JSON.parse(codeRow.amr) as string[]) : null,
+      extra: { redirect_uri: codeRow.redirect_uri },
+    });
     return c.json(response);
   }
 
@@ -1453,14 +1721,61 @@ app.post("/token", rejectRepeatedParams, async (c) => {
     // from here, so the grant is revoked and both have to re-authorise.
     if (!tokenRow) {
       const superseded = await c.env.DB.prepare(
-        "SELECT id FROM oauth_tokens WHERE previous_refresh_token = ? OR previous_refresh_token = ?",
+        "SELECT id, user_id, client_id, scopes FROM oauth_tokens WHERE client_id = ? AND (previous_refresh_token = ? OR previous_refresh_token = ?)",
       )
-        .bind(refresh_token, refreshLookup)
-        .first<{ id: string }>();
+        .bind(clientId, refresh_token, refreshLookup)
+        .first<{
+          id: string;
+          user_id: string;
+          client_id: string;
+          scopes: string;
+        }>();
       if (superseded) {
-        await c.env.DB.prepare("DELETE FROM oauth_tokens WHERE id = ?")
+        const delRes = await c.env.DB.prepare(
+          "DELETE FROM oauth_tokens WHERE id = ?",
+        )
           .bind(superseded.id)
           .run();
+        let supScopes: string[] = [];
+        try {
+          supScopes = JSON.parse(superseded.scopes) as string[];
+        } catch {
+          supScopes = [];
+        }
+        const meta = auditRequestMeta(c);
+        const targets = dedupeAuditTargets([
+          { scope: "user", scopeId: superseded.user_id },
+          appOwnerAuditTarget(oauthApp),
+        ]);
+        c.executionCtx.waitUntil(
+          recordAudit(
+            c.env,
+            c.executionCtx,
+            targets.map((t) => ({
+              ...t,
+              action: "oauth.token.replay_detected",
+              actorId: oauthApp.id,
+              actorName: oauthApp.client_id,
+              resourceType: "oauth_token",
+              resourceId: superseded.id,
+              resourceName: oauthApp.name,
+              ip: meta.ip,
+              userAgent: meta.userAgent,
+              geo: meta.geo,
+              metadata: {
+                client_id: clientId,
+                token_client_id: superseded.client_id,
+                app_id: oauthApp.id,
+                user_id: superseded.user_id,
+                superseded_token_id: superseded.id,
+                scopes: supScopes,
+                client_auth_method: auth.method,
+                reason: "refresh_token_replay",
+                revoked_tokens: delRes.meta.changes ?? 0,
+              },
+            })),
+          ),
+        );
       }
       return c.json({ error: "invalid_grant" }, 400);
     }
@@ -1534,6 +1849,22 @@ app.post("/token", rejectRepeatedParams, async (c) => {
     // rotated first, so this one is holding a superseded value.
     if (rotated.meta.changes !== 1)
       return c.json({ error: "invalid_grant" }, 400);
+
+    auditTokenIssue(c, oauthApp, user, {
+      grant_type: "refresh_token",
+      jti: tokenRow.id,
+      scopes,
+      resources,
+      token_type: effJkt ? "DPoP" : "Bearer",
+      dpop: !!effJkt,
+      client_auth_method: auth.method,
+      expires_in: atTtl,
+      issued_refresh_token: true,
+      issued_id_token: false,
+      jwt_access_token: !!oauthApp.use_jwt_tokens,
+      amr: tokenRow.amr ? (JSON.parse(tokenRow.amr) as string[]) : null,
+      extra: { rotated_refresh_token: true },
+    });
 
     return c.json({
       access_token: newAccessToken,
@@ -1621,6 +1952,7 @@ app.post("/token", rejectRepeatedParams, async (c) => {
         code_verifier,
         dc.code_challenge,
         dc.code_challenge_method,
+        c,
       );
       if (!pkceOk)
         return c.json(
@@ -1700,6 +2032,22 @@ app.post("/token", rejectRepeatedParams, async (c) => {
         c.env.DB,
       );
     }
+    auditTokenIssue(c, oauthApp, user, {
+      grant_type: DEVICE_GRANT_TYPE,
+      jti,
+      scopes,
+      resources,
+      token_type: dpopJkt ? "DPoP" : "Bearer",
+      dpop: !!dpopJkt,
+      client_auth_method: auth.method,
+      expires_in: atTtl,
+      issued_refresh_token: !!refreshToken,
+      issued_id_token: scopes.includes("openid"),
+      jwt_access_token: !!oauthApp.use_jwt_tokens,
+      pkce_method: dc.code_challenge
+        ? (dc.code_challenge_method ?? "S256")
+        : null,
+    });
     return c.json(response);
   }
 
@@ -1857,6 +2205,24 @@ app.post("/token", rejectRepeatedParams, async (c) => {
       now,
     });
 
+    auditTokenIssue(c, oauthApp, user, {
+      grant_type: TOKEN_EXCHANGE_GRANT_TYPE,
+      jti,
+      scopes: newScopes,
+      resources,
+      token_type: dpopJkt ? "DPoP" : "Bearer",
+      dpop: !!dpopJkt,
+      client_auth_method: auth.method,
+      expires_in: atTtl,
+      issued_refresh_token: false,
+      issued_id_token: false,
+      jwt_access_token: !!oauthApp.use_jwt_tokens && !carriedSubject,
+      extra: {
+        subject_client_id: subject.clientId,
+        cross_app: subject.clientId !== clientId,
+      },
+    });
+
     return c.json({
       access_token: accessToken,
       issued_token_type: TOKEN_TYPE_ACCESS_TOKEN,
@@ -1992,6 +2358,22 @@ app.post("/token", rejectRepeatedParams, async (c) => {
       return c.json({ error: "invalid_grant" }, 400);
     }
 
+    auditTokenIssue(c, oauthApp, user, {
+      grant_type: SAML2_BEARER_GRANT_TYPE,
+      jti,
+      scopes,
+      resources: [],
+      token_type: dpopJkt ? "DPoP" : "Bearer",
+      dpop: !!dpopJkt,
+      client_auth_method: auth.method,
+      expires_in: atTtl,
+      issued_refresh_token: false,
+      issued_id_token: false,
+      jwt_access_token: false,
+      amr: grant.amr ? (JSON.parse(grant.amr) as string[]) : null,
+      extra: { assertion_id: assertionId },
+    });
+
     return c.json({
       access_token: accessToken,
       token_type: dpopJkt ? "DPoP" : "Bearer",
@@ -2088,6 +2470,35 @@ app.post("/par", rejectRepeatedParams, async (c) => {
     acr_values: params.acr_values,
   };
   const { requestUri, expiresIn } = await storePushedRequest(c.env, payload);
+  const meta = auditRequestMeta(c);
+  c.executionCtx.waitUntil(
+    recordAudit(c.env, c.executionCtx, {
+      ...appOwnerAuditTarget(oauthApp),
+      action: "oauth.par.create",
+      actorId: oauthApp.id,
+      actorName: oauthApp.client_id,
+      resourceType: "app",
+      resourceId: oauthApp.id,
+      resourceName: oauthApp.name,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      geo: meta.geo,
+      metadata: {
+        client_id: oauthApp.client_id,
+        client_auth_method: auth.method,
+        redirect_uri: redirectUri,
+        scopes: parseScopeParam(params.scope),
+        resources,
+        pkce_method: params.code_challenge
+          ? (params.code_challenge_method ?? "S256")
+          : null,
+        prompt: params.prompt ?? null,
+        max_age: payload.max_age ?? null,
+        acr_values: params.acr_values ?? null,
+        expires_in: expiresIn,
+      },
+    }),
+  );
   // RFC 9126 §2.2: 201 Created with the request_uri and its lifetime.
   return c.json({ request_uri: requestUri, expires_in: expiresIn }, 201);
 });
@@ -2188,6 +2599,32 @@ app.post("/device_authorization", rejectRepeatedParams, async (c) => {
   }
   if (!userCode) return c.json({ error: "server_error" }, 500);
 
+  const meta = auditRequestMeta(c);
+  c.executionCtx.waitUntil(
+    recordAudit(c.env, c.executionCtx, {
+      ...appOwnerAuditTarget(oauthApp),
+      action: "oauth.device.authorize_start",
+      actorId: oauthApp.id,
+      actorName: oauthApp.client_id,
+      resourceType: "app",
+      resourceId: oauthApp.id,
+      resourceName: oauthApp.name,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      geo: meta.geo,
+      metadata: {
+        client_id: oauthApp.client_id,
+        client_auth_method: auth.method,
+        scopes,
+        resources,
+        pkce_method: params.code_challenge
+          ? (params.code_challenge_method ?? "S256")
+          : null,
+        expires_in: DEVICE_CODE_TTL_SECONDS,
+      },
+    }),
+  );
+
   const verificationUri = `${c.env.APP_URL}/device`;
   return c.json({
     device_code: deviceCode,
@@ -2267,11 +2704,29 @@ app.post("/device/decision", requireAuth, async (c) => {
   if (!oauthApp) return c.json({ error: "invalid_client" }, 400);
 
   if (body.action === "deny") {
-    await c.env.DB.prepare(
+    const denied = await c.env.DB.prepare(
       "UPDATE oauth_device_codes SET status = 'denied' WHERE user_code = ? AND status = 'pending'",
     )
       .bind(userCode)
       .run();
+    if (denied.meta.changes) {
+      auditRequestAction(
+        c,
+        {
+          action: "oauth.authorize.deny",
+          resourceType: "app",
+          resourceId: oauthApp.id,
+          resourceName: oauthApp.name,
+          metadata: {
+            flow: "device",
+            client_id: oauthApp.client_id,
+            app_id: oauthApp.id,
+            requested_scopes: JSON.parse(dc.scopes) as string[],
+          },
+        },
+        [{ scope: "user", scopeId: user.id }],
+      );
+    }
     return c.json({ status: "denied" });
   }
 
@@ -2321,6 +2776,19 @@ app.post("/device/decision", requireAuth, async (c) => {
       granted_at: now,
     }).catch(() => {}),
   );
+  await recordAppAuthorization(c, {
+    user,
+    app: oauthApp,
+    scopes,
+    auto: false,
+    details: {
+      flow: "device",
+      resources: parseResources(dc.resource),
+      pkce_method: dc.code_challenge
+        ? (dc.code_challenge_method ?? "S256")
+        : null,
+    },
+  });
   return c.json({ status: "approved" });
 });
 
@@ -2553,11 +3021,12 @@ app.post("/revoke", rejectRepeatedParams, async (c) => {
   // SPA or a mobile app should revoke the token it holds, and the caller has
   // to present that token anyway. The client_id only narrows the delete to
   // that app's own grants.
-  const caller = await authenticateCallingClient(c, params);
-  if (!caller) {
-    if (c.req.header("Authorization")?.startsWith("Basic ")) challengeBasic(c);
+  const auth = await authenticateClient(c, params);
+  if (!auth.ok) {
+    if (auth.usedBasic) challengeBasic(c);
     return c.json({ error: "invalid_client" }, 401);
   }
+  const caller = auth.app;
 
   const token = params.token;
   if (token) {
@@ -2566,7 +3035,31 @@ app.post("/revoke", rejectRepeatedParams, async (c) => {
     // that look like our internal stored representation); silently
     // accept and no-op.
     if (tokenLookup) {
-      await c.env.DB.prepare(
+      const matched = await c.env.DB.prepare(
+        `SELECT id, user_id, scopes, refresh_expires_at, dpop_jkt
+           FROM oauth_tokens
+          WHERE client_id = ?
+            AND (access_token = ? OR access_token = ?
+                 OR refresh_token = ? OR refresh_token = ?
+                 OR previous_refresh_token = ? OR previous_refresh_token = ?)`,
+      )
+        .bind(
+          caller.client_id,
+          token,
+          tokenLookup,
+          token,
+          tokenLookup,
+          token,
+          tokenLookup,
+        )
+        .all<{
+          id: string;
+          user_id: string;
+          scopes: string;
+          refresh_expires_at: number | null;
+          dpop_jkt: string | null;
+        }>();
+      const del = await c.env.DB.prepare(
         `DELETE FROM oauth_tokens
           WHERE client_id = ?
             AND (access_token = ? OR access_token = ?
@@ -2583,6 +3076,48 @@ app.post("/revoke", rejectRepeatedParams, async (c) => {
           tokenLookup,
         )
         .run();
+      if (del.meta.changes && matched.results.length > 0) {
+        const meta = auditRequestMeta(c);
+        const events: AuditInput[] = [];
+        for (const row of matched.results) {
+          let parsedScopes: string[];
+          try {
+            parsedScopes = JSON.parse(row.scopes) as string[];
+          } catch {
+            parsedScopes = [];
+          }
+          const targets = dedupeAuditTargets([
+            { scope: "user", scopeId: row.user_id },
+            appOwnerAuditTarget(caller),
+          ]);
+          for (const t of targets) {
+            events.push({
+              ...t,
+              action: "oauth.token.revoke",
+              actorId: caller.id,
+              actorName: caller.client_id,
+              resourceType: "oauth_token",
+              resourceId: row.id,
+              resourceName: caller.name,
+              ip: meta.ip,
+              userAgent: meta.userAgent,
+              geo: meta.geo,
+              metadata: {
+                revoked_by: "client",
+                client_id: caller.client_id,
+                app_id: caller.id,
+                user_id: row.user_id,
+                client_auth_method: auth.method,
+                token_id: row.id,
+                scopes: parsedScopes,
+                is_persistent: row.refresh_expires_at !== null,
+                dpop_bound: !!row.dpop_jkt,
+              },
+            });
+          }
+        }
+        c.executionCtx.waitUntil(recordAudit(c.env, c.executionCtx, events));
+      }
     }
   }
   return new Response(null, { status: 200 });
@@ -2715,7 +3250,12 @@ async function handleEndSession(c: Context<AppEnv>): Promise<Response> {
 
   // End the current session (if the browser presented one), by way of its
   // SAML apps.
-  const next = await endBrowserSession(c, target);
+  const next = await endBrowserSession(c, target, {
+    trigger: "oidc_end_session",
+    client_id: hintClientId ?? clientIdHint ?? null,
+    verified_id_token_hint: fromThisSession,
+    post_logout_redirect_uri: targetAppId ? postLogoutRedirectUri : null,
+  });
   return c.redirect(next === target ? next : `${c.env.APP_URL}${next}`, 302);
 }
 
@@ -2796,6 +3336,75 @@ async function lookupAccessToken(
 app.route("/", meRoutes);
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
+
+function auditTokenIssue(
+  c: Context<AppEnv>,
+  oauthApp: OAuthAppRow,
+  user: { id: string; username: string },
+  details: {
+    grant_type: string;
+    jti: string;
+    scopes: string[];
+    resources: string[];
+    token_type: "Bearer" | "DPoP";
+    dpop: boolean;
+    client_auth_method: "none" | "client_secret" | "private_key_jwt";
+    expires_in: number;
+    issued_refresh_token: boolean;
+    issued_id_token: boolean;
+    jwt_access_token: boolean;
+    pkce_method?: string | null;
+    amr?: string[] | null;
+    extra?: Record<string, unknown>;
+  },
+): void {
+  const meta = auditRequestMeta(c);
+  const targets = dedupeAuditTargets([
+    { scope: "user", scopeId: user.id },
+    appOwnerAuditTarget(oauthApp),
+  ]);
+  const payload = {
+    grant_type: details.grant_type,
+    client_id: oauthApp.client_id,
+    app_id: oauthApp.id,
+    user_id: user.id,
+    username: user.username,
+    jti: details.jti,
+    scopes: details.scopes,
+    resources: details.resources,
+    token_type: details.token_type,
+    dpop: details.dpop,
+    client_auth_method: details.client_auth_method,
+    expires_in: details.expires_in,
+    issued_refresh_token: details.issued_refresh_token,
+    issued_id_token: details.issued_id_token,
+    jwt_access_token: details.jwt_access_token,
+    ...(details.pkce_method !== undefined
+      ? { pkce_method: details.pkce_method }
+      : {}),
+    ...(details.amr ? { amr: details.amr } : {}),
+    ...(details.extra ?? {}),
+  };
+  c.executionCtx.waitUntil(
+    recordAudit(
+      c.env,
+      c.executionCtx,
+      targets.map((t) => ({
+        ...t,
+        action: "oauth.token.issue",
+        actorId: oauthApp.id,
+        actorName: oauthApp.client_id,
+        resourceType: "app",
+        resourceId: oauthApp.id,
+        resourceName: oauthApp.name,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        geo: meta.geo,
+        metadata: payload,
+      })),
+    ),
+  );
+}
 
 async function buildClaims(
   user: UserRow,

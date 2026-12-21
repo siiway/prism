@@ -11,7 +11,7 @@ import { randomBase64url } from "../lib/crypto";
 import { matchSecondFactorCode } from "../lib/totp";
 import { sudoKvKey, isSudoActive, grantSudo } from "../lib/sudo";
 import { rateLimit } from "../middleware/rateLimit";
-import { captchaRefusal } from "../middleware/captcha";
+import { verifyCaptcha, type CaptchaAuditDetail } from "../middleware/captcha";
 import { requireAuth, optionalAuth } from "../middleware/auth";
 import { computeIsVerified } from "../lib/domainVerify";
 import {
@@ -25,12 +25,19 @@ import type {
   Variables,
 } from "../types";
 import {
+  appOwnerAuditTarget,
   authenticateClient,
   buildConsentAppSummary,
   pkceMethodInvalid,
   readOAuthBody,
   verifyAppPkce,
 } from "../lib/oauthClients";
+import {
+  auditRequestAction,
+  auditRequestMeta,
+  dedupeAuditTargets,
+  recordAudit,
+} from "../lib/audit";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
 const app = new Hono<AppEnv>();
@@ -167,6 +174,33 @@ app.post("/2fa/challenges", async (c) => {
       requireCaptchaFlag,
     )
     .run();
+
+  const meta = auditRequestMeta(c);
+  c.executionCtx.waitUntil(
+    recordAudit(c.env, c.executionCtx, {
+      ...appOwnerAuditTarget(oauthApp),
+      action: "oauth.2fa.challenge_create",
+      actorId: oauthApp.id,
+      actorName: oauthApp.client_id,
+      resourceType: "app",
+      resourceId: oauthApp.id,
+      resourceName: oauthApp.name,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      geo: meta.geo,
+      metadata: {
+        challenge_id: id,
+        client_id: clientId,
+        client_auth_method: auth.method,
+        redirect_uri,
+        action: action ?? null,
+        has_nonce: !!nonce,
+        pkce_method: code_challenge ? (code_challenge_method ?? "S256") : null,
+        require_captcha: requireCaptchaFlag === 1,
+        expires_at: expiresAt,
+      },
+    }),
+  );
 
   return c.json({
     challenge_id: id,
@@ -340,6 +374,12 @@ app.post("/2fa/authorize", requireAuth, async (c) => {
   if (challenge.consumed_at)
     return c.json({ error: "challenge_consumed" }, 400);
 
+  const oauthApp = await c.env.DB.prepare(
+    "SELECT * FROM oauth_apps WHERE client_id = ? AND is_active = 1",
+  )
+    .bind(challenge.client_id)
+    .first<OAuthAppRow>();
+
   const config = await getConfig(c.env.DB);
   const sudoTtlMinutes = Math.max(0, config.sudo_mode_ttl_minutes);
 
@@ -348,12 +388,33 @@ app.post("/2fa/authorize", requireAuth, async (c) => {
   // skip captcha on the sudo bypass path: there's no factor being checked,
   // so no anti-bot value, and forcing it would defeat the "frictionless"
   // point of sudo.
+  let captchaAudit: CaptchaAuditDetail | null = null;
   const captchaRequired =
     !body.use_sudo &&
     (config.require_captcha_for_2fa || challenge.require_captcha === 1) &&
     config.captcha_providers.some((p) => p !== "none");
   if (captchaRequired && body.decision === "approve") {
-    if (await captchaRefusal(c, body)) {
+    const cap = await verifyCaptcha(c, body);
+    captchaAudit = cap.audit;
+    if (cap.error) {
+      auditRequestAction(
+        c,
+        {
+          action: "oauth.2fa.failed",
+          resourceType: "app",
+          resourceId: oauthApp?.id ?? challenge.client_id,
+          resourceName: oauthApp?.name ?? challenge.client_id,
+          metadata: {
+            challenge_id: challenge.id,
+            client_id: challenge.client_id,
+            app_id: oauthApp?.id ?? null,
+            action: challenge.action,
+            reason: "captcha_failed",
+            captcha: cap.audit,
+          },
+        },
+        [{ scope: "user", scopeId: user.id }],
+      );
       return c.json(
         {
           error: "captcha_failed",
@@ -375,25 +436,68 @@ app.post("/2fa/authorize", requireAuth, async (c) => {
   }
 
   if (body.decision === "deny") {
+    auditRequestAction(
+      c,
+      {
+        action: "oauth.2fa.deny",
+        resourceType: "app",
+        resourceId: oauthApp?.id ?? challenge.client_id,
+        resourceName: oauthApp?.name ?? challenge.client_id,
+        metadata: {
+          challenge_id: challenge.id,
+          client_id: challenge.client_id,
+          app_id: oauthApp?.id ?? null,
+          action: challenge.action,
+        },
+      },
+      [
+        { scope: "user", scopeId: user.id },
+        ...(oauthApp ? [appOwnerAuditTarget(oauthApp)] : []),
+      ],
+    );
     const url = new URL(challenge.redirect_uri);
     url.searchParams.set("error", "access_denied");
     if (body.state) url.searchParams.set("state", body.state);
     return c.json({ redirect: url.toString() });
   }
 
-  const oauthApp = await c.env.DB.prepare(
-    "SELECT * FROM oauth_apps WHERE client_id = ? AND is_active = 1",
-  )
-    .bind(challenge.client_id)
-    .first<OAuthAppRow>();
   if (!oauthApp) return c.json({ error: "invalid_client" }, 400);
 
   let method: "totp" | "passkey" | "backup" | "sudo" | null = null;
+  let sudoGranted = false;
+
+  const audit2faFail = (reason: string) =>
+    auditRequestAction(
+      c,
+      {
+        action: "oauth.2fa.failed",
+        resourceType: "app",
+        resourceId: oauthApp.id,
+        resourceName: oauthApp.name,
+        metadata: {
+          challenge_id: challenge.id,
+          client_id: challenge.client_id,
+          app_id: oauthApp.id,
+          action: challenge.action,
+          reason,
+          attempted_method: body.use_sudo
+            ? "sudo"
+            : body.passkey_verify_token
+              ? "passkey"
+              : body.totp_code
+                ? "totp"
+                : "none",
+          ...(captchaAudit ? { captcha: captchaAudit } : {}),
+        },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
 
   // Sudo path — bypass TOTP/passkey if the user opted into sudo earlier in
   // this session for this same client. The KV record is the proof.
   if (body.use_sudo) {
     if (sudoTtlMinutes === 0) {
+      audit2faFail("sudo_disabled");
       return c.json(
         {
           error: "sudo_disabled",
@@ -412,6 +516,7 @@ app.post("/2fa/authorize", requireAuth, async (c) => {
     ) {
       method = "sudo";
     } else {
+      audit2faFail("sudo_inactive");
       return c.json(
         {
           error: "sudo_inactive",
@@ -423,6 +528,7 @@ app.post("/2fa/authorize", requireAuth, async (c) => {
     // Normal path: rate-limit and verify TOTP / passkey.
     const rl = await rateLimit(c.env.DB, `2fa-stepup:${user.id}`, 8, 300);
     if (!rl.allowed) {
+      audit2faFail("rate_limited");
       return c.json(
         {
           error: "rate_limited",
@@ -445,6 +551,7 @@ app.post("/2fa/authorize", requireAuth, async (c) => {
     }
 
     if (!method) {
+      audit2faFail("invalid_2fa");
       return c.json(
         {
           error: "invalid_2fa",
@@ -464,6 +571,7 @@ app.post("/2fa/authorize", requireAuth, async (c) => {
         challenge.client_id,
         sudoTtlMinutes,
       );
+      sudoGranted = true;
     }
   }
 
@@ -492,6 +600,28 @@ app.post("/2fa/authorize", requireAuth, async (c) => {
     )
     .run();
 
+  auditRequestAction(
+    c,
+    {
+      action: "oauth.2fa.authorize",
+      resourceType: "app",
+      resourceId: oauthApp.id,
+      resourceName: oauthApp.name,
+      metadata: {
+        challenge_id: challenge.id,
+        client_id: challenge.client_id,
+        app_id: oauthApp.id,
+        action: challenge.action,
+        method,
+        used_sudo: method === "sudo",
+        sudo_granted: sudoGranted,
+        sudo_ttl_minutes: sudoGranted ? sudoTtlMinutes : null,
+        ...(captchaAudit ? { captcha: captchaAudit } : {}),
+      },
+    },
+    [{ scope: "user", scopeId: user.id }, appOwnerAuditTarget(oauthApp)],
+  );
+
   const url = new URL(challenge.redirect_uri);
   url.searchParams.set("code", code);
   if (body.state) url.searchParams.set("state", body.state);
@@ -516,6 +646,22 @@ app.post("/2fa/sudo/revoke", requireAuth, async (c) => {
   }
 
   await c.env.KV_CACHE.delete(sudoKvKey(user.id, sessionId, body.client_id));
+  const appRow = await c.env.DB.prepare(
+    "SELECT id, name FROM oauth_apps WHERE client_id = ?",
+  )
+    .bind(body.client_id)
+    .first<{ id: string; name: string }>();
+  auditRequestAction(
+    c,
+    {
+      action: "oauth.2fa.sudo_revoke",
+      resourceType: "app",
+      resourceId: appRow?.id ?? body.client_id,
+      resourceName: appRow?.name ?? body.client_id,
+      metadata: { client_id: body.client_id, app_id: appRow?.id ?? null },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
   return c.json({ revoked: true });
 });
 
@@ -589,6 +735,7 @@ app.post("/2fa/verify", async (c) => {
       code_verifier,
       codeRow.code_challenge,
       codeRow.code_challenge_method,
+      c,
     );
     if (!pkceOk)
       return c.json(
@@ -613,6 +760,48 @@ app.post("/2fa/verify", async (c) => {
       400,
     );
   }
+
+  const verifiedUser = await c.env.DB.prepare(
+    "SELECT username FROM users WHERE id = ?",
+  )
+    .bind(codeRow.user_id)
+    .first<{ username: string }>();
+  const meta = auditRequestMeta(c);
+  const targets = dedupeAuditTargets([
+    { scope: "user", scopeId: codeRow.user_id },
+    appOwnerAuditTarget(oauthApp),
+  ]);
+  c.executionCtx.waitUntil(
+    recordAudit(
+      c.env,
+      c.executionCtx,
+      targets.map((t) => ({
+        ...t,
+        action: "oauth.2fa.verify",
+        actorId: oauthApp.id,
+        actorName: oauthApp.client_id,
+        resourceType: "app",
+        resourceId: oauthApp.id,
+        resourceName: oauthApp.name,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        geo: meta.geo,
+        metadata: {
+          client_id: codeRow.client_id,
+          app_id: oauthApp.id,
+          user_id: codeRow.user_id,
+          username: verifiedUser?.username ?? null,
+          action: codeRow.action,
+          method: codeRow.method,
+          client_auth_method: auth.method,
+          pkce_method: codeRow.code_challenge
+            ? (codeRow.code_challenge_method ?? "S256")
+            : null,
+          verified_at: codeRow.verified_at,
+        },
+      })),
+    ),
+  );
 
   return c.json({
     user_id: codeRow.user_id,

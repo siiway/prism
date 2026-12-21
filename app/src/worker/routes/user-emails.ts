@@ -17,6 +17,7 @@ import {
   sendEmail,
   verifyEmailTemplate,
 } from "../lib/email";
+import { auditRequestAction } from "../lib/audit";
 import type { UserEmailRow, Variables } from "../types";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
@@ -104,7 +105,8 @@ app.post("/me/emails", async (c) => {
 
   // Send verification email if provider is configured
   const config = await getConfig(c.env.DB);
-  if (config.email_provider !== "none") {
+  const verificationEmailSent = config.email_provider !== "none";
+  if (verificationEmailSent) {
     const verifyUrl = `${c.env.APP_URL}/api/auth/verify-email?token=${verifyToken}&alt=1`;
     const tmpl = verifyEmailTemplate(config.site_name, verifyUrl);
     c.executionCtx.waitUntil(
@@ -119,6 +121,23 @@ app.post("/me/emails", async (c) => {
       ).catch(() => {}),
     );
   }
+
+  auditRequestAction(
+    c,
+    {
+      action: "user.email.add",
+      resourceType: "user_email",
+      resourceId: id,
+      resourceName: email,
+      metadata: {
+        email_id: id,
+        email,
+        verification_email_sent: verificationEmailSent,
+        email_provider: verificationEmailSent ? config.email_provider : null,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
 
   return c.json({ id, email, verified: false, created_at: now }, 201);
 });
@@ -154,6 +173,23 @@ app.post("/me/emails/:id/resend", async (c) => {
       ...tmpl,
     },
     emailConfigFromSite(config),
+  );
+
+  auditRequestAction(
+    c,
+    {
+      action: "user.email.verification_resent",
+      resourceType: "user_email",
+      resourceId: emailRow.id,
+      resourceName: emailRow.email,
+      metadata: {
+        email_id: emailRow.id,
+        email: emailRow.email,
+        target: "alternate",
+        email_provider: config.email_provider,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
   );
 
   return c.json({ ok: true });
@@ -252,6 +288,25 @@ app.post("/me/emails/:id/set-primary", async (c) => {
       return c.json({ error: "email_taken" }, 409);
     throw err;
   }
+
+  auditRequestAction(
+    c,
+    {
+      action: "user.email.set_primary",
+      resourceType: "user_email",
+      resourceId: emailRow.id,
+      resourceName: emailRow.email,
+      metadata: {
+        email_id: emailRow.id,
+        old_email: userRow.email,
+        new_email: emailRow.email,
+        old_email_demoted: demoteOldPrimary,
+        old_email_was_synthetic: isSyntheticEmail(userRow.email),
+        new_email_verified_via: emailRow.verified_via,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
 
   return c.json({ ok: true });
 });

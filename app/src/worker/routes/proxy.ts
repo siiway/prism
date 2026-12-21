@@ -22,6 +22,7 @@ import { registerImageProxyMapping } from "../lib/proxyImage";
 import { getConfig } from "../lib/config";
 import { SvgRejectedError, decodeSvg, sanitizeSvg } from "../lib/svgSanitize";
 import { requireAuth } from "../middleware/auth";
+import { auditRequestAction } from "../lib/audit";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
 const app = new Hono<AppEnv>();
@@ -147,7 +148,29 @@ app.post("/register", requireAuth, async (c) => {
     return c.json({ error: "host_not_allowed" }, 400);
   }
   const user = c.get("user");
+  const existing = await c.env.DB.prepare(
+    "SELECT id FROM image_proxy_mappings WHERE url = ?",
+  )
+    .bind(raw)
+    .first<{ id: string }>();
   const id = await registerImageProxyMapping(c.env.DB, raw, user?.id ?? null);
+  if (!existing && user) {
+    auditRequestAction(
+      c,
+      {
+        action: "proxy.image.register",
+        resourceType: "image_proxy",
+        resourceId: id,
+        resourceName: parsed.hostname,
+        metadata: {
+          mapping_id: id,
+          host: parsed.hostname,
+          url: raw,
+        },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
+  }
   return c.json({ id });
 });
 

@@ -26,24 +26,32 @@ export type { GeetestOutput };
 
 const GEETEST_VALIDATE_URL = "https://gcaptcha4.geetest.com/validate";
 
+export interface GeetestVerifyDetail {
+  ok: boolean;
+  failedOpen: boolean;
+  lotNumber?: string;
+  genTime?: string;
+  reason?: string;
+  status?: number;
+}
+
 /**
- * Verify a GeeTest v4 submission. `captchaId` is the public id, `captchaKey`
- * the private HMAC key. `failOpen` decides the outcome when GeeTest cannot be
- * reached or returns a non-success verdict due to its own failover.
+ * Verify a GeeTest v4 submission and return detailed verification metadata
+ * (never secrets) for audit logging.
  */
-export async function verifyGeetest(
+export async function verifyGeetestDetailed(
   output: GeetestOutput,
   captchaId: string,
   captchaKey: string,
   failOpen: boolean,
-): Promise<boolean> {
+): Promise<GeetestVerifyDetail> {
   const { lot_number, captcha_output, pass_token, gen_time } = output;
   if (!lot_number || !captcha_output || !pass_token || !gen_time) {
     // Structurally invalid or missing output is ALWAYS rejected — fail-open
     // covers a GeeTest outage, not a client that simply sent nothing. Accepting
     // an empty `geetest` object here would let anyone bypass the captcha
     // whenever the operator enabled fail-open.
-    return false;
+    return { ok: false, failedOpen: false, reason: "missing_fields" };
   }
 
   let signToken: string;
@@ -52,7 +60,13 @@ export async function verifyGeetest(
   } catch {
     // A signing failure is a server-side error (e.g. a bad key), not a GeeTest
     // outage. Reject rather than fail open.
-    return false;
+    return {
+      ok: false,
+      failedOpen: false,
+      lotNumber: lot_number,
+      genTime: gen_time,
+      reason: "sign_error",
+    };
   }
 
   const body = new URLSearchParams({
@@ -72,11 +86,53 @@ export async function verifyGeetest(
     });
     // A non-2xx from GeeTest is an outage/failover situation, not a user
     // failure — apply the configured posture.
-    if (!res.ok) return failOpen;
+    if (!res.ok) {
+      return {
+        ok: failOpen,
+        failedOpen: failOpen,
+        lotNumber: lot_number,
+        genTime: gen_time,
+        status: res.status,
+        reason: failOpen ? "upstream_error_fail_open" : "upstream_error",
+      };
+    }
     const data = (await res.json()) as { result?: string; reason?: string };
-    return data.result === "success";
+    return {
+      ok: data.result === "success",
+      failedOpen: false,
+      lotNumber: lot_number,
+      genTime: gen_time,
+      status: res.status,
+      reason: data.reason || data.result || undefined,
+    };
   } catch {
     // Network failure reaching GeeTest — outage posture.
-    return failOpen;
+    return {
+      ok: failOpen,
+      failedOpen: failOpen,
+      lotNumber: lot_number,
+      genTime: gen_time,
+      reason: failOpen ? "network_error_fail_open" : "network_error",
+    };
   }
+}
+
+/**
+ * Verify a GeeTest v4 submission. `captchaId` is the public id, `captchaKey`
+ * the private HMAC key. `failOpen` decides the outcome when GeeTest cannot be
+ * reached or returns a non-success verdict due to its own failover.
+ */
+export async function verifyGeetest(
+  output: GeetestOutput,
+  captchaId: string,
+  captchaKey: string,
+  failOpen: boolean,
+): Promise<boolean> {
+  const detail = await verifyGeetestDetailed(
+    output,
+    captchaId,
+    captchaKey,
+    failOpen,
+  );
+  return detail.ok;
 }

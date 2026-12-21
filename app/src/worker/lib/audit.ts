@@ -94,7 +94,7 @@ export async function recordAudit(
   env: Env,
   ctx: WaitUntilCtx,
   inputs: AuditInput | AuditInput[],
-  opts: { awaitDelivery?: boolean } = {},
+  opts: { awaitDelivery?: boolean; skipWebhooks?: boolean } = {},
 ): Promise<void> {
   const list = Array.isArray(inputs) ? inputs : [inputs];
   const now = Math.floor(Date.now() / 1000);
@@ -127,15 +127,17 @@ export async function recordAudit(
         )
         .run();
 
-      const delivery = deliverAuditWebhooks(env, {
-        ...input,
-        ip: redactedIp,
-        metadata: redactedMetadata,
-        id,
-        created_at: now,
-      }).catch(() => {});
-      if (opts.awaitDelivery) await delivery;
-      else ctx.waitUntil(delivery);
+      if (!opts.skipWebhooks) {
+        const delivery = deliverAuditWebhooks(env, {
+          ...input,
+          ip: redactedIp,
+          metadata: redactedMetadata,
+          id,
+          created_at: now,
+        }).catch(() => {});
+        if (opts.awaitDelivery) await delivery;
+        else ctx.waitUntil(delivery);
+      }
     }
   } catch {
     // swallow — auditing must never break the observed request
@@ -170,17 +172,23 @@ export async function recordAccountDeletion(
     /** Who performed it: the user themselves, an admin, or the reaper. */
     actorId?: string | null;
     actorName?: string | null;
-    /** `self`, `admin`, or `team_dissolved`. */
-    cause: "self" | "admin" | "team_dissolved";
+    /** `self`, `admin`, `team_dissolved`, or `pending_expired`. */
+    cause: "self" | "admin" | "team_dissolved" | "pending_expired";
     ip?: string | null;
     userAgent?: string | null;
+    geo?: string | null;
     /** Memberships read before the row was deleted. Callers that must delete
      *  first — because the delete is conditional and may not happen — read
      *  them up front and pass them here. */
     teamIds?: string[];
+    /** Additional team scopes to notify (e.g. `origin_team_id` for a pending
+     *  restricted account that never completed joining `team_members`). */
+    extraTeamIds?: string[];
+    /** Extra structured details merged alongside `cause`. */
+    metadata?: Record<string, unknown>;
   },
 ): Promise<void> {
-  let teamIds: string[] = opts.teamIds ?? [];
+  let teamIds: string[] = opts.teamIds ? [...opts.teamIds] : [];
   if (!opts.teamIds) {
     try {
       const { results } = await env.DB.prepare(
@@ -193,6 +201,15 @@ export async function recordAccountDeletion(
       // A failed lookup must not block the deletion it is describing.
     }
   }
+  if (opts.extraTeamIds?.length) {
+    const seen = new Set(teamIds);
+    for (const id of opts.extraTeamIds) {
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        teamIds.push(id);
+      }
+    }
+  }
 
   const base = {
     actorId: opts.actorId ?? null,
@@ -202,8 +219,16 @@ export async function recordAccountDeletion(
     resourceName: `@${user.username}`,
     ip: opts.ip ?? null,
     userAgent: opts.userAgent ?? null,
-    metadata: { cause: opts.cause },
+    geo: opts.geo ?? null,
   };
+
+  // Full details (email, role, origin_team_id, etc.) stay on platform scope;
+  // team logs only receive team-safe deletion info so a member's private email
+  // or platform role never leaks to team owners/webhooks.
+  const originTeamId =
+    typeof opts.metadata?.origin_team_id === "string"
+      ? opts.metadata.origin_team_id
+      : null;
 
   const inputs: AuditInput[] = [
     {
@@ -211,12 +236,17 @@ export async function recordAccountDeletion(
       scopeId: null,
       action: "user.account.deleted",
       ...base,
+      metadata: { ...(opts.metadata ?? {}), cause: opts.cause },
     },
     ...teamIds.map((teamId) => ({
       scope: "team" as const,
       scopeId: teamId,
       action: "team.member.account_deleted",
       ...base,
+      metadata: {
+        cause: opts.cause,
+        ...(originTeamId === teamId ? { origin_team_id: teamId } : {}),
+      },
     })),
   ];
 
@@ -245,9 +275,71 @@ export interface AuditTarget {
 
 export const PLATFORM_AUDIT: AuditTarget = { scope: "platform", scopeId: null };
 
+/** Deduplicate audit targets by `(scope, scopeId)` while preserving order. */
+export function dedupeAuditTargets(targets: AuditTarget[]): AuditTarget[] {
+  const seen = new Set<string>();
+  const out: AuditTarget[] = [];
+  for (const t of targets) {
+    const key = `${t.scope}:${t.scopeId ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(t);
+  }
+  return out;
+}
+
+/** Describe how the current request authenticated (session, PAT, or app-self)
+ *  so audit entries distinguish browser actions from API tokens. */
+export function auditAuthContext(
+  c: Context<{ Bindings: Env; Variables: Variables }>,
+): Record<string, unknown> {
+  if (c.get("patAuth")) {
+    return {
+      auth_via: "pat",
+      ...(c.get("patId") ? { pat_id: c.get("patId") } : {}),
+      ...(c.get("patName") ? { pat_name: c.get("patName") } : {}),
+    };
+  }
+  const appSelf = c.get("appSelfAuth");
+  if (appSelf) {
+    return {
+      auth_via: "app_self",
+      actor_app_id: appSelf.appId,
+      actor_client_id: appSelf.clientId,
+    };
+  }
+  const sessionId = c.get("sessionId");
+  if (sessionId) {
+    return { auth_via: "session", session_id: sessionId };
+  }
+  return {};
+}
+
+/** Compute `{ fields, changes }` between two snapshots for a fixed key list,
+ *  omitting keys whose value did not actually change. */
+export function diffFields(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  keys: readonly string[],
+): {
+  fields: string[];
+  changes: Record<string, { from: unknown; to: unknown }>;
+} {
+  const fields: string[] = [];
+  const changes: Record<string, { from: unknown; to: unknown }> = {};
+  for (const key of keys) {
+    const fromVal = before[key] ?? null;
+    const toVal = after[key] ?? null;
+    if (JSON.stringify(fromVal) === JSON.stringify(toVal)) continue;
+    fields.push(key);
+    changes[key] = { from: fromVal, to: toVal };
+  }
+  return { fields, changes };
+}
+
 /** Record, in the background, an action the signed-in user took in this
- *  request: actor and request metadata (IP, user agent, geo) are filled in,
- *  and the same entry is written once per target scope. */
+ *  request: actor, auth provenance, and request metadata (IP, user agent, geo)
+ *  are filled in, and the same entry is written once per target scope. */
 export function auditRequestAction(
   c: Context<{ Bindings: Env; Variables: Variables }>,
   entry: Pick<
@@ -257,20 +349,32 @@ export function auditRequestAction(
   targets: AuditTarget[] = [PLATFORM_AUDIT],
 ): void {
   const actor = c.get("user");
+  const appSelf = c.get("appSelfAuth");
   const meta = auditRequestMeta(c);
+  const authCtx = auditAuthContext(c);
+  const mergedMetadata =
+    entry.metadata &&
+    typeof entry.metadata === "object" &&
+    !Array.isArray(entry.metadata)
+      ? { ...authCtx, ...(entry.metadata as Record<string, unknown>) }
+      : entry.metadata === undefined
+        ? authCtx
+        : { ...authCtx, value: entry.metadata };
   const base = {
     ...entry,
-    actorId: actor.id,
-    actorName: actor.username,
+    metadata: mergedMetadata,
+    actorId: actor?.id ?? appSelf?.appId ?? null,
+    actorName: actor?.username ?? appSelf?.clientId ?? null,
     ip: meta.ip ?? getIp(c),
     userAgent: meta.userAgent,
     geo: meta.geo,
   };
+  const uniqueTargets = dedupeAuditTargets(targets);
   c.executionCtx.waitUntil(
     recordAudit(
       c.env,
       c.executionCtx,
-      targets.map((t) => ({ ...base, ...t })),
+      uniqueTargets.map((t) => ({ ...base, ...t })),
     ),
   );
 }
@@ -297,19 +401,40 @@ const DISCORD_AVATAR_URL =
 // UI truncates further based on the viewer's available width.
 const MAX_STORED_BODY = 512;
 
-interface DeliveryOutcome {
+export interface AuditDeliveryOutcome {
   success: boolean;
   status: number | null;
   body: string;
 }
 
-/** Convert a glob-style event filter (supporting `*` / `?`) to a RegExp. */
-function globToRegExp(pattern: string): RegExp {
-  const escaped = pattern
-    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*/g, ".*")
-    .replace(/\?/g, ".");
-  return new RegExp(`^${escaped}$`);
+type DeliveryOutcome = AuditDeliveryOutcome;
+
+/** Linear-time iterative glob matcher supporting `*` and `?` without RegExp
+ *  backtracking (immune to ReDoS). */
+export function matchGlob(pattern: string, text: string): boolean {
+  let pi = 0;
+  let ti = 0;
+  let starIdx = -1;
+  let matchIdx = 0;
+  while (ti < text.length) {
+    if (
+      pi < pattern.length &&
+      (pattern[pi] === "?" || pattern[pi] === text[ti])
+    ) {
+      pi++;
+      ti++;
+    } else if (pi < pattern.length && pattern[pi] === "*") {
+      starIdx = pi++;
+      matchIdx = ti;
+    } else if (starIdx !== -1) {
+      pi = starIdx + 1;
+      ti = ++matchIdx;
+    } else {
+      return false;
+    }
+  }
+  while (pi < pattern.length && pattern[pi] === "*") pi++;
+  return pi === pattern.length;
 }
 
 /**
@@ -321,11 +446,7 @@ function matchesEventPattern(patterns: string[], action: string): boolean {
   return patterns.some((p) => {
     if (p === "*" || p === action) return true;
     if (!p.includes("*") && !p.includes("?")) return false;
-    try {
-      return globToRegExp(p).test(action);
-    } catch {
-      return false;
-    }
+    return matchGlob(p, action);
   });
 }
 
@@ -395,31 +516,138 @@ async function deliverAuditWebhooks(
   );
 
   await Promise.all(
-    matching.map(async (wh) => {
-      let config: Record<string, unknown>;
-      try {
-        const decrypted = (await decryptSecret(env, wh.config)) ?? wh.config;
-        config = JSON.parse(decrypted) as Record<string, unknown>;
-      } catch {
-        return;
-      }
-      let outcome: DeliveryOutcome;
-      try {
-        if (wh.kind === "discord")
-          outcome = await deliverDiscord(env, config, outboundEvent, siteName);
-        else if (wh.kind === "telegram")
-          outcome = await deliverTelegram(env, config, outboundEvent, siteName);
-        else outcome = await deliverGeneral(env, config, outboundEvent);
-      } catch (err) {
-        outcome = {
-          success: false,
-          status: null,
-          body: err instanceof Error ? err.message : String(err),
-        };
-      }
-      await recordDelivery(env, wh.id, outcome);
-    }),
+    matching.map((wh) =>
+      deliverSingleWebhook(env, wh, outboundEvent, siteName),
+    ),
   );
+}
+
+/** Compact `"City, Region, Country"` string from a stored Cloudflare geo JSON
+ *  snapshot (deduplicating repeated parts such as city-states). */
+function formatAuditLocation(geo: string | null | undefined): string {
+  if (!geo) return "";
+  try {
+    const parsed = JSON.parse(geo) as {
+      city?: string | null;
+      region?: string | null;
+      country?: string | null;
+    };
+    if (!parsed || typeof parsed !== "object") return "";
+    const parts = [parsed.city, parsed.region, parsed.country].filter(
+      (p): p is string => typeof p === "string" && p.trim().length > 0,
+    );
+    const seen = new Set<string>();
+    return parts
+      .filter((p) => {
+        const key = p.toLowerCase();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .join(", ");
+  } catch {
+    return "";
+  }
+}
+
+function metadataRecord(metadata: unknown): Record<string, unknown> | null {
+  return metadata && typeof metadata === "object" && !Array.isArray(metadata)
+    ? (metadata as Record<string, unknown>)
+    : null;
+}
+
+/** Compact non-secret context line for Discord / Telegram embeds. */
+function summarizeAuditContext(metadata: unknown): {
+  via: string;
+  details: string;
+} {
+  const m = metadataRecord(metadata);
+  if (!m) return { via: "", details: "" };
+
+  const viaParts: string[] = [];
+  if (typeof m.auth_via === "string" && m.auth_via) {
+    viaParts.push(m.auth_via);
+  }
+  if (m.site_admin === true) {
+    viaParts.push("site_admin");
+  }
+
+  const detailParts: string[] = [];
+  if (typeof m.method === "string" && m.method) {
+    detailParts.push(`method=${m.method}`);
+  }
+  if (typeof m.reason === "string" && m.reason) {
+    detailParts.push(`reason=${m.reason}`);
+  }
+  if (typeof m.cause === "string" && m.cause) {
+    detailParts.push(`cause=${m.cause}`);
+  }
+  if (typeof m.format === "string" && m.format) {
+    const count = typeof m.count === "number" ? ` (${m.count})` : "";
+    detailParts.push(`format=${m.format}${count}`);
+  }
+  const captcha = metadataRecord(m.captcha);
+  if (captcha && typeof captcha.provider === "string") {
+    const status =
+      captcha.passed === false
+        ? "failed"
+        : captcha.enabled === false
+          ? "disabled"
+          : "ok";
+    detailParts.push(`captcha=${captcha.provider}:${status}`);
+  }
+  const rawFields = Array.isArray(m.changed_fields)
+    ? m.changed_fields
+    : Array.isArray(m.fields)
+      ? m.fields
+      : metadataRecord(m.changes)
+        ? Object.keys(metadataRecord(m.changes)!)
+        : null;
+  if (rawFields && rawFields.length > 0) {
+    const names = rawFields
+      .filter((f): f is string => typeof f === "string")
+      .slice(0, 6);
+    if (names.length > 0) {
+      const suffix = rawFields.length > names.length ? ", …" : "";
+      detailParts.push(`fields=${names.join(", ")}${suffix}`);
+    }
+  }
+
+  return {
+    via: viaParts.join(" · "),
+    details: detailParts.join(" · ").slice(0, 240),
+  };
+}
+
+function discordEmbedColor(action: string, metadata: unknown): number {
+  if (action === "webhook.test") {
+    return 0x57f287; // green — explicit connectivity test
+  }
+  if (
+    action === "admin.reset.confirm" ||
+    /(?:^|\.)(failed|deny|error|replay_detected|delete_failed|change_failed|verify_failed|reverify_failed|add_failed|remove_failed|backup_codes_failed|refresh_failed)$/.test(
+      action,
+    )
+  ) {
+    return 0xed4245; // red — failure / security alert
+  }
+  const m = metadataRecord(metadata);
+  if (
+    m?.site_admin === true ||
+    /(?:^|\.)(delete|deleted|remove|removed|revoke|revoked|terminate|dissolve|reset|unverify|unpublish|2fa_reset|password_set|transfer)/.test(
+      action,
+    )
+  ) {
+    return 0xfaa61a; // amber — destructive / revocation / admin override
+  }
+  if (
+    /(?:^|\.)(create|register|verify|verified|enable|publish|add|init|authorized|test)$/.test(
+      action,
+    )
+  ) {
+    return 0x57f287; // green — creation / verification / test
+  }
+  return 0x5865f2; // blurple — default
 }
 
 function eventSummary(event: DeliveredEvent): string {
@@ -442,6 +670,8 @@ function auditPlaceholders(event: DeliveredEvent): Record<string, string> {
     resource_id: event.resourceId ?? "",
     resource_name: event.resourceName ?? "",
     ip: event.ip ?? "",
+    ip_geo: event.geo ?? "",
+    location: formatAuditLocation(event.geo),
     user_agent: event.userAgent ?? "",
     timestamp: String(event.created_at),
     metadata: JSON.stringify(event.metadata ?? {}),
@@ -455,6 +685,65 @@ function interpolate(template: string, values: Record<string, string>): string {
   );
 }
 
+async function deliverSingleWebhook(
+  env: Env,
+  wh: Pick<AuditWebhookRow, "id" | "kind" | "config">,
+  outboundEvent: DeliveredEvent,
+  siteName: string,
+): Promise<DeliveryOutcome> {
+  let config: Record<string, unknown>;
+  try {
+    const decrypted = (await decryptSecret(env, wh.config)) ?? wh.config;
+    config = JSON.parse(decrypted) as Record<string, unknown>;
+  } catch {
+    return { success: false, status: null, body: "invalid webhook config" };
+  }
+  let outcome: DeliveryOutcome;
+  try {
+    if (wh.kind === "discord")
+      outcome = await deliverDiscord(env, config, outboundEvent, siteName);
+    else if (wh.kind === "telegram")
+      outcome = await deliverTelegram(env, config, outboundEvent, siteName);
+    else outcome = await deliverGeneral(env, config, outboundEvent);
+  } catch (err) {
+    // Scrub URLs / bot tokens so encrypted webhook credentials can never be
+    // echoed back into plaintext `last_delivery_body`.
+    const raw = err instanceof Error ? err.message : String(err);
+    const sanitized = raw
+      .replace(/https?:\/\/\S+/gi, "[redacted-url]")
+      .replace(/bot\d+:[A-Za-z0-9_-]+/g, "bot[redacted]")
+      .slice(0, MAX_STORED_BODY);
+    outcome = {
+      success: false,
+      status: null,
+      body: sanitized || "request failed",
+    };
+  }
+  await recordDelivery(env, wh.id, outcome);
+  return outcome;
+}
+
+/** Deliver a test event directly to a single webhook (bypassing its event
+ *  filter and active flag so owners can verify credentials before enabling). */
+export async function testAuditWebhook(
+  env: Env,
+  wh: Pick<AuditWebhookRow, "id" | "kind" | "config">,
+  input: AuditInput,
+): Promise<AuditDeliveryOutcome> {
+  const now = Math.floor(Date.now() / 1000);
+  const outboundEvent: DeliveredEvent = {
+    ...input,
+    ip: redactIp(input.ip),
+    metadata: normalizeAuditMetadata(input.metadata),
+    id: randomId(),
+    created_at: now,
+  };
+  const siteName = await getConfigValue(env.DB, "site_name").catch(
+    () => "Prism",
+  );
+  return deliverSingleWebhook(env, wh, outboundEvent, siteName);
+}
+
 async function deliverDiscord(
   env: Env,
   config: Record<string, unknown>,
@@ -464,6 +753,8 @@ async function deliverDiscord(
   const url = String(config.webhook_url ?? "");
   if (validateOutboundUrl(url) !== null)
     return { success: false, status: null, body: "invalid webhook_url" };
+  const location = formatAuditLocation(event.geo);
+  const { via, details } = summarizeAuditContext(event.metadata);
   const fields = [
     { name: "Action", value: event.action, inline: true },
     event.actorName
@@ -473,6 +764,9 @@ async function deliverDiscord(
       ? { name: "Resource", value: event.resourceName, inline: true }
       : null,
     event.ip ? { name: "IP", value: event.ip, inline: true } : null,
+    location ? { name: "Location", value: location, inline: true } : null,
+    via ? { name: "Via", value: via, inline: true } : null,
+    details ? { name: "Details", value: details, inline: false } : null,
   ].filter(Boolean);
   // Discord rejects empty or over-80-character usernames and any containing
   // "discord" or "clyde"; leave it unset then so the webhook's own name shows.
@@ -485,7 +779,7 @@ async function deliverDiscord(
       {
         title: `${siteName} audit event`,
         description: eventSummary(event),
-        color: 0x5865f2,
+        color: discordEmbedColor(event.action, event.metadata),
         fields,
         timestamp: new Date(event.created_at * 1000).toISOString(),
       },
@@ -515,6 +809,10 @@ async function deliverTelegram(
   const threadId = config.thread_id ? String(config.thread_id) : "";
   if (!token || !chatId)
     return { success: false, status: null, body: "missing bot_token/chat_id" };
+  if (!/^\d+:[A-Za-z0-9_-]+$/.test(token))
+    return { success: false, status: null, body: "invalid bot_token" };
+  const location = formatAuditLocation(event.geo);
+  const { via, details } = summarizeAuditContext(event.metadata);
   const lines = [
     `<b>${escapeHtml(siteName)} audit event</b>`,
     `<b>Action:</b> ${escapeHtml(event.action)}`,
@@ -523,6 +821,9 @@ async function deliverTelegram(
       ? `<b>Resource:</b> ${escapeHtml(event.resourceName)}`
       : "",
     event.ip ? `<b>IP:</b> ${escapeHtml(event.ip)}` : "",
+    location ? `<b>Location:</b> ${escapeHtml(location)}` : "",
+    via ? `<b>Via:</b> ${escapeHtml(via)}` : "",
+    details ? `<b>Details:</b> ${escapeHtml(details)}` : "",
   ].filter(Boolean);
   const payload: Record<string, unknown> = {
     chat_id: chatId,
@@ -534,6 +835,7 @@ async function deliverTelegram(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    redirect: "manual",
     signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS),
   });
   return summarizeResponse(res);
@@ -567,9 +869,9 @@ async function deliverGeneral(
 }
 
 /** Platform audit entry for a site-admin action, stamped `site_admin: true`
- *  (and also written to the team's own log when the resource is a team), so
- *  it lands in the Transparent Platform Control log and fans out to platform
- *  webhooks. */
+ *  (and also written to the team's own log when the resource is a team, plus
+ *  any extra scopes such as an affected user or app owner), so it lands in
+ *  Transparent Platform Control and every affected scope's audit log. */
 export function auditAdmin(
   c: Context<{ Bindings: Env; Variables: Variables }>,
   action: string,
@@ -577,8 +879,9 @@ export function auditAdmin(
   resourceId: string | null,
   metadata: unknown,
   resourceName: string | null = null,
+  extraTargets: AuditTarget[] = [],
 ): void {
-  const targets: AuditTarget[] = [PLATFORM_AUDIT];
+  const targets: AuditTarget[] = [PLATFORM_AUDIT, ...extraTargets];
   if (resourceType === "team" && resourceId) {
     targets.push({ scope: "team", scopeId: resourceId });
   }

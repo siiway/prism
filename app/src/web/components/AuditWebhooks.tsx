@@ -19,6 +19,7 @@ import {
   MessageBar,
   Option,
   Spinner,
+  Switch,
   Text,
   Textarea,
   Tooltip,
@@ -32,8 +33,10 @@ import {
   DeleteRegular,
   DismissCircleFilled,
   EditRegular,
+  SearchRegular,
+  SendRegular,
 } from "@fluentui/react-icons";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
@@ -102,11 +105,22 @@ const useStyles = makeStyles({
   root: { display: "flex", flexDirection: "column", gap: "16px" },
   events: { overflowWrap: "anywhere" },
   form: { display: "flex", flexDirection: "column", gap: "12px" },
+  eventPickerWrap: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "10px",
+  },
+  eventPickerControls: {
+    display: "flex",
+    alignItems: "center",
+    gap: "8px",
+  },
+  eventPickerSearch: { flex: 1 },
   eventPicker: {
     display: "flex",
     flexDirection: "column",
     gap: "6px",
-    maxHeight: "50vh",
+    maxHeight: "48vh",
     overflowY: "auto",
     paddingRight: "8px",
   },
@@ -115,6 +129,11 @@ const useStyles = makeStyles({
     display: "flex",
     flexDirection: "column",
     paddingLeft: "24px",
+  },
+  eventPickerEmpty: {
+    padding: "16px 0",
+    textAlign: "center",
+    color: tokens.colorNeutralForeground3,
   },
   lastPush: {
     display: "flex",
@@ -222,9 +241,11 @@ export function AuditWebhooks({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [form, setForm] = useState<FormState>(emptyForm());
   const [saving, setSaving] = useState(false);
+  const [testingIds, setTestingIds] = useState<Set<string>>(() => new Set());
 
   // Event picker popup state.
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerSearch, setPickerSearch] = useState("");
   const [selection, setSelection] = useState<EventSelection>({
     all: false,
     leaves: new Set(),
@@ -258,9 +279,27 @@ export function AuditWebhooks({
       return;
     }
     setEventError(null);
+    setPickerSearch("");
     setSelection(res.selection);
     setPickerOpen(true);
   };
+
+  const filteredCatalog = useMemo(() => {
+    const catalog = AUDIT_EVENT_CATALOG[scopeKey];
+    const needle = pickerSearch.trim().toLowerCase();
+    const out: Array<{ type: string; events: string[] }> = [];
+    for (const [type, events] of Object.entries(catalog)) {
+      if (!needle || type.toLowerCase().includes(needle)) {
+        out.push({ type, events });
+        continue;
+      }
+      const matched = events.filter((e) =>
+        `${type}.${e}`.toLowerCase().includes(needle),
+      );
+      if (matched.length > 0) out.push({ type, events: matched });
+    }
+    return out;
+  }, [scopeKey, pickerSearch]);
 
   const applyPicker = () => {
     setForm((f) => ({ ...f, events: selectionToString(selection, scopeKey) }));
@@ -270,10 +309,15 @@ export function AuditWebhooks({
   const toggleAll = (checked: boolean) =>
     setSelection((s) => ({ ...s, all: checked }));
 
-  const toggleType = (type: string, checked: boolean) =>
+  const toggleType = (
+    type: string,
+    checked: boolean,
+    subset?: readonly string[],
+  ) =>
     setSelection((s) => {
       const leaves = new Set(s.leaves);
-      for (const e of AUDIT_EVENT_CATALOG[scopeKey][type]) {
+      const targets = subset ?? AUDIT_EVENT_CATALOG[scopeKey][type];
+      for (const e of targets) {
         const key = `${type}.${e}`;
         if (checked) leaves.add(key);
         else leaves.delete(key);
@@ -349,7 +393,10 @@ export function AuditWebhooks({
       const input = buildInput();
       if (form.id) await api.updateAuditWebhook(base, form.id, input);
       else await api.createAuditWebhook(base, input);
-      await qc.invalidateQueries({ queryKey: ["audit-webhooks", base] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["audit-webhooks", base] }),
+        qc.invalidateQueries({ queryKey: ["audit-events", base] }),
+      ]);
       setDialogOpen(false);
       showMsg("success", t("audit.webhookSaved"));
     } catch (err) {
@@ -367,9 +414,44 @@ export function AuditWebhooks({
   const handleDelete = async (id: string) => {
     try {
       await api.deleteAuditWebhook(base, id);
-      await qc.invalidateQueries({ queryKey: ["audit-webhooks", base] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["audit-webhooks", base] }),
+        qc.invalidateQueries({ queryKey: ["audit-events", base] }),
+      ]);
     } catch (err) {
       showMsg("error", apiErrorText(err, t("audit.webhookDeleteFailed")));
+    }
+  };
+
+  const handleTest = async (id: string) => {
+    setTestingIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+    try {
+      const res = await api.testAuditWebhook(base, id);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["audit-webhooks", base] }),
+        qc.invalidateQueries({ queryKey: ["audit-events", base] }),
+      ]);
+      const status =
+        res.delivery.status != null
+          ? String(res.delivery.status)
+          : t("audit.deliveryNoStatus");
+      if (res.delivery.success) {
+        showMsg("success", t("audit.webhookTestOk", { status }));
+      } else {
+        showMsg("error", t("audit.webhookTestFailed", { status }));
+      }
+    } catch (err) {
+      showMsg("error", apiErrorText(err, t("audit.webhookTestError")));
+    } finally {
+      setTestingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   };
 
@@ -475,6 +557,21 @@ export function AuditWebhooks({
                 </>
               }
             >
+              <Tooltip content={t("audit.webhookTest")} relationship="label">
+                <Button
+                  size="small"
+                  appearance="subtle"
+                  disabled={testingIds.has(wh.id)}
+                  icon={
+                    testingIds.has(wh.id) ? (
+                      <Spinner size="tiny" />
+                    ) : (
+                      <SendRegular />
+                    )
+                  }
+                  onClick={() => void handleTest(wh.id)}
+                />
+              </Tooltip>
               <Tooltip content={t("common.edit")} relationship="label">
                 <Button
                   size="small"
@@ -667,6 +764,13 @@ export function AuditWebhooks({
                     {eventError}
                   </Text>
                 )}
+                <Switch
+                  label={t("audit.webhookActive")}
+                  checked={form.is_active}
+                  onChange={(_, d) =>
+                    setForm((f) => ({ ...f, is_active: d.checked }))
+                  }
+                />
               </div>
             </DialogContent>
             <DialogActions>
@@ -690,54 +794,104 @@ export function AuditWebhooks({
           <DialogBody>
             <DialogTitle>{t("audit.pickEventsTitle")}</DialogTitle>
             <DialogContent>
-              <div className={styles.eventPicker}>
-                <Checkbox
-                  label={t("audit.allEvents")}
-                  checked={selection.all}
-                  onChange={(_, d) => toggleAll(!!d.checked)}
-                />
-                {Object.keys(AUDIT_EVENT_CATALOG[scopeKey]).map((type) => {
-                  const full = isTypeFullySelected(selection, type, scopeKey);
-                  const partial = isTypePartiallySelected(
-                    selection,
-                    type,
-                    scopeKey,
-                  );
-                  return (
-                    <div key={type} className={styles.eventType}>
-                      <Checkbox
-                        label={type}
-                        disabled={selection.all}
-                        checked={
-                          selection.all
-                            ? true
-                            : full
-                              ? true
-                              : partial
-                                ? "mixed"
-                                : false
-                        }
-                        onChange={(_, d) => toggleType(type, !!d.checked)}
-                      />
-                      <div className={styles.eventLeaves}>
-                        {AUDIT_EVENT_CATALOG[scopeKey][type].map((e) => {
-                          const key = `${type}.${e}`;
-                          return (
-                            <Checkbox
-                              key={key}
-                              label={e}
-                              disabled={selection.all}
-                              checked={
-                                selection.all ? true : selection.leaves.has(key)
-                              }
-                              onChange={(_, d) => toggleLeaf(key, !!d.checked)}
-                            />
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
+              <div className={styles.eventPickerWrap}>
+                <div className={styles.eventPickerControls}>
+                  <Input
+                    size="small"
+                    className={styles.eventPickerSearch}
+                    aria-label={t("audit.searchEventsPlaceholder")}
+                    contentBefore={<SearchRegular />}
+                    placeholder={t("audit.searchEventsPlaceholder")}
+                    value={pickerSearch}
+                    onChange={(e) => setPickerSearch(e.target.value)}
+                  />
+                  <Button
+                    size="small"
+                    appearance="subtle"
+                    disabled={!selection.all && selection.leaves.size === 0}
+                    onClick={() =>
+                      setSelection({ all: false, leaves: new Set() })
+                    }
+                  >
+                    {t("audit.clearSelection")}
+                  </Button>
+                </div>
+                <div className={styles.eventPicker}>
+                  <Checkbox
+                    label={t("audit.allEvents")}
+                    checked={selection.all}
+                    onChange={(_, d) => toggleAll(!!d.checked)}
+                  />
+                  {filteredCatalog.length === 0 ? (
+                    <Text size={200} className={styles.eventPickerEmpty}>
+                      {t("audit.noMatchingEvents")}
+                    </Text>
+                  ) : (
+                    filteredCatalog.map(({ type, events }) => {
+                      const isSearching = pickerSearch.trim().length > 0;
+                      const full = isSearching
+                        ? events.length > 0 &&
+                          events.every((e) =>
+                            selection.leaves.has(`${type}.${e}`),
+                          )
+                        : isTypeFullySelected(selection, type, scopeKey);
+                      const partial = isSearching
+                        ? events.some((e) =>
+                            selection.leaves.has(`${type}.${e}`),
+                          )
+                        : isTypePartiallySelected(selection, type, scopeKey);
+                      const selectedCount = selection.all
+                        ? events.length
+                        : events.filter((e) =>
+                            selection.leaves.has(`${type}.${e}`),
+                          ).length;
+                      return (
+                        <div key={type} className={styles.eventType}>
+                          <Checkbox
+                            label={`${type} (${selectedCount}/${events.length})`}
+                            disabled={selection.all}
+                            checked={
+                              selection.all
+                                ? true
+                                : full
+                                  ? true
+                                  : partial
+                                    ? "mixed"
+                                    : false
+                            }
+                            onChange={(_, d) =>
+                              toggleType(
+                                type,
+                                !!d.checked,
+                                isSearching ? events : undefined,
+                              )
+                            }
+                          />
+                          <div className={styles.eventLeaves}>
+                            {events.map((e) => {
+                              const key = `${type}.${e}`;
+                              return (
+                                <Checkbox
+                                  key={key}
+                                  label={e}
+                                  disabled={selection.all}
+                                  checked={
+                                    selection.all
+                                      ? true
+                                      : selection.leaves.has(key)
+                                  }
+                                  onChange={(_, d) =>
+                                    toggleLeaf(key, !!d.checked)
+                                  }
+                                />
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               </div>
             </DialogContent>
             <DialogActions>
