@@ -536,11 +536,11 @@ app.delete("/me/social-connections/:id", async (c) => {
     resolved,
     {
       action: "user.connection.remove",
-      resourceType: "connection",
+      resourceType: "social_connection",
       resourceId: existing.id,
       resourceName: existing.provider,
       metadata: {
-        provider: existing.provider,
+        provider_slug: existing.provider,
         provider_user_id: existing.provider_user_id,
       },
     },

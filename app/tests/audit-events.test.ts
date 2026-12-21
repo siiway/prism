@@ -30,7 +30,7 @@ function collectEmittedActions(): Set<string> {
     /auditDb\([^,]+,\s*"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)"/g,
     /auditKv\([^,]+,\s*"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)"/g,
     /auditNotice\([^,]+,\s*"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)"/g,
-    /auditAppLifecycle\([^,]+,\s*[^,]+,\s*"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)"/g,
+    /auditAppLifecycle\([^,]+,\s*"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)"/g,
     /recordWebhookLifecycle\([^,]+,\s*[^,]+,\s*[^,]+,\s*"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)"/g,
   ];
   const adminUserPattern =
@@ -92,6 +92,11 @@ describe("audit event catalog", () => {
     expect(parseEvents("webhook.test", "user").ok).toBe(true);
     expect(parseEvents("webhook.test", "team").ok).toBe(true);
     expect(parseEvents("webhook.test", "platform").ok).toBe(true);
+    expect(parseEvents("team.member.*", "team").ok).toBe(true);
+    expect(parseEvents("*.failed", "user").ok).toBe(true);
+    expect(parseEvents("app.create", "platform").ok).toBe(true);
+    expect(parseEvents("team.update", "platform").ok).toBe(true);
+    expect(parseEvents("domain.transfer", "platform").ok).toBe(true);
   });
 
   test("has no duplicate entries and every event parses cleanly", () => {

@@ -1786,6 +1786,9 @@ app.delete("/:id/members/:userId", async (c) => {
         ...(teamInfoRow?.parent_team_id
           ? [{ scope: "team" as const, scopeId: teamInfoRow.parent_team_id }]
           : []),
+        ...summary.dissolved_teams
+          .filter((t) => t.id !== id)
+          .map((t) => ({ scope: "team" as const, scopeId: t.id })),
       ],
       metadata: {
         reason: "last_owner_left",
@@ -1795,6 +1798,26 @@ app.delete("/:id/members/:userId", async (c) => {
         reassigned_apps: summary.reassigned_apps,
       },
     });
+    for (const appInfo of summary.reassigned_apps) {
+      if (!appInfo.to_owner_id) continue;
+      auditRequestAction(
+        c,
+        {
+          action: "app.transfer",
+          resourceType: "app",
+          resourceId: appInfo.id,
+          resourceName: appInfo.name,
+          metadata: {
+            direction: "team_to_personal",
+            reason: "last_owner_left",
+            client_id: appInfo.client_id,
+            from_team_id: appInfo.from_team_id,
+            to_owner_id: appInfo.to_owner_id,
+          },
+        },
+        [{ scope: "user", scopeId: appInfo.to_owner_id }],
+      );
+    }
     return c.json({ ok: true });
   }
 

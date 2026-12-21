@@ -46,7 +46,14 @@ import {
   PlugConnectedRegular,
   SearchRegular,
 } from "@fluentui/react-icons";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { type AuditEvent, type AuditQuery } from "../lib/api";
@@ -60,6 +67,38 @@ import { Pagination } from "@siiway/ui-react";
 const NARROW = "@media (max-width: 768px)";
 const PAGE_SIZES = [25, 50, 100] as const;
 const PAGE_SIZE_STORAGE_KEY = "prism_audit_page_size";
+const ALL_ACTIONS_VALUE = "__all__";
+
+const pageSizeListeners = new Set<() => void>();
+
+function subscribePageSize(cb: () => void): () => void {
+  pageSizeListeners.add(cb);
+  return () => {
+    pageSizeListeners.delete(cb);
+  };
+}
+
+function getClientPageSize(): number {
+  try {
+    const stored = Number(localStorage.getItem(PAGE_SIZE_STORAGE_KEY));
+    return (PAGE_SIZES as readonly number[]).includes(stored) ? stored : 50;
+  } catch {
+    return 50;
+  }
+}
+
+function getServerPageSize(): number {
+  return 50;
+}
+
+function persistPageSize(next: number): void {
+  try {
+    localStorage.setItem(PAGE_SIZE_STORAGE_KEY, String(next));
+  } catch {
+    /* ignore unavailable storage */
+  }
+  for (const listener of pageSizeListeners) listener();
+}
 
 const KNOWN_AUTH_VIA = new Set([
   "session",
@@ -446,31 +485,28 @@ function formatDiffValue(v: unknown): string {
   }
 }
 
-function readSavedPageSize(): number | undefined {
-  if (typeof localStorage === "undefined") return undefined;
-  try {
-    const stored = Number(localStorage.getItem(PAGE_SIZE_STORAGE_KEY));
-    return (PAGE_SIZES as readonly number[]).includes(stored) && stored !== 50
-      ? stored
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export function AuditLog({ base }: { base: string }) {
   const api = useApi();
   const styles = useStyles();
   const { t } = useTranslation();
   const [page, setPage] = useState(1);
-  const [filters, setFilters] = useState<Filters>(() => {
-    const saved = readSavedPageSize();
-    return saved ? { from: "", to: "", limit: saved } : { from: "", to: "" };
-  });
+  const [filters, setFilters] = useState<Filters>({ from: "", to: "" });
+  const savedPageSize = useSyncExternalStore(
+    subscribePageSize,
+    getClientPageSize,
+    getServerPageSize,
+  );
   const [searchInput, setSearchInput] = useState("");
   const [actionInput, setActionInput] = useState("");
+  const optionSelectedRef = useRef(false);
   const [inspect, setInspect] = useState<AuditEvent | null>(null);
   const [showWebhooks, setShowWebhooks] = useState(false);
+
+  const effectiveFilters = useMemo<Filters>(
+    () =>
+      savedPageSize === 50 ? filters : { ...filters, limit: savedPageSize },
+    [filters, savedPageSize],
+  );
 
   // Debounce free-text search so rapid typing doesn't spam D1 queries.
   useEffect(() => {
@@ -484,12 +520,13 @@ export function AuditLog({ base }: { base: string }) {
   }, [searchInput, filters.q]);
 
   const { data, isLoading } = useQuery({
-    queryKey: ["audit-events", base, page, filters],
-    queryFn: () => api.auditEvents(base, buildAuditQuery(filters, page)),
+    queryKey: ["audit-events", base, page, effectiveFilters],
+    queryFn: () =>
+      api.auditEvents(base, buildAuditQuery(effectiveFilters, page)),
   });
 
   const events = data?.events ?? [];
-  const pageSize = data?.page_size ?? filters.limit ?? 50;
+  const pageSize = data?.page_size ?? savedPageSize;
   const range: Range = filters.range ?? "all";
   const hasFilters =
     range !== "all" ||
@@ -513,7 +550,6 @@ export function AuditLog({ base }: { base: string }) {
     setFilters((f) => ({
       from: "",
       to: "",
-      ...(f.limit ? { limit: f.limit } : {}),
       ...(f.sort ? { sort: f.sort } : {}),
     }));
     setPage(1);
@@ -525,12 +561,8 @@ export function AuditLog({ base }: { base: string }) {
     });
 
   const setPageSize = (next: number) => {
-    try {
-      localStorage.setItem(PAGE_SIZE_STORAGE_KEY, String(next));
-    } catch {
-      /* ignore */
-    }
-    setFilter({ limit: next === 50 ? undefined : next });
+    persistPageSize(next);
+    setPage(1);
   };
 
   const toggleSort = () =>
@@ -666,7 +698,7 @@ export function AuditLog({ base }: { base: string }) {
                   size="small"
                   appearance="transparent"
                   icon={<DismissRegular />}
-                  aria-label={t("audit.clearFilters")}
+                  aria-label={t("audit.clearSearch")}
                   onClick={() => {
                     setSearchInput("");
                     setFilter({ q: undefined });
@@ -728,7 +760,7 @@ export function AuditLog({ base }: { base: string }) {
             aria-label={t("audit.action")}
             placeholder={t("audit.actionPlaceholder")}
             value={actionInput}
-            selectedOptions={filters.action ? [filters.action] : [""]}
+            selectedOptions={filters.action ? [filters.action] : []}
             onChange={(e) => {
               const v = e.target.value;
               setActionInput(v);
@@ -736,17 +768,34 @@ export function AuditLog({ base }: { base: string }) {
             }}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
-                const v = actionInput.trim();
+                if (optionSelectedRef.current) {
+                  optionSelectedRef.current = false;
+                  return;
+                }
+                const v = e.currentTarget.value.trim();
+                setActionInput(v);
+                setFilter({ action: v || undefined });
+              } else {
+                optionSelectedRef.current = false;
+              }
+            }}
+            onBlur={() => {
+              const v = actionInput.trim();
+              if ((v || undefined) !== filters.action) {
+                setActionInput(v);
                 setFilter({ action: v || undefined });
               }
             }}
             onOptionSelect={(_, d) => {
-              const val = d.optionValue ?? "";
+              if (d.optionValue === undefined) return;
+              optionSelectedRef.current = true;
+              const val =
+                d.optionValue === ALL_ACTIONS_VALUE ? "" : d.optionValue;
               setActionInput(val);
               setFilter({ action: val || undefined });
             }}
           >
-            <Option value="">{t("audit.allActions")}</Option>
+            <Option value={ALL_ACTIONS_VALUE}>{t("audit.allActions")}</Option>
             {actionGroups.length > 0 && filteredGroups.length > 0 && (
               <OptionGroup label={t("audit.actionGroup")}>
                 {filteredGroups.map((g) => (
@@ -770,6 +819,7 @@ export function AuditLog({ base }: { base: string }) {
             <Button
               size="small"
               appearance={filters.siteAdmin ? "primary" : "subtle"}
+              aria-pressed={!!filters.siteAdmin}
               onClick={() =>
                 setFilter({ siteAdmin: filters.siteAdmin ? undefined : true })
               }
@@ -845,7 +895,10 @@ export function AuditLog({ base }: { base: string }) {
         <table className={styles.table}>
           <thead>
             <tr>
-              <th className={styles.th}>
+              <th
+                className={styles.th}
+                aria-sort={filters.sort === "asc" ? "ascending" : "descending"}
+              >
                 <Tooltip
                   content={
                     filters.sort === "asc"
@@ -1060,6 +1113,7 @@ export function AuditLog({ base }: { base: string }) {
               {inspect && (
                 <InspectBody
                   event={inspect}
+                  isPlatform={base === "platform"}
                   onFilter={(by) => filterSame(inspect, by)}
                 />
               )}
@@ -1078,9 +1132,11 @@ export function AuditLog({ base }: { base: string }) {
 
 function InspectBody({
   event,
+  isPlatform,
   onFilter,
 }: {
   event: AuditEvent;
+  isPlatform: boolean;
   onFilter: (
     by:
       "action" | "actionGroup" | "actor" | "resource" | "authVia" | "siteAdmin",
@@ -1089,14 +1145,31 @@ function InspectBody({
   const styles = useStyles();
   const { t } = useTranslation();
   const [copiedField, setCopiedField] = useState<"id" | "json" | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    },
+    [],
+  );
 
   const copyText = (field: "id" | "json", text: string) => {
-    void navigator.clipboard?.writeText(text).then(() => {
-      setCopiedField(field);
-      window.setTimeout(() => {
-        setCopiedField((cur) => (cur === field ? null : cur));
-      }, 1500);
-    });
+    void navigator.clipboard
+      ?.writeText(text)
+      .then(() => {
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+        }
+        setCopiedField(field);
+        copyTimerRef.current = window.setTimeout(() => {
+          copyTimerRef.current = null;
+          setCopiedField((cur) => (cur === field ? null : cur));
+        }, 1500);
+      })
+      .catch(() => {});
   };
 
   const parsedMeta = parseMetadataObj(event.metadata);
@@ -1106,7 +1179,7 @@ function InspectBody({
       : null;
   const authViaLabel = (via: string) =>
     isKnownAuthVia(via) ? t(`audit.authViaLabel.${via}`) : via;
-  const isSiteAdmin = parsedMeta?.site_admin === true;
+  const isSiteAdmin = !isPlatform && parsedMeta?.site_admin === true;
   const groupPattern = actionGroupWildcard(event.action);
 
   const changes =

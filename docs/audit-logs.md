@@ -17,7 +17,7 @@ Prism records security-relevant actions in an append-only audit log split across
 
 ## Where to find it
 
-- **User** — Dashboard → **Notifications → Audit log**.
+- **User** — sidebar → **Audit log**.
 - **Team** — the team page → **Audit log** tab.
 - **Platform** — Admin panel → **Audit log**.
 - **Any user, as an admin** — Admin → Users → Manage → **Audit**.
@@ -57,10 +57,11 @@ Events carry structured context tailored to each operation:
 
 Every audit panel supports:
 
-- **Search** (`q`) — full-text search across action, actor, resource, IP, User-Agent, and metadata.
+- **Search** (`q`) — full-text search across action, actor, resource, redacted IP prefix, User-Agent, and metadata.
 - **Time range** (`from`, `to`) — preset ranges (`24h`, `7d`, `30d`) or a custom window.
 - **Action** (`action`) — exact match or `*` / `?` wildcards (for example `oauth.*` or `*.failed`), with group suggestions in the combobox.
-- **Actor / resource / auth filters** (`actor`, `actor_id`, `resource`, `resource_type`, `resource_id`, `auth_via`, `site_admin=1`, plus structured JSON `filters`) — also available as one-click buttons inside the event inspector.
+- **Actor / resource / auth filters** (`actor`, `actor_id`, `resource`, `resource_type`, `resource_id`, `auth_via`, `site_admin=1`) — also available as one-click buttons inside the event inspector.
+- **Structured `filters`** — optional JSON array of `{ field, operator, values }` conditions. Supported fields are `actor`, `resource`, `action`, `resource_type` (operators: `eq`, `ne`, `contains`, `notContains`, `prefix`, `wildcard`, `in`, `notIn`, `empty`, `notEmpty`) and `ip` (clamped prefix-only: `prefix`, `empty`, `notEmpty`).
 - **Sorting & page size** — click the **Time** header to switch between newest first and oldest first (`sort=asc|desc`), and choose 25, 50, or 100 rows per page (`limit`).
 
 **Clear filters** resets all active filters.

@@ -220,8 +220,15 @@ export async function recordAccountDeletion(
     ip: opts.ip ?? null,
     userAgent: opts.userAgent ?? null,
     geo: opts.geo ?? null,
-    metadata: { ...(opts.metadata ?? {}), cause: opts.cause },
   };
+
+  // Full details (email, role, origin_team_id, etc.) stay on platform scope;
+  // team logs only receive team-safe deletion info so a member's private email
+  // or platform role never leaks to team owners/webhooks.
+  const originTeamId =
+    typeof opts.metadata?.origin_team_id === "string"
+      ? opts.metadata.origin_team_id
+      : null;
 
   const inputs: AuditInput[] = [
     {
@@ -229,12 +236,17 @@ export async function recordAccountDeletion(
       scopeId: null,
       action: "user.account.deleted",
       ...base,
+      metadata: { ...(opts.metadata ?? {}), cause: opts.cause },
     },
     ...teamIds.map((teamId) => ({
       scope: "team" as const,
       scopeId: teamId,
       action: "team.member.account_deleted",
       ...base,
+      metadata: {
+        cause: opts.cause,
+        ...(originTeamId === teamId ? { origin_team_id: teamId } : {}),
+      },
     })),
   ];
 
@@ -397,13 +409,32 @@ export interface AuditDeliveryOutcome {
 
 type DeliveryOutcome = AuditDeliveryOutcome;
 
-/** Convert a glob-style event filter (supporting `*` / `?`) to a RegExp. */
-function globToRegExp(pattern: string): RegExp {
-  const escaped = pattern
-    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*/g, ".*")
-    .replace(/\?/g, ".");
-  return new RegExp(`^${escaped}$`);
+/** Linear-time iterative glob matcher supporting `*` and `?` without RegExp
+ *  backtracking (immune to ReDoS). */
+export function matchGlob(pattern: string, text: string): boolean {
+  let pi = 0;
+  let ti = 0;
+  let starIdx = -1;
+  let matchIdx = 0;
+  while (ti < text.length) {
+    if (
+      pi < pattern.length &&
+      (pattern[pi] === "?" || pattern[pi] === text[ti])
+    ) {
+      pi++;
+      ti++;
+    } else if (pi < pattern.length && pattern[pi] === "*") {
+      starIdx = pi++;
+      matchIdx = ti;
+    } else if (starIdx !== -1) {
+      pi = starIdx + 1;
+      ti = ++matchIdx;
+    } else {
+      return false;
+    }
+  }
+  while (pi < pattern.length && pattern[pi] === "*") pi++;
+  return pi === pattern.length;
 }
 
 /**
@@ -415,11 +446,7 @@ function matchesEventPattern(patterns: string[], action: string): boolean {
   return patterns.some((p) => {
     if (p === "*" || p === action) return true;
     if (!p.includes("*") && !p.includes("?")) return false;
-    try {
-      return globToRegExp(p).test(action);
-    } catch {
-      return false;
-    }
+    return matchGlob(p, action);
   });
 }
 
@@ -679,10 +706,17 @@ async function deliverSingleWebhook(
       outcome = await deliverTelegram(env, config, outboundEvent, siteName);
     else outcome = await deliverGeneral(env, config, outboundEvent);
   } catch (err) {
+    // Scrub URLs / bot tokens so encrypted webhook credentials can never be
+    // echoed back into plaintext `last_delivery_body`.
+    const raw = err instanceof Error ? err.message : String(err);
+    const sanitized = raw
+      .replace(/https?:\/\/\S+/gi, "[redacted-url]")
+      .replace(/bot\d+:[A-Za-z0-9_-]+/g, "bot[redacted]")
+      .slice(0, MAX_STORED_BODY);
     outcome = {
       success: false,
       status: null,
-      body: err instanceof Error ? err.message : String(err),
+      body: sanitized || "request failed",
     };
   }
   await recordDelivery(env, wh.id, outcome);
@@ -775,6 +809,8 @@ async function deliverTelegram(
   const threadId = config.thread_id ? String(config.thread_id) : "";
   if (!token || !chatId)
     return { success: false, status: null, body: "missing bot_token/chat_id" };
+  if (!/^\d+:[A-Za-z0-9_-]+$/.test(token))
+    return { success: false, status: null, body: "invalid bot_token" };
   const location = formatAuditLocation(event.geo);
   const { via, details } = summarizeAuditContext(event.metadata);
   const lines = [
@@ -799,6 +835,7 @@ async function deliverTelegram(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    redirect: "manual",
     signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS),
   });
   return summarizeResponse(res);

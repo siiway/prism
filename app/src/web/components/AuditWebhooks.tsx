@@ -241,7 +241,7 @@ export function AuditWebhooks({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [form, setForm] = useState<FormState>(emptyForm());
   const [saving, setSaving] = useState(false);
-  const [testingId, setTestingId] = useState<string | null>(null);
+  const [testingIds, setTestingIds] = useState<Set<string>>(() => new Set());
 
   // Event picker popup state.
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -309,10 +309,15 @@ export function AuditWebhooks({
   const toggleAll = (checked: boolean) =>
     setSelection((s) => ({ ...s, all: checked }));
 
-  const toggleType = (type: string, checked: boolean) =>
+  const toggleType = (
+    type: string,
+    checked: boolean,
+    subset?: readonly string[],
+  ) =>
     setSelection((s) => {
       const leaves = new Set(s.leaves);
-      for (const e of AUDIT_EVENT_CATALOG[scopeKey][type]) {
+      const targets = subset ?? AUDIT_EVENT_CATALOG[scopeKey][type];
+      for (const e of targets) {
         const key = `${type}.${e}`;
         if (checked) leaves.add(key);
         else leaves.delete(key);
@@ -388,7 +393,10 @@ export function AuditWebhooks({
       const input = buildInput();
       if (form.id) await api.updateAuditWebhook(base, form.id, input);
       else await api.createAuditWebhook(base, input);
-      await qc.invalidateQueries({ queryKey: ["audit-webhooks", base] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["audit-webhooks", base] }),
+        qc.invalidateQueries({ queryKey: ["audit-events", base] }),
+      ]);
       setDialogOpen(false);
       showMsg("success", t("audit.webhookSaved"));
     } catch (err) {
@@ -406,17 +414,27 @@ export function AuditWebhooks({
   const handleDelete = async (id: string) => {
     try {
       await api.deleteAuditWebhook(base, id);
-      await qc.invalidateQueries({ queryKey: ["audit-webhooks", base] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["audit-webhooks", base] }),
+        qc.invalidateQueries({ queryKey: ["audit-events", base] }),
+      ]);
     } catch (err) {
       showMsg("error", apiErrorText(err, t("audit.webhookDeleteFailed")));
     }
   };
 
   const handleTest = async (id: string) => {
-    setTestingId(id);
+    setTestingIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
     try {
       const res = await api.testAuditWebhook(base, id);
-      await qc.invalidateQueries({ queryKey: ["audit-webhooks", base] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["audit-webhooks", base] }),
+        qc.invalidateQueries({ queryKey: ["audit-events", base] }),
+      ]);
       const status =
         res.delivery.status != null
           ? String(res.delivery.status)
@@ -429,7 +447,11 @@ export function AuditWebhooks({
     } catch (err) {
       showMsg("error", apiErrorText(err, t("audit.webhookTestError")));
     } finally {
-      setTestingId(null);
+      setTestingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   };
 
@@ -539,9 +561,9 @@ export function AuditWebhooks({
                 <Button
                   size="small"
                   appearance="subtle"
-                  disabled={testingId === wh.id}
+                  disabled={testingIds.has(wh.id)}
                   icon={
-                    testingId === wh.id ? (
+                    testingIds.has(wh.id) ? (
                       <Spinner size="tiny" />
                     ) : (
                       <SendRegular />
@@ -777,6 +799,7 @@ export function AuditWebhooks({
                   <Input
                     size="small"
                     className={styles.eventPickerSearch}
+                    aria-label={t("audit.searchEventsPlaceholder")}
                     contentBefore={<SearchRegular />}
                     placeholder={t("audit.searchEventsPlaceholder")}
                     value={pickerSearch}
@@ -794,39 +817,38 @@ export function AuditWebhooks({
                   </Button>
                 </div>
                 <div className={styles.eventPicker}>
-                  {!pickerSearch.trim() && (
-                    <Checkbox
-                      label={t("audit.allEvents")}
-                      checked={selection.all}
-                      onChange={(_, d) => toggleAll(!!d.checked)}
-                    />
-                  )}
+                  <Checkbox
+                    label={t("audit.allEvents")}
+                    checked={selection.all}
+                    onChange={(_, d) => toggleAll(!!d.checked)}
+                  />
                   {filteredCatalog.length === 0 ? (
                     <Text size={200} className={styles.eventPickerEmpty}>
                       {t("audit.noMatchingEvents")}
                     </Text>
                   ) : (
                     filteredCatalog.map(({ type, events }) => {
-                      const allTypeEvents = AUDIT_EVENT_CATALOG[scopeKey][type];
-                      const full = isTypeFullySelected(
-                        selection,
-                        type,
-                        scopeKey,
-                      );
-                      const partial = isTypePartiallySelected(
-                        selection,
-                        type,
-                        scopeKey,
-                      );
+                      const isSearching = pickerSearch.trim().length > 0;
+                      const full = isSearching
+                        ? events.length > 0 &&
+                          events.every((e) =>
+                            selection.leaves.has(`${type}.${e}`),
+                          )
+                        : isTypeFullySelected(selection, type, scopeKey);
+                      const partial = isSearching
+                        ? events.some((e) =>
+                            selection.leaves.has(`${type}.${e}`),
+                          )
+                        : isTypePartiallySelected(selection, type, scopeKey);
                       const selectedCount = selection.all
-                        ? allTypeEvents.length
-                        : allTypeEvents.filter((e) =>
+                        ? events.length
+                        : events.filter((e) =>
                             selection.leaves.has(`${type}.${e}`),
                           ).length;
                       return (
                         <div key={type} className={styles.eventType}>
                           <Checkbox
-                            label={`${type} (${selectedCount}/${allTypeEvents.length})`}
+                            label={`${type} (${selectedCount}/${events.length})`}
                             disabled={selection.all}
                             checked={
                               selection.all
@@ -837,7 +859,13 @@ export function AuditWebhooks({
                                     ? "mixed"
                                     : false
                             }
-                            onChange={(_, d) => toggleType(type, !!d.checked)}
+                            onChange={(_, d) =>
+                              toggleType(
+                                type,
+                                !!d.checked,
+                                isSearching ? events : undefined,
+                              )
+                            }
                           />
                           <div className={styles.eventLeaves}>
                             {events.map((e) => {

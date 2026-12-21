@@ -1377,6 +1377,10 @@ app.post("/authorize", requireAuth, async (c) => {
   const learnedRedirectUri =
     parseRedirectUris(oauthApp.redirect_uris).length === 0;
   if (learnedRedirectUri) {
+    const learnActor = c.get("user");
+    const learnMeta = auditRequestMeta(c);
+    const learnAuthCtx = auditAuthContext(c);
+    const learnTarget = appOwnerAuditTarget(oauthApp);
     c.executionCtx.waitUntil(
       c.env.DB.prepare(
         "UPDATE oauth_apps SET redirect_uris = ?, updated_at = ? WHERE id = ? AND (redirect_uris IS NULL OR redirect_uris = '[]' OR redirect_uris = '')",
@@ -1389,21 +1393,24 @@ app.post("/authorize", requireAuth, async (c) => {
         .run()
         .then((res) => {
           if (res.meta.changes) {
-            auditRequestAction(
-              c,
-              {
-                action: "app.update",
-                resourceType: "app",
-                resourceId: oauthApp.id,
-                resourceName: oauthApp.name,
-                metadata: {
-                  client_id: oauthApp.client_id,
-                  fields: ["redirect_uris"],
-                  learned_redirect_uri: body.redirect_uri,
-                },
+            return recordAudit(c.env, c.executionCtx, {
+              ...learnTarget,
+              action: "app.update",
+              actorId: learnActor?.id ?? null,
+              actorName: learnActor?.username ?? null,
+              resourceType: "app",
+              resourceId: oauthApp.id,
+              resourceName: oauthApp.name,
+              ip: learnMeta.ip,
+              userAgent: learnMeta.userAgent,
+              geo: learnMeta.geo,
+              metadata: {
+                ...learnAuthCtx,
+                client_id: oauthApp.client_id,
+                fields: ["redirect_uris"],
+                learned_redirect_uri: body.redirect_uri,
               },
-              [appOwnerAuditTarget(oauthApp)],
-            );
+            });
           }
         })
         .catch(() => {}),
@@ -1714,9 +1721,9 @@ app.post("/token", rejectRepeatedParams, async (c) => {
     // from here, so the grant is revoked and both have to re-authorise.
     if (!tokenRow) {
       const superseded = await c.env.DB.prepare(
-        "SELECT id, user_id, client_id, scopes FROM oauth_tokens WHERE previous_refresh_token = ? OR previous_refresh_token = ?",
+        "SELECT id, user_id, client_id, scopes FROM oauth_tokens WHERE client_id = ? AND (previous_refresh_token = ? OR previous_refresh_token = ?)",
       )
-        .bind(refresh_token, refreshLookup)
+        .bind(clientId, refresh_token, refreshLookup)
         .first<{
           id: string;
           user_id: string;

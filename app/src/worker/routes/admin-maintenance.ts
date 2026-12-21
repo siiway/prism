@@ -65,9 +65,9 @@ const JOBS: Job[] = [
     // Imported lazily. This one reaches `cloudflare:sockets` through the IMAP
     // client, and there is no reason for every admin request to carry that —
     // `auth.ts` defers it for the same reason.
-    run: async (env) => {
+    run: async (env, ctx) => {
       const { runImapPoll } = await import("../cron/imap-poll");
-      await runImapPoll(env, env.KV_CACHE);
+      await runImapPoll(env, env.KV_CACHE, ctx);
       return null;
     },
   },

@@ -2977,6 +2977,7 @@
     "discordUrlPlaceholder": "https://discord.com/api/webhooks/…",
     "searchPlaceholder": "搜索事件…",
     "searchLabel": "搜索审计事件",
+    "clearSearch": "清除搜索",
     "actionPlaceholder": "操作或通配符（如 oauth.*）",
     "actionGroup": "操作分类",
     "siteAdminBadge": "管理员",
