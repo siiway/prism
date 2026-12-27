@@ -5,7 +5,8 @@ import { Checkbox } from "@fluentui/react-components";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiErrorText } from "../../../lib/apiError";
-import { Segmented, SettingsRow, useToastMessage } from "@siiway/ui-react";
+import { Segmented, SettingsRow } from "@siiway/ui-react";
+import { useNotify } from "../../../lib/notify";
 import { type SiteConfig } from "../../../types";
 import { NumberInput } from "./fields";
 
@@ -52,7 +53,7 @@ export type ConfigDraft = ReturnType<typeof useConfigDraft>;
 
 export interface SectionProps {
   draft: ConfigDraft;
-  showMsg: ReturnType<typeof useToastMessage>["showMsg"];
+  showMsg: ReturnType<typeof useNotify>;
 }
 
 /** Unsaved legal document text by slug. A slug that isn't here is unedited. */

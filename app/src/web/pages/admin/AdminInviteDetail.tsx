@@ -32,11 +32,10 @@ import {
   SettingsCard,
   SettingsPage,
   SettingsRow,
-  SettingsToast,
   SkeletonSettingsCard,
   useConfirm,
-  useToastMessage,
 } from "@siiway/ui-react";
+import { useNotify } from "../../lib/notify";
 import { InviteModeBanner } from "./InviteModeBanner";
 
 const useStyles = makeStyles({
@@ -106,7 +105,7 @@ export function AdminInviteDetail() {
   const qc = useQueryClient();
   const { t } = useTranslation();
   const { id = "" } = useParams();
-  const { message, showMsg } = useToastMessage();
+  const showMsg = useNotify();
   const { confirm, confirmDialog } = useConfirm();
 
   const { data, isLoading, error } = useQuery({
@@ -324,7 +323,6 @@ export function AdminInviteDetail() {
       />
 
       <InviteModeBanner />
-      <SettingsToast message={message} />
 
       <SettingsCard
         id="link"

@@ -30,11 +30,10 @@ import {
   SettingsFooter,
   SettingsPage,
   SettingsRow,
-  SettingsToast,
   SkeletonSettingsCard,
   useConfirm,
-  useToastMessage,
 } from "@siiway/ui-react";
+import { useNotify } from "../../lib/notify";
 import { useAuthStore } from "../../store/auth";
 import { VerificationCard } from "./VerificationCard";
 
@@ -60,7 +59,7 @@ export function DomainDetail() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const { message, showMsg } = useToastMessage();
+  const showMsg = useNotify();
   const { confirm, confirmDialog } = useConfirm();
   const { id = "", teamId } = useParams<{ id: string; teamId?: string }>();
   const isTeam = !!teamId;
@@ -261,8 +260,6 @@ export function DomainDetail() {
           {domain.verified ? t("domains.verifiedBadge") : t("domains.pending")}
         </Badge>
       </div>
-
-      <SettingsToast message={message} />
 
       <VerificationCard
         domain={domain}

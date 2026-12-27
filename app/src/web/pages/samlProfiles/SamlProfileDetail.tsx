@@ -36,11 +36,10 @@ import {
   SettingsFooter,
   SettingsPage,
   SettingsRow,
-  SettingsToast,
   SkeletonSettingsCard,
   useConfirm,
-  useToastMessage,
 } from "@siiway/ui-react";
+import { useNotify } from "../../lib/notify";
 import { profileTitle } from "./profileTitle";
 
 const useStyles = makeStyles({
@@ -59,7 +58,7 @@ export function SamlProfileDetail() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const { message, showMsg } = useToastMessage();
+  const showMsg = useNotify();
   const { confirm, confirmDialog } = useConfirm();
   const { id = "" } = useParams<{ id: string }>();
 
@@ -165,8 +164,6 @@ export function SamlProfileDetail() {
           </Badge>
         }
       />
-
-      <SettingsToast message={message} />
 
       <SettingsCard
         id="identity"

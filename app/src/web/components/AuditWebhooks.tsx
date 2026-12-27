@@ -49,8 +49,8 @@ import {
   SettingsEmpty,
   SettingsRow,
   useConfirm,
-  useToastMessage,
 } from "@siiway/ui-react";
+import { useNotify } from "../lib/notify";
 import {
   AUDIT_EVENT_CATALOG,
   isTypeFullySelected,
@@ -211,7 +211,7 @@ export function AuditWebhooks({
   const { t } = useTranslation();
   const { confirm, confirmDialog } = useConfirm();
   const qc = useQueryClient();
-  const { message, showMsg } = useToastMessage();
+  const showMsg = useNotify();
   const scopeKey = scopeKeyFromBase(base);
 
   const { data, isLoading } = useQuery({
@@ -429,12 +429,6 @@ export function AuditWebhooks({
           {t("audit.backToLog")}
         </Button>
       </div>
-
-      {message && (
-        <MessageBar intent={message.type === "success" ? "success" : "error"}>
-          {message.text}
-        </MessageBar>
-      )}
 
       <SettingsCard
         title={t("audit.webhooksTitle")}

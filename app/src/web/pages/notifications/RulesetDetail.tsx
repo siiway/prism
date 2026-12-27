@@ -28,11 +28,10 @@ import {
   SettingsCard,
   SettingsFooter,
   SettingsPage,
-  SettingsToast,
   SkeletonSettingsCard,
   useConfirm,
-  useToastMessage,
 } from "@siiway/ui-react";
+import { useNotify } from "../../lib/notify";
 import { RulesCard } from "./RulesCard";
 import { TraceCard } from "./TraceCard";
 import { useDestinations } from "./useDestinations";
@@ -54,7 +53,7 @@ export function RulesetDetail() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const { message, showMsg } = useToastMessage();
+  const showMsg = useNotify();
   const { confirm, confirmDialog } = useConfirm();
   const { id = "" } = useParams<{ id: string }>();
   const { ruleset, isLoading, saveRules } = useRuleset(id);
@@ -160,8 +159,6 @@ export function RulesetDetail() {
       <Title2 as="h1" className={styles.title}>
         {ruleset.name}
       </Title2>
-
-      <SettingsToast message={message} />
 
       <SettingsCard
         id="status"

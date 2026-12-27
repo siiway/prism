@@ -40,13 +40,12 @@ import {
   Select,
   SettingsBody,
   SettingsCard,
-  SettingsToast,
   SkeletonSettingsCard,
   useConfirm,
   useDebouncedSearch,
   usePageClamp,
-  useToastMessage,
 } from "@siiway/ui-react";
+import { useNotify } from "../../lib/notify";
 import { formatBytes } from "../../lib/bytes";
 import { formatDate } from "../../lib/datetime";
 
@@ -130,7 +129,7 @@ function CacheCard() {
   const styles = useStyles();
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const { message, showMsg } = useToastMessage();
+  const showMsg = useNotify();
 
   const { data: configData } = useQuery({
     queryKey: ["admin-config"],
@@ -197,11 +196,6 @@ function CacheCard() {
 
   return (
     <>
-      {message && (
-        <div className={styles.toast}>
-          <SettingsToast message={message} />
-        </div>
-      )}
       <SettingsCard
         id="cache"
         title={t("admin.imageProxyCacheTitle")}
@@ -305,7 +299,7 @@ function Mappings() {
   const styles = useStyles();
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const { message, showMsg } = useToastMessage();
+  const showMsg = useNotify();
   const { confirm, confirmDialog } = useConfirm();
 
   const [page, setPage] = useState(1);
@@ -414,11 +408,6 @@ function Mappings() {
 
   return (
     <section>
-      {message && (
-        <div className={styles.toast} style={{ marginBottom: 12 }}>
-          <SettingsToast message={message} />
-        </div>
-      )}
       <div className={styles.listHead}>
         <Subtitle2 as="h2">{t("admin.imageProxyListTitle")}</Subtitle2>
         {data && (

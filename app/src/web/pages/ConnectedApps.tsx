@@ -42,11 +42,10 @@ import {
   SettingsFooter,
   SettingsRow,
   SettingsSubhead,
-  SettingsToast,
   useConfirm,
   useDebouncedSearch,
-  useToastMessage,
 } from "@siiway/ui-react";
+import { useNotify } from "../lib/notify";
 import { ConnectedAppsArt } from "../components/Illustrations";
 
 const PAGE_SIZE = 20;
@@ -383,7 +382,7 @@ export function ConnectedApps() {
   const qc = useQueryClient();
   const { t } = useTranslation();
   const { confirm, confirmDialog } = useConfirm();
-  const { message, showMsg } = useToastMessage();
+  const showMsg = useNotify();
   const { data: site } = useQuery({
     queryKey: ["site"],
     queryFn: api.site,
@@ -488,12 +487,6 @@ export function ConnectedApps() {
         title={t("connectedApps.title")}
         subtitle={t("connectedApps.description")}
       />
-
-      {message && (
-        <div className={styles.toast}>
-          <SettingsToast message={message} />
-        </div>
-      )}
 
       {isFetching && !data && (
         <Skeleton aria-busy>

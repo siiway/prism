@@ -25,12 +25,11 @@ import {
   ListSearch,
   Pagination,
   Segmented,
-  SettingsToast,
   useConfirm,
   useDebouncedSearch,
   usePageClamp,
-  useToastMessage,
 } from "@siiway/ui-react";
+import { useNotify } from "../../lib/notify";
 import { RoleBadge } from "../../components/RoleBadge";
 
 const PAGE_SIZE = 20;
@@ -64,7 +63,7 @@ export function AdminTeamInvites() {
   const styles = useStyles();
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const { message, showMsg } = useToastMessage();
+  const showMsg = useNotify();
   const { confirm, confirmDialog } = useConfirm();
 
   const [page, setPage] = useState(1);
@@ -123,12 +122,6 @@ export function AdminTeamInvites() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1 }}>
-      {message && (
-        <div className={styles.toast}>
-          <SettingsToast message={message} />
-        </div>
-      )}
-
       <ListSearch
         value={query}
         onChange={setQuery}

@@ -26,11 +26,10 @@ import {
   SettingsCard,
   SettingsPage,
   SettingsRow,
-  SettingsToast,
   SkeletonSettingsCard,
   useConfirm,
-  useToastMessage,
 } from "@siiway/ui-react";
+import { useNotify } from "../../lib/notify";
 
 const useStyles = makeStyles({
   mono: {
@@ -54,7 +53,7 @@ export function AdminScopeGrantDetail() {
   const qc = useQueryClient();
   const { t } = useTranslation();
   const id = useParams().id ?? "";
-  const { message, showMsg } = useToastMessage();
+  const showMsg = useNotify();
   const { confirm, confirmDialog } = useConfirm();
   const [busy, setBusy] = useState(false);
 
@@ -142,8 +141,6 @@ export function AdminScopeGrantDetail() {
         }
         subtitle={<Text className={styles.mono}>{grant.client_id}</Text>}
       />
-
-      <SettingsToast message={message} />
 
       <SettingsCard
         id="grant"

@@ -25,11 +25,10 @@ import {
   SettingsCard,
   SettingsPage,
   SettingsRow,
-  SettingsToast,
   SkeletonSettingsCard,
   useConfirm,
-  useToastMessage,
 } from "@siiway/ui-react";
+import { useNotify } from "../../../lib/notify";
 import {
   ButtonFields,
   CredentialFields,
@@ -63,7 +62,7 @@ export function SourceDetail() {
   const qc = useQueryClient();
   const { t } = useTranslation();
   const { id = "" } = useParams();
-  const { message, showMsg } = useToastMessage();
+  const showMsg = useNotify();
   const { confirm, confirmDialog } = useConfirm();
 
   const { data, isLoading, error } = useQuery({
@@ -215,8 +214,6 @@ export function SourceDetail() {
           </>
         }
       />
-
-      <SettingsToast message={message} />
 
       <SettingsCard id="sign-in" title={t("admin.oauthStatusTitle")}>
         <SettingsRow

@@ -31,11 +31,10 @@ import { useApi } from "../../lib/api-context";
 import {
   DetailHeader,
   SettingsPage,
-  SettingsToast,
   SkeletonSettingsPage,
-  useToastMessage,
   ViewBanner,
 } from "@siiway/ui-react";
+import { useNotify } from "../../lib/notify";
 import { AuditLog } from "../../components/AuditLog";
 import { RoleBadge } from "../../components/RoleBadge";
 import { useAuthStore } from "../../store/auth";
@@ -77,7 +76,7 @@ export function TeamDetail() {
     (location.state as { from?: string } | null)?.from === "admin-teams";
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const { message, showMsg } = useToastMessage();
+  const showMsg = useNotify();
   const isAdmin = useAuthStore((s) => s.user?.role === "admin");
   const {
     normalView,
@@ -312,8 +311,6 @@ export function TeamDetail() {
           ))}
         </TabList>
       </div>
-
-      <SettingsToast message={message} />
 
       {tab === "members" && (
         <MembersTab

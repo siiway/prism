@@ -34,11 +34,10 @@ import {
   SettingsPage,
   SettingsRow,
   SettingsSubhead,
-  SettingsToast,
   SkeletonSettingsCard,
   useConfirm,
-  useToastMessage,
 } from "@siiway/ui-react";
+import { useNotify } from "../lib/notify";
 import { useAuthStore } from "../store/auth";
 import { NoProvidersArt, ProviderSetupArt } from "../components/Illustrations";
 
@@ -219,7 +218,7 @@ export function Connections() {
   const navigate = useNavigate();
   const { t } = useTranslation();
   const isAdmin = useAuthStore((s) => s.user?.role === "admin");
-  const { message, showMsg } = useToastMessage(8000);
+  const showMsg = useNotify();
   const { confirm, confirmDialog } = useConfirm();
 
   const {
@@ -406,7 +405,6 @@ export function Connections() {
         subtitle={t("connections.description")}
         style={{ marginBottom: 0 }}
       />
-      <SettingsToast message={message} />
 
       {/* Without the provider list we can't tell an enabled source from a
           disabled one, so say so rather than marking every group disabled. */}

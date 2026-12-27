@@ -21,11 +21,10 @@ import {
   EmptyState,
   ListSearch,
   Pagination,
-  SettingsToast,
   useDebouncedSearch,
   usePageClamp,
-  useToastMessage,
 } from "@siiway/ui-react";
+import { useNotify } from "../../lib/notify";
 
 const PAGE_SIZE = 20;
 
@@ -40,7 +39,7 @@ export function AdminScopeGrants() {
   const navigate = useNavigate();
   const location = useLocation();
   const { t } = useTranslation();
-  const { message, showMsg } = useToastMessage();
+  const showMsg = useNotify();
 
   const [page, setPage] = useState(1);
   const { query, setQuery, search } = useDebouncedSearch(() => setPage(1));
@@ -77,11 +76,6 @@ export function AdminScopeGrants() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1 }}>
-      {message && (
-        <div className={styles.toast}>
-          <SettingsToast message={message} />
-        </div>
-      )}
       <ListSearch
         value={query}
         onChange={setQuery}
