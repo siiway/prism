@@ -64,12 +64,11 @@ import {
   SettingsFooter,
   SettingsPage,
   SettingsRow,
-  SettingsToast,
   SkeletonSettingsPage,
   useConfirm,
-  useToastMessage,
   CopyButton,
 } from "@siiway/ui-react";
+import { useNotify } from "../lib/notify";
 
 // Turn a raw User-Agent string into a friendly "Browser on OS" label for
 // the sessions list. Returns null when the UA is empty/unparseable so the
@@ -243,7 +242,7 @@ export function Security() {
     queryFn: api.listSessions,
   });
 
-  const { message, showMsg } = useToastMessage(6000);
+  const showMsg = useNotify();
   const { confirm, confirmDialog } = useConfirm();
   // Errors from an action inside a dialog show in that dialog. Only one
   // dialog is open at a time, so one slot serves them all; it is cleared
@@ -640,7 +639,6 @@ export function Security() {
         subtitle={t("security.subtitle")}
         style={{ marginBottom: 4 }}
       />
-      <SettingsToast message={message} />
 
       {isPageLoading ? (
         <SkeletonSettingsPage cards={[0, 1, 1, 2, 2]} />

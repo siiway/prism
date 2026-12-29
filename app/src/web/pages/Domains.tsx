@@ -29,10 +29,9 @@ import {
   ListSearch,
   PageHeader,
   Pagination,
-  SettingsToast,
   useDebouncedSearch,
-  useToastMessage,
 } from "@siiway/ui-react";
+import { useNotify } from "../lib/notify";
 import { DomainArt } from "../components/Illustrations";
 
 const PAGE_SIZE = 20;
@@ -100,7 +99,7 @@ export function Domains() {
   const navigate = useNavigate();
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const { message, showMsg } = useToastMessage();
+  const showMsg = useNotify();
   const { data: site } = useQuery({
     queryKey: ["site"],
     queryFn: api.site,
@@ -174,12 +173,6 @@ export function Domains() {
         subtitle={t("domains.description")}
         actions={addButton}
       />
-
-      {message && (
-        <div className={styles.toast}>
-          <SettingsToast message={message} />
-        </div>
-      )}
 
       {isFetching && !data && (
         <Skeleton aria-busy>

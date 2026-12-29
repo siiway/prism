@@ -40,11 +40,10 @@ import {
   SettingsPage,
   SettingsRow,
   SettingsSubhead,
-  SettingsToast,
   SkeletonSettingsPage,
   useConfirm,
-  useToastMessage,
 } from "@siiway/ui-react";
+import { useNotify } from "../lib/notify";
 import { useAuthStore } from "../store/auth";
 import { ImageUrlInput } from "../components/ImageUrlInput";
 
@@ -199,7 +198,7 @@ export function Profile() {
   const [readmeSyncing, setReadmeSyncing] = useState(false);
   const [ghTokenInput, setGhTokenInput] = useState<string>("");
   const readmeFileRef = useRef<HTMLInputElement>(null);
-  const { message, showMsg } = useToastMessage();
+  const showMsg = useNotify();
   const { confirm, confirmDialog } = useConfirm();
 
   // Seed the readme textarea from /me on first load. We don't keep the
@@ -435,7 +434,6 @@ export function Profile() {
         subtitle={t("profile.subtitle")}
         style={{ marginBottom: 4 }}
       />
-      <SettingsToast message={message} />
 
       {/* ── Profile details ── */}
       <SettingsCard

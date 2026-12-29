@@ -38,12 +38,11 @@ import {
   ListSearch,
   Pagination,
   Segmented,
-  SettingsToast,
   useConfirm,
   useDebouncedSearch,
   usePageClamp,
-  useToastMessage,
 } from "@siiway/ui-react";
+import { useNotify } from "../../lib/notify";
 
 const PAGE_SIZE = 20;
 type Filter = "all" | "1" | "0";
@@ -64,7 +63,7 @@ export function AdminDomains() {
   const styles = useStyles();
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const { message, showMsg } = useToastMessage();
+  const showMsg = useNotify();
   const { confirm, confirmDialog } = useConfirm();
 
   const [page, setPage] = useState(1);
@@ -179,12 +178,6 @@ export function AdminDomains() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1 }}>
-      {message && (
-        <div className={styles.toast}>
-          <SettingsToast message={message} />
-        </div>
-      )}
-
       <ListSearch
         value={query}
         onChange={setQuery}

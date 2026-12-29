@@ -54,11 +54,10 @@ import {
   SettingsBody,
   SettingsCard,
   SettingsFooter,
-  SettingsToast,
   SkeletonTableBodyRows,
   useConfirm,
-  useToastMessage,
 } from "@siiway/ui-react";
+import { useNotify } from "../../lib/notify";
 import { AdminKvBrowser } from "./AdminKvBrowser";
 
 const PAGE_SIZE = 50;
@@ -1063,7 +1062,7 @@ export function AdminDatabase() {
   const api = useApi();
   const styles = useStyles();
   const { t } = useTranslation();
-  const { message, showMsg } = useToastMessage();
+  const showMsg = useNotify();
   const [params, setParams] = useSearchParams();
 
   const {
@@ -1137,11 +1136,6 @@ export function AdminDatabase() {
         <MessageBar intent={writable ? "warning" : "info"}>
           {writable ? t("admin.dbDangerNotice") : t("admin.dbReadOnlyNotice")}
         </MessageBar>
-      )}
-      {message && (
-        <div className={styles.toast}>
-          <SettingsToast message={message} />
-        </div>
       )}
 
       {views.length > 1 && (

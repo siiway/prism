@@ -33,11 +33,10 @@ import {
   SettingsCard,
   SettingsPage,
   SettingsRow,
-  SettingsToast,
   SkeletonSettingsCard,
   useConfirm,
-  useToastMessage,
 } from "@siiway/ui-react";
+import { useNotify } from "../../../lib/notify";
 import { AudienceFields, ContentFields } from "./NoticeFields";
 import {
   SECTION_FIELDS,
@@ -64,7 +63,7 @@ export function NoticeDetail() {
   const qc = useQueryClient();
   const { t } = useTranslation();
   const { id = "" } = useParams();
-  const { message, showMsg } = useToastMessage();
+  const showMsg = useNotify();
   const { confirm, confirmDialog } = useConfirm();
 
   const { data, isLoading, error } = useQuery({
@@ -259,8 +258,6 @@ export function NoticeDetail() {
           </>
         }
       />
-
-      <SettingsToast message={message} />
 
       <SettingsCard
         id="status"

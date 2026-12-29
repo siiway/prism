@@ -27,11 +27,10 @@ import {
   BackButton,
   DetailHeader,
   SettingsPage,
-  SettingsToast,
   SkeletonSettingsPage,
-  useToastMessage,
   ViewBanner,
 } from "@siiway/ui-react";
+import { useNotify } from "../../lib/notify";
 import { useAuthStore } from "../../store/auth";
 import { useAdminViewStore } from "../../store/adminView";
 import {
@@ -95,7 +94,7 @@ export function AppDetail() {
   const [params] = useSearchParams();
   const qc = useQueryClient();
   const { t } = useTranslation();
-  const { message, showMsg } = useToastMessage();
+  const showMsg = useNotify();
   const isSiteAdmin = useAuthStore((state) => state.user?.role === "admin");
   const {
     normalView,
@@ -357,8 +356,6 @@ export function AppDetail() {
           )}
         </TabList>
       </div>
-
-      <SettingsToast message={message} />
 
       {tab === "overview" && (
         <OverviewTab app={app} formApi={formApi} showMsg={showMsg} />
