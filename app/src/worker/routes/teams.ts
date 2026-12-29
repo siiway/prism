@@ -12,6 +12,10 @@ import {
   sweepOrphanedImageProxyMappings,
 } from "../lib/proxyImage";
 import { isAllowedScope } from "../lib/scopes";
+import {
+  reconcileTeamSubtreeGrants,
+  reconcileUserTeamGrants,
+} from "../lib/scopeGrants";
 import { checkAppScopeOwnerRules } from "../lib/appScopeRules";
 import {
   parseRedirectUris,
@@ -985,6 +989,13 @@ app.patch("/:id", async (c) => {
       .run();
   }
 
+  if (
+    body.parent_team_id !== undefined &&
+    body.parent_team_id !== team.parent_team_id
+  ) {
+    await reconcileTeamSubtreeGrants(c.env.DB, id);
+  }
+
   const updated = await c.env.DB.prepare("SELECT * FROM teams WHERE id = ?")
     .bind(id)
     .first<TeamRow>();
@@ -1411,6 +1422,7 @@ app.patch("/:id/members/:userId", async (c) => {
   )
     .bind(body.role, id, targetUserId)
     .run();
+  await reconcileUserTeamGrants(c.env.DB, targetUserId, id);
 
   auditTeam(c, id, "team.member.role_change", {
     resourceType: "user",
@@ -1537,6 +1549,7 @@ app.delete("/:id/members/:userId", async (c) => {
       .bind(id, targetUserId)
       .run();
   }
+  await reconcileUserTeamGrants(c.env.DB, targetUserId, id);
 
   auditTeam(c, id, isSelf ? "team.member.leave" : "team.member.remove", {
     resourceType: "user",

@@ -359,20 +359,20 @@ OAuth 令牌等价端点：`GET /api/oauth/me/social-connections`（`social:read
 这些端点接受 OAuth access token 或个人访问令牌。scope 列于
 [OAuth → 权限范围](oauth.md#权限范围)。
 
-| 路径                                                                     | Scope                                                          |
-| ------------------------------------------------------------------------ | -------------------------------------------------------------- |
-| `GET /me/profile`                                                        | `profile`                                                      |
-| `PATCH /me/profile`                                                      | `profile:write`                                                |
-| `GET` / `POST` / `PATCH` / `DELETE /me/apps[/:id]`                       | `apps:read` / `apps:write`                                     |
-| `GET /me/team-apps`                                                      | `apps:read`                                                    |
-| `GET` / `POST` / `PATCH` / `DELETE /me/teams[/:id]`                      | `teams:read` / `teams:create` / `teams:write` / `teams:delete` |
-| `POST` / `DELETE /me/teams/:id/members`                                  | `teams:write`                                                  |
-| `GET` / `POST` / `DELETE /me/domains`, `POST /me/domains/:domain/verify` | `domains:read` / `domains:write`                               |
-| `GET` / `POST` / `DELETE /me/gpg-keys`                                   | `gpg:read` / `gpg:write`                                       |
-| `GET` / `DELETE /me/social-connections`                                  | `social:read` / `social:write`                                 |
-| `GET /me/team/:teamId/info`, `PATCH`                                     | `team:<id>:read` / `team:<id>:write`                           |
-| `GET` / `POST` / `PATCH` / `DELETE /me/team/:teamId/members[...]`        | `team:<id>:member:read` / `team:<id>:member:write`             |
-| `GET /me/team/:teamId/members/:userId/profile`                           | `team:<id>:member:profile:read`                                |
+| 路径                                                                     | Scope                                                            |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| `GET /me/profile`                                                        | `profile`                                                        |
+| `PATCH /me/profile`                                                      | `profile:write`                                                  |
+| `GET` / `POST` / `PATCH` / `DELETE /me/apps[/:id]`                       | `apps:read` / `apps:write`                                       |
+| `GET /me/team-apps`                                                      | `apps:read`                                                      |
+| `GET` / `POST` / `PATCH` / `DELETE /me/teams[/:id]`                      | `teams:read` / `teams:create` / `teams:write` / `teams:delete`   |
+| `POST` / `DELETE /me/teams/:id/members`                                  | `teams:write`                                                    |
+| `GET` / `POST` / `DELETE /me/domains`, `POST /me/domains/:domain/verify` | `domains:read` / `domains:write`                                 |
+| `GET` / `POST` / `DELETE /me/gpg-keys`                                   | `gpg:read` / `gpg:write`                                         |
+| `GET` / `DELETE /me/social-connections`                                  | `social:read` / `social:write`                                   |
+| `GET /me/team/:teamId/info`, `PATCH`                                     | `team:<id>:read` (成员及以上) / `team:<id>:write` (管理员及以上) |
+| `GET` / `POST` / `PATCH` / `DELETE /me/team/:teamId/members[...]`        | `team:<id>:member:read` / `team:<id>:member:write`               |
+| `GET /me/team/:teamId/members/:userId/profile`                           | `team:<id>:member:profile:read`                                  |
 
 `/me/team/:teamId/...` 路径需要绑定到该团队的令牌（参见
 [OAuth → 团队 scope](oauth.md#团队-scope)）；仅有 `teams:*` 令牌不够。

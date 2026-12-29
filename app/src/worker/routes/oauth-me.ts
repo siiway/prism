@@ -40,6 +40,10 @@ import type { DomainRow, OAuthAppRow, Variables } from "../types";
 import { verifyDpopProof } from "../lib/dpop";
 import { checkMemberAdd } from "../lib/teamRequirements";
 import { REQUESTABLE_SCOPES } from "../lib/scopes";
+import {
+  effectiveTeamGrantRole,
+  reconcileUserTeamGrants,
+} from "../lib/scopeGrants";
 import { challengeStepUp, deriveAcr } from "../lib/stepUp";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
@@ -1089,6 +1093,7 @@ app.delete("/me/teams/:id/members/:userId", async (c) => {
   )
     .bind(teamId, targetUserId)
     .run();
+  await reconcileUserTeamGrants(c.env.DB, targetUserId, teamId);
 
   return c.json({ ok: true });
 });
@@ -1110,32 +1115,23 @@ async function resolveTeamToken(
 
 /**
  * Effective team role for a bearer credential acting on a team:
- *   • PAT (clientId === null) — the user IS the actor, return their own
- *     team role
- *   • OAuth access token — the actor is the *app*; cap by the most-recent
- *     grantor's CURRENT team_members.role. Demote/kick the grantor and
- *     the app's effective rights drop with them.
+ *   • PAT (clientId === null) — the user IS the actor; return their current
+ *     effective team role (direct or inherited from an ancestor team).
+ *   • OAuth access token — verify that THIS token's authorizing user
+ *     (`resolved.userId`) has a recorded team grant for `(clientId, teamId)`
+ *     and cap by that grantor's CURRENT effective team role. Demote/kick the
+ *     grantor and the app's effective rights drop with them, without letting
+ *     another member's grant on the same app widen or revive this token.
  *
- * Returns null if there is no membership row to anchor the action on.
+ * Returns null if the grant was revoked or the user no longer holds a
+ * membership row to anchor the action on.
  */
 async function effectiveTeamRole(
   db: D1Database,
   teamId: string,
   resolved: { userId: string; clientId: string | null },
 ): Promise<string | null> {
-  if (resolved.clientId === null) {
-    const member = await getMember(db, teamId, resolved.userId);
-    return member?.role ?? null;
-  }
-  const grant = await db
-    .prepare(
-      "SELECT grantor_user_id FROM team_scope_grants WHERE client_id = ? AND team_id = ? ORDER BY granted_at DESC LIMIT 1",
-    )
-    .bind(resolved.clientId, teamId)
-    .first<{ grantor_user_id: string }>();
-  if (!grant) return null;
-  const member = await getMember(db, teamId, grant.grantor_user_id);
-  return member?.role ?? null;
+  return effectiveTeamGrantRole(db, teamId, resolved.userId, resolved.clientId);
 }
 
 // GET /api/oauth/me/team/:teamId/info
@@ -1143,6 +1139,9 @@ app.get("/me/team/:teamId/info", async (c) => {
   const teamId = c.req.param("teamId");
   const resolved = await resolveTeamToken(c, teamId, "read");
   if (!resolved) return c.json({ error: "insufficient_scope" }, 403);
+  const actorRole = await effectiveTeamRole(c.env.DB, teamId, resolved);
+  if (!actorRole || !hasRole(actorRole, "member"))
+    return c.json({ error: "actor_not_team_member" }, 403);
 
   const team = await c.env.DB.prepare(
     "SELECT id, name, description, avatar_url, created_at FROM teams WHERE id = ?",
@@ -1171,6 +1170,9 @@ app.patch("/me/team/:teamId/info", async (c) => {
   const teamId = c.req.param("teamId");
   const resolved = await resolveTeamToken(c, teamId, "write");
   if (!resolved) return c.json({ error: "insufficient_scope" }, 403);
+  const actorRole = await effectiveTeamRole(c.env.DB, teamId, resolved);
+  if (!actorRole || !hasRole(actorRole, "admin"))
+    return c.json({ error: "actor_not_team_admin" }, 403);
 
   const body = await c.req.json<{
     name?: string;
@@ -1403,6 +1405,7 @@ app.patch("/me/team/:teamId/members/:userId/role", async (c) => {
   )
     .bind(body.role, teamId, userId)
     .run();
+  await reconcileUserTeamGrants(c.env.DB, userId, teamId);
 
   return c.json({ user_id: userId, role: body.role });
 });
@@ -1432,6 +1435,7 @@ app.delete("/me/team/:teamId/members/:userId", async (c) => {
   )
     .bind(teamId, userId)
     .run();
+  await reconcileUserTeamGrants(c.env.DB, userId, teamId);
 
   return c.json({ ok: true });
 });

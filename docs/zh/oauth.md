@@ -119,7 +119,7 @@ code_challenge = BASE64URL(SHA-256(ASCII(code_verifier)))
 | 单团队 | `team:read`  | 在授权页面上选定的一个团队 | 该团队的所有者、共同所有者或管理员 |
 
 - **`teams:*`**（`read`、`write`、`create`、`delete`）适合作工作区选择器和成员关系同步，并会生成 [`teams` claim](#id-令牌)。
-- **`team:*`**（`read`、`write`、`delete`、`member:read`、`member:write`、`member:profile:read`）绑定到用户选定的团队：`team:read` 在签发的令牌中变为 `team:<team-id>:read`，该令牌只能作用于这一个团队。用户必须是该团队的所有者、共同所有者或管理员（继承的角色同样算数），`team:delete` 还需要所有者或共同所有者。端点位于 `/api/oauth/me/team/:teamId/...`。
+- **`team:*`**（`read`、`write`、`delete`、`member:read`、`member:write`、`member:profile:read`）绑定到用户选定的团队：`team:read` 在签发的令牌中变为 `team:<team-id>:read`，该令牌只能作用于这一个团队。用户必须是该团队的所有者、共同所有者或管理员（继承的角色同样算数），`team:delete` 还需要所有者或共同所有者。端点位于 `/api/oauth/me/team/:teamId/...`。令牌的权限始终受限于授权人当前在该团队中的有效角色——授权人被降级或移出团队时，应用的团队权限也会随之缩减或撤销。
 
 不要同时请求 `teams:*` 和 `team:*`；否则授权页面会同时显示全团队提示和团队选择器。
 

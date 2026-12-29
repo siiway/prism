@@ -139,7 +139,9 @@ Two scope families touch teams. Pick the narrowest one that fits.
   becomes `team:<team-id>:read` in the issued token, and the token can only act
   on that team. The user must be an owner, co-owner or admin of it (inherited
   roles count), and `team:delete` needs an owner or co-owner. Endpoints are under
-  `/api/oauth/me/team/:teamId/...`.
+  `/api/oauth/me/team/:teamId/...`. Each token's authority stays capped by its
+  grantor's current effective role in that team — demoting or removing the
+  grantor narrows or revokes the app's team permissions accordingly.
 
 Don't request `teams:*` and `team:*` together; the consent screen would show both
 an all-teams notice and a team picker.

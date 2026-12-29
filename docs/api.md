@@ -390,20 +390,20 @@ The other step-up endpoints serve Prism's own confirmation page.
 These accept an OAuth access token or a personal access token. Scopes are
 listed in [OAuth → Scopes](oauth.md#scopes).
 
-| Path                                                                     | Scope                                                          |
-| ------------------------------------------------------------------------ | -------------------------------------------------------------- |
-| `GET /me/profile`                                                        | `profile`                                                      |
-| `PATCH /me/profile`                                                      | `profile:write`                                                |
-| `GET` / `POST` / `PATCH` / `DELETE /me/apps[/:id]`                       | `apps:read` / `apps:write`                                     |
-| `GET /me/team-apps`                                                      | `apps:read`                                                    |
-| `GET` / `POST` / `PATCH` / `DELETE /me/teams[/:id]`                      | `teams:read` / `teams:create` / `teams:write` / `teams:delete` |
-| `POST` / `DELETE /me/teams/:id/members`                                  | `teams:write`                                                  |
-| `GET` / `POST` / `DELETE /me/domains`, `POST /me/domains/:domain/verify` | `domains:read` / `domains:write`                               |
-| `GET` / `POST` / `DELETE /me/gpg-keys`                                   | `gpg:read` / `gpg:write`                                       |
-| `GET` / `DELETE /me/social-connections`                                  | `social:read` / `social:write`                                 |
-| `GET /me/team/:teamId/info`, `PATCH`                                     | `team:<id>:read` / `team:<id>:write`                           |
-| `GET` / `POST` / `PATCH` / `DELETE /me/team/:teamId/members[...]`        | `team:<id>:member:read` / `team:<id>:member:write`             |
-| `GET /me/team/:teamId/members/:userId/profile`                           | `team:<id>:member:profile:read`                                |
+| Path                                                                     | Scope                                                                     |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| `GET /me/profile`                                                        | `profile`                                                                 |
+| `PATCH /me/profile`                                                      | `profile:write`                                                           |
+| `GET` / `POST` / `PATCH` / `DELETE /me/apps[/:id]`                       | `apps:read` / `apps:write`                                                |
+| `GET /me/team-apps`                                                      | `apps:read`                                                               |
+| `GET` / `POST` / `PATCH` / `DELETE /me/teams[/:id]`                      | `teams:read` / `teams:create` / `teams:write` / `teams:delete`            |
+| `POST` / `DELETE /me/teams/:id/members`                                  | `teams:write`                                                             |
+| `GET` / `POST` / `DELETE /me/domains`, `POST /me/domains/:domain/verify` | `domains:read` / `domains:write`                                          |
+| `GET` / `POST` / `DELETE /me/gpg-keys`                                   | `gpg:read` / `gpg:write`                                                  |
+| `GET` / `DELETE /me/social-connections`                                  | `social:read` / `social:write`                                            |
+| `GET /me/team/:teamId/info`, `PATCH`                                     | `team:<id>:read` (member or higher) / `team:<id>:write` (admin or higher) |
+| `GET` / `POST` / `PATCH` / `DELETE /me/team/:teamId/members[...]`        | `team:<id>:member:read` / `team:<id>:member:write`                        |
+| `GET /me/team/:teamId/members/:userId/profile`                           | `team:<id>:member:profile:read`                                           |
 
 The `/me/team/:teamId/...` paths need a token bound to that team (see
 [OAuth → Team scopes](oauth.md#team-scopes)); a `teams:*` token isn't enough.

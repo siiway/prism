@@ -87,6 +87,7 @@ import {
   verifyAppPkce,
 } from "../lib/oauthClients";
 import { resolveRequestedScopes } from "../lib/requestedScopes";
+import { filterBoundTeamScopesForUser } from "../lib/scopeGrants";
 import { deriveAcr } from "../lib/stepUp";
 import stepUpRoutes from "./oauth-stepup";
 import registrationRoutes from "./oauth-registration";
@@ -1373,7 +1374,16 @@ app.post("/token", rejectRepeatedParams, async (c) => {
     if (!user || !user.is_active)
       return c.json({ error: "invalid_grant" }, 400);
 
-    const scopes = JSON.parse(codeRow.scopes) as string[];
+    const rawScopes = JSON.parse(codeRow.scopes) as string[];
+    const scopes = await filterBoundTeamScopesForUser(
+      c.env.DB,
+      user.id,
+      clientId,
+      rawScopes,
+    );
+    if (rawScopes.length > 0 && scopes.every((s) => s === "offline_access")) {
+      return c.json({ error: "invalid_grant" }, 400);
+    }
     const resources = parseResources(codeRow.resource);
     const hasOffline = scopes.includes("offline_access");
     const { atTtl, rtTtl } = tokenTtls(user, config);
@@ -1490,7 +1500,19 @@ app.post("/token", rejectRepeatedParams, async (c) => {
     if (!user || !user.is_active)
       return c.json({ error: "invalid_grant" }, 400);
 
-    const scopes = JSON.parse(tokenRow.scopes) as string[];
+    const rawScopes = JSON.parse(tokenRow.scopes) as string[];
+    const scopes = await filterBoundTeamScopesForUser(
+      c.env.DB,
+      user.id,
+      tokenRow.client_id,
+      rawScopes,
+    );
+    if (rawScopes.length > 0 && scopes.every((s) => s === "offline_access")) {
+      await c.env.DB.prepare("DELETE FROM oauth_tokens WHERE id = ?")
+        .bind(tokenRow.id)
+        .run();
+      return c.json({ error: "invalid_grant" }, 400);
+    }
     const resources = parseResources(tokenRow.resource);
     const { atTtl } = tokenTtls(user, config);
 
@@ -1516,12 +1538,13 @@ app.post("/token", rejectRepeatedParams, async (c) => {
     const storedNewRefresh = await hashSecret(c.env, newRefreshToken);
     const rotated = await c.env.DB.prepare(
       `UPDATE oauth_tokens
-          SET access_token = ?, expires_at = ?,
+          SET access_token = ?, scopes = ?, expires_at = ?,
               refresh_token = ?, previous_refresh_token = ?, dpop_jkt = ?
         WHERE id = ? AND refresh_token = ?`,
     )
       .bind(
         storedNewAccess,
+        JSON.stringify(scopes),
         now + atTtl,
         storedNewRefresh,
         tokenRow.refresh_token,
@@ -1817,6 +1840,20 @@ app.post("/token", rejectRepeatedParams, async (c) => {
       .first<UserRow>();
     if (!user || !user.is_active)
       return c.json({ error: "invalid_grant" }, 400);
+
+    const filteredScopes = await filterBoundTeamScopesForUser(
+      c.env.DB,
+      user.id,
+      subject.clientId,
+      newScopes,
+    );
+    if (
+      newScopes.length > 0 &&
+      filteredScopes.every((s) => s === "offline_access")
+    ) {
+      return c.json({ error: "invalid_grant" }, 400);
+    }
+    newScopes = filteredScopes;
 
     // The new token can't outlive the one it came from; otherwise exchanging
     // each token for the next would keep access alive with no refresh token.
