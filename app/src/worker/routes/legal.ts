@@ -13,6 +13,10 @@ import { Hono } from "hono";
 import { auditRequestAction } from "../lib/audit";
 import { MIGRATIONS_PENDING, readWithFallback } from "../lib/schema";
 import {
+  registerMarkdownImageMappings,
+  sweepOrphanedImageProxyMappings,
+} from "../lib/proxyImage";
+import {
   LEGAL_SLUGS,
   LEGAL_MAX_BYTES,
   isLegalSlug,
@@ -112,6 +116,12 @@ adminRoutes.put("/:doc", async (c) => {
   const wasPublished = !!before?.content;
 
   await upsertLegalDocument(c.env.DB, doc, content, admin.id);
+  // The pages are public: signed-out readers can't register an image, so the
+  // saved document has to.
+  await registerMarkdownImageMappings(c.env.DB, content, admin.id);
+  c.executionCtx.waitUntil(
+    sweepOrphanedImageProxyMappings(c.env.DB).catch(() => {}),
+  );
 
   auditRequestAction(c, {
     action: !content

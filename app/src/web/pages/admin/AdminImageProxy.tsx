@@ -23,8 +23,10 @@ import {
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import { apiErrorText } from "../../lib/apiError";
 import type { SiteConfig } from "../../types";
+import type { ImageProxyResourceType } from "../../../shared/codes";
 import { useApi } from "../../lib/api-context";
 import {
   CheckboxField,
@@ -76,14 +78,35 @@ const useStyles = makeStyles({
     alignItems: "center",
     gap: "4px",
     maxWidth: "100%",
+    minWidth: 0,
     color: tokens.colorNeutralForeground1,
     textDecorationLine: "none",
     ":hover": { textDecorationLine: "underline" },
   },
+  // Only the address shrinks; the external-link icon stays whole.
   urlText: {
+    minWidth: 0,
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
+  },
+  urlIcon: { flexShrink: 0 },
+  resources: {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "flex-start",
+    gap: "2px",
+    minWidth: 0,
+  },
+  resource: {
+    maxWidth: "100%",
+    minWidth: 0,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    color: tokens.colorNeutralForeground1,
+    textDecorationLine: "none",
+    ":hover": { textDecorationLine: "underline" },
   },
   mono: { fontFamily: tokens.fontFamilyMonospace },
   creator: {
@@ -300,6 +323,16 @@ interface Creator {
   label: string;
 }
 
+/** Where a row's "used by" link opens the resource it names. */
+const RESOURCE_PATH: Record<ImageProxyResourceType, (id: string) => string> = {
+  user: (id) => `/admin/users/${id}`,
+  team: (id) => `/teams/${id}`,
+  app: (id) => `/apps/${id}`,
+  oauth_source: (id) => `/admin/connections/${id}`,
+  notice: (id) => `/admin/notices/${id}`,
+  legal: () => `/admin/settings/legal`,
+};
+
 function Mappings() {
   const api = useApi();
   const styles = useStyles();
@@ -496,22 +529,39 @@ function Mappings() {
                             className={styles.url}
                           >
                             <span className={styles.urlText}>{m.url}</span>
-                            <OpenRegular aria-hidden />
+                            <OpenRegular
+                              aria-hidden
+                              className={styles.urlIcon}
+                            />
                           </a>
                         </Tooltip>
                       }
                       sub={<span className={styles.mono}>{m.id}</span>}
                     />,
-                    m.resources.length
-                      ? m.resources
-                          .map((r) =>
-                            t(`admin.imageProxyUsedBy_${r.type}`, {
-                              name: r.name,
-                              defaultValue: `${r.type}: ${r.name}`,
-                            }),
-                          )
-                          .join(", ")
-                      : t("admin.avatarProxyNoResources"),
+                    m.resources.length ? (
+                      <span key="resources" className={styles.resources}>
+                        {m.resources.map((r) => (
+                          <Link
+                            key={`${r.type}:${r.id}`}
+                            to={RESOURCE_PATH[r.type](r.id)}
+                            className={styles.resource}
+                          >
+                            {r.type === "legal"
+                              ? t(
+                                  r.id === "terms"
+                                    ? "admin.termsOfService"
+                                    : "admin.privacyPolicy",
+                                )
+                              : t(`admin.imageProxyUsedBy_${r.type}`, {
+                                  name: r.name,
+                                  defaultValue: `${r.type}: ${r.name}`,
+                                })}
+                          </Link>
+                        ))}
+                      </span>
+                    ) : (
+                      t("admin.avatarProxyNoResources")
+                    ),
                     who ? (
                       <Tooltip
                         key="who"

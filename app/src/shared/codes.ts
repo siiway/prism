@@ -35,7 +35,8 @@ export const MAINTENANCE_JOB_KEYS = [
 export type MaintenanceJobKey = (typeof MAINTENANCE_JOB_KEYS)[number];
 
 /** What can point at a proxied image. */
-export type ImageProxyResourceType = "user" | "team" | "app" | "oauth_source";
+export type ImageProxyResourceType =
+  "user" | "team" | "app" | "oauth_source" | "notice" | "legal";
 
 /** KV namespaces the admin KV browser can open. */
 export type KvNamespaceKey = "sessions" | "cache";

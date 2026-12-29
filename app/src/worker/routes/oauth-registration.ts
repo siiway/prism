@@ -25,6 +25,7 @@ import {
 } from "../lib/scopes";
 import type { OAuthAppRow, Variables } from "../types";
 import { validateOutboundUrl } from "../lib/safeFetch";
+import { registerImageProxyMappingForWrite } from "../lib/proxyImage";
 import {
   DEVICE_GRANT_TYPE,
   TOKEN_EXCHANGE_GRANT_TYPE,
@@ -286,6 +287,7 @@ app.post(
         now,
       )
       .run();
+    await registerImageProxyMappingForWrite(c.env.DB, body.logo_uri, user.id);
 
     const app = await c.env.DB.prepare("SELECT * FROM oauth_apps WHERE id = ?")
       .bind(id)
@@ -383,6 +385,13 @@ app.put("/register/:client_id", async (c) => {
       app.id,
     )
     .run();
+  // The request carries the client's own token, not a session: the app's
+  // owner is the closest there is to who set the icon.
+  await registerImageProxyMappingForWrite(
+    c.env.DB,
+    body.logo_uri,
+    app.owner_id,
+  );
   const updated = await c.env.DB.prepare(
     "SELECT * FROM oauth_apps WHERE id = ?",
   )

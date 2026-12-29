@@ -6,14 +6,16 @@
 // first use, and returns the public proxy URL the client can fetch.
 //
 // id = first 32 hex chars of sha256(url). Deterministic so repeat calls
-// for the same URL return the same id; INSERT OR IGNORE keeps the table
-// duplicate-free across racing handlers.
+// for the same URL return the same id; the insert is an upsert, so a write
+// path can also fill in the attribution of a row a render created first.
 //
 // An isolate-level Map memoizes already-registered URLs so a single page
 // render with several proxied images doesn't write the same row over and
 // over.
 
 import { sha256Hex } from "./crypto";
+import { readWithFallback } from "./schema";
+import { marked } from "marked";
 
 const memoCache = new Map<string, string>();
 
@@ -26,6 +28,12 @@ async function imageProxyId(url: string): Promise<string> {
   return (await sha256Hex(url)).slice(0, 32);
 }
 
+/** Is this a URL the proxy would fetch, rather than a local asset it serves
+ *  directly? Local upload paths ("/api/assets/…") never need a mapping. */
+function isProxyableUrl(url: string): boolean {
+  return /^https:\/\//i.test(url);
+}
+
 /**
  * Persist a (url -> id) mapping if missing and return the id.
  * Use this from write paths (avatar updates, OAuth app icon edits, social
@@ -34,23 +42,60 @@ async function imageProxyId(url: string): Promise<string> {
  * createdBy is the user this mapping should be attributed to in the admin
  * panel. Pass null for system-driven server-side renders where no single
  * user owns the URL (the user/team/app row already attributes the data).
+ *
+ * A mapping usually first appears through a render or a form preview, which
+ * have no user to name. A write path naming one therefore fills in the
+ * attribution on a row that already exists and has none; whoever was
+ * recorded first keeps it. Call it before the response reads the URL back,
+ * because that read registers it without a user.
+ *
+ * created_at is refreshed on every call: a write that reuses a mapping also
+ * makes it in use again, and the orphan sweep only spares rows newer than its
+ * grace window — a stale created_at would let it delete a URL just written.
  */
 export async function registerImageProxyMapping(
   db: D1Database,
   url: string,
   createdBy: string | null = null,
 ): Promise<string> {
-  const cached = memoCache.get(url);
-  if (cached) return cached;
   const id = await imageProxyId(url);
+  if (!createdBy) {
+    const cached = memoCache.get(url);
+    if (cached) return cached;
+  }
   await db
     .prepare(
-      "INSERT OR IGNORE INTO image_proxy_mappings (id, url, created_by, created_at) VALUES (?, ?, ?, ?)",
+      `INSERT INTO image_proxy_mappings (id, url, created_by, created_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT DO UPDATE SET
+         created_by = COALESCE(image_proxy_mappings.created_by, excluded.created_by),
+         created_at = excluded.created_at`,
     )
     .bind(id, url, createdBy, Math.floor(Date.now() / 1000))
     .run();
   memoCache.set(url, id);
   return id;
+}
+
+/**
+ * Register a URL a write path just saved, attributed to whoever saved it.
+ *
+ * Local assets and non-https values are skipped: the proxy only serves https
+ * URLs, so a mapping for anything else would be dead weight the sweep later
+ * removes. Failures are logged and swallowed — the row is already committed,
+ * so a mapping error must not turn a successful save into an error response.
+ */
+export async function registerImageProxyMappingForWrite(
+  db: D1Database,
+  url: string | null | undefined,
+  createdBy: string | null,
+): Promise<void> {
+  if (!url || !isProxyableUrl(url)) return;
+  try {
+    await registerImageProxyMapping(db, url, createdBy);
+  } catch (err) {
+    console.error("[image-proxy] failed to register mapping:", err);
+  }
 }
 
 /**
@@ -74,24 +119,63 @@ export async function proxyImageUrl(
   return `${baseUrl}/api/proxy/image/${id}`;
 }
 
-const HTML_IMG_RE = /<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi;
-const MD_IMG_RE = /!\[[^\]]*\]\(\s*([^)\s]+)/g;
+const HTML_IMG_SRC_RE = /<img\b[^>]*\bsrc\s*=\s*"([^"]+)"/gi;
 
-/**
- * Pull every https:// image URL out of a markdown blob — both <img src=…>
- * and ![alt](url) forms. Used by the README save paths so anonymous
- * profile viewers (who can't hit the authenticated /register endpoint)
- * still find each embedded image already mapped.
- */
-function extractMarkdownImageUrls(source: string): string[] {
-  const urls = new Set<string>();
-  let m: RegExpExecArray | null;
-  while ((m = HTML_IMG_RE.exec(source)) !== null) urls.add(m[1]);
-  while ((m = MD_IMG_RE.exec(source)) !== null) urls.add(m[1]);
-  return [...urls].filter((u) => /^https:\/\//i.test(u));
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+};
+
+/** Undo the HTML entities marked emits in attribute values, so the stored URL
+ *  is the one the browser requests (matching what the client's DOMPurify pass
+ *  hands to the proxy). */
+function decodeHtmlEntities(value: string): string {
+  return value.replace(
+    /&(#x[0-9a-f]+|#\d+|[a-z]+);/gi,
+    (match, body: string) => {
+      if (body[0] === "#") {
+        const code =
+          body[1] === "x" || body[1] === "X"
+            ? Number.parseInt(body.slice(2), 16)
+            : Number.parseInt(body.slice(1), 10);
+        return Number.isFinite(code) ? String.fromCodePoint(code) : match;
+      }
+      return NAMED_ENTITIES[body.toLowerCase()] ?? match;
+    },
+  );
 }
 
-/** Register every image URL embedded in a markdown blob. Idempotent. */
+/**
+ * Pull every https:// image URL out of a markdown blob.
+ *
+ * Parses with marked — the same parser the client renders with — and reads
+ * the <img src> the HTML ends up with. That covers inline, reference-style
+ * and angle-bracket destinations and correctly unwraps parentheses inside a
+ * URL (`![a](https://x/y(1).png)`), none of which a regex over the source
+ * gets right. Used by the README, notice and legal-document save paths so a
+ * signed-out viewer, who can't hit the authenticated /register endpoint,
+ * still finds every embedded image already mapped.
+ */
+export function extractMarkdownImageUrls(source: string): string[] {
+  const html = marked.parse(source, { async: false, gfm: true }) as string;
+  const urls = new Set<string>();
+  let m: RegExpExecArray | null;
+  HTML_IMG_SRC_RE.lastIndex = 0;
+  while ((m = HTML_IMG_SRC_RE.exec(html)) !== null)
+    urls.add(decodeHtmlEntities(m[1]));
+  return [...urls].filter(isProxyableUrl);
+}
+
+/**
+ * Register every image URL embedded in a markdown blob. Idempotent.
+ *
+ * Each URL is registered independently and a failure is swallowed: the
+ * document that holds the markdown is already committed by the time this
+ * runs, so a mapping error must not turn the save into an error response.
+ */
 export async function registerMarkdownImageMappings(
   db: D1Database,
   source: string | null | undefined,
@@ -101,7 +185,7 @@ export async function registerMarkdownImageMappings(
   const urls = extractMarkdownImageUrls(source);
   if (urls.length === 0) return;
   await Promise.all(
-    urls.map((u) => registerImageProxyMapping(db, u, createdBy)),
+    urls.map((u) => registerImageProxyMappingForWrite(db, u, createdBy)),
   );
 }
 
@@ -123,42 +207,68 @@ export async function collectReferencedImageUrls(
     urls.add(trimmed);
   };
 
-  const [users, teams, apps, sources, siteIcon, readmes, ghReadmes] =
-    await Promise.all([
-      db
-        .prepare(
-          "SELECT avatar_url FROM users WHERE avatar_url IS NOT NULL AND avatar_url != ''",
-        )
-        .all<{ avatar_url: string }>(),
-      db
-        .prepare(
-          "SELECT avatar_url FROM teams WHERE avatar_url IS NOT NULL AND avatar_url != ''",
-        )
-        .all<{ avatar_url: string }>(),
-      db
-        .prepare(
-          "SELECT icon_url FROM oauth_apps WHERE icon_url IS NOT NULL AND icon_url != ''",
-        )
-        .all<{ icon_url: string }>(),
-      db
-        .prepare(
-          "SELECT icon_url FROM oauth_sources WHERE icon_url IS NOT NULL AND icon_url != ''",
-        )
-        .all<{ icon_url: string }>(),
-      db
-        .prepare("SELECT value FROM site_config WHERE key = 'site_icon_url'")
-        .first<{ value: string }>(),
-      db
-        .prepare(
-          "SELECT profile_readme FROM users WHERE profile_readme IS NOT NULL AND profile_readme != ''",
-        )
-        .all<{ profile_readme: string }>(),
-      db
-        .prepare(
-          "SELECT content FROM github_readme_cache WHERE content IS NOT NULL AND status = 200",
-        )
-        .all<{ content: string }>(),
-    ]);
+  const [
+    users,
+    teams,
+    apps,
+    sources,
+    siteIcon,
+    readmes,
+    ghReadmes,
+    notices,
+    legal,
+  ] = await Promise.all([
+    db
+      .prepare(
+        "SELECT avatar_url FROM users WHERE avatar_url IS NOT NULL AND avatar_url != ''",
+      )
+      .all<{ avatar_url: string }>(),
+    db
+      .prepare(
+        "SELECT avatar_url FROM teams WHERE avatar_url IS NOT NULL AND avatar_url != ''",
+      )
+      .all<{ avatar_url: string }>(),
+    db
+      .prepare(
+        "SELECT icon_url FROM oauth_apps WHERE icon_url IS NOT NULL AND icon_url != ''",
+      )
+      .all<{ icon_url: string }>(),
+    db
+      .prepare(
+        "SELECT icon_url FROM oauth_sources WHERE icon_url IS NOT NULL AND icon_url != ''",
+      )
+      .all<{ icon_url: string }>(),
+    db
+      .prepare("SELECT value FROM site_config WHERE key = 'site_icon_url'")
+      .first<{ value: string }>(),
+    db
+      .prepare(
+        "SELECT profile_readme FROM users WHERE profile_readme IS NOT NULL AND profile_readme != ''",
+      )
+      .all<{ profile_readme: string }>(),
+    db
+      .prepare(
+        "SELECT content FROM github_readme_cache WHERE content IS NOT NULL AND status = 200",
+      )
+      .all<{ content: string }>(),
+    // Both tables came from a later migration; on an instance that hasn't
+    // applied it, the sweep must still run for everything else.
+    readWithFallback(
+      async () =>
+        (await db.prepare("SELECT body FROM notices").all<{ body: string }>())
+          .results,
+      [] as Array<{ body: string }>,
+    ),
+    readWithFallback(
+      async () =>
+        (
+          await db
+            .prepare("SELECT content FROM legal_documents")
+            .all<{ content: string }>()
+        ).results,
+      [] as Array<{ content: string }>,
+    ),
+  ]);
 
   for (const r of users.results) add(r.avatar_url);
   for (const r of teams.results) add(r.avatar_url);
@@ -177,6 +287,12 @@ export async function collectReferencedImageUrls(
     for (const u of extractMarkdownImageUrls(r.profile_readme)) add(u);
   }
   for (const r of ghReadmes.results) {
+    for (const u of extractMarkdownImageUrls(r.content)) add(u);
+  }
+  for (const r of notices) {
+    for (const u of extractMarkdownImageUrls(r.body)) add(u);
+  }
+  for (const r of legal) {
     for (const u of extractMarkdownImageUrls(r.content)) add(u);
   }
 
