@@ -146,7 +146,7 @@ export function Authorize() {
     action: "approve" | "deny",
     mode: "once" | "always" = "once",
   ) => {
-    if (!data) return;
+    if (!data || loading) return;
     setTeamScopeError(null);
     setLoading(true);
     try {
@@ -216,10 +216,18 @@ export function Authorize() {
         if (params.state) url.searchParams.set("state", params.state);
         window.location.href = url.toString();
       }
-    } finally {
-      setLoading(false);
     }
   };
+
+  // If the user navigates back and the browser restores this page from
+  // bfcache, don't leave the action buttons permanently disabled.
+  useEffect(() => {
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) setLoading(false);
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
 
   // A "reauth_done" marker on the URL means the user just re-authenticated for
   // this request (we set it on the return from /login), so a prompt=login /

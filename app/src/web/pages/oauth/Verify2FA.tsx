@@ -139,7 +139,7 @@ export function Verify2FA() {
       : totpCode.trim().length > 0);
 
   const handleDecision = async (decision: "approve" | "deny") => {
-    if (!data) return;
+    if (!data || loading) return;
     setErrorMsg(null);
     setLoading(true);
     try {
@@ -210,10 +210,18 @@ export function Verify2FA() {
       } else {
         setLoading(false);
       }
-    } finally {
-      setLoading(false);
     }
   };
+
+  // If the user navigates back and the browser restores this page from
+  // bfcache, don't leave the action buttons permanently disabled.
+  useEffect(() => {
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) setLoading(false);
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
 
   const handlePasskeyVerify = async () => {
     setErrorMsg(null);
