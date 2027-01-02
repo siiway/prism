@@ -40,7 +40,6 @@ import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
-  ApiError,
   type AuditWebhook,
   type AuditWebhookInput,
   type AuditWebhookKind,
@@ -65,6 +64,8 @@ import {
 } from "../lib/auditEvents";
 
 const SECRET_MASK = "__prism_secret_unchanged__";
+
+class FormValidationError extends Error {}
 
 // Response body caps for the "last push" summary line.
 const MAX_BODY_CHARS = 128;
@@ -355,11 +356,16 @@ export function AuditWebhooks({
     } else {
       let headers: Record<string, string> = {};
       if (form.headers.trim()) {
+        let parsed: unknown;
         try {
-          headers = JSON.parse(form.headers) as Record<string, string>;
+          parsed = JSON.parse(form.headers);
         } catch {
-          throw new Error(t("audit.invalidHeaders"));
+          throw new FormValidationError(t("audit.invalidHeaders"));
         }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new FormValidationError(t("audit.invalidHeaders"));
+        }
+        headers = parsed as Record<string, string>;
       }
       config = {
         url: form.url,
@@ -383,7 +389,8 @@ export function AuditWebhooks({
     if (!form.name.trim()) return false;
     if (!form.events.trim()) return false;
     if (form.kind === "discord") return secretFilled(form.webhook_url);
-    if (form.kind === "telegram") return secretFilled(form.bot_token);
+    if (form.kind === "telegram")
+      return secretFilled(form.bot_token) && form.chat_id.trim().length > 0;
     return form.url.trim().length > 0;
   })();
 
@@ -402,9 +409,9 @@ export function AuditWebhooks({
     } catch (err) {
       showMsg(
         "error",
-        err instanceof ApiError || err instanceof Error
+        err instanceof FormValidationError
           ? err.message
-          : t("audit.webhookSaveFailed"),
+          : apiErrorText(err, t("audit.webhookSaveFailed")),
       );
     } finally {
       setSaving(false);

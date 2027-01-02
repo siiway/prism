@@ -27,6 +27,7 @@ import {
   recordAudit,
   recordAccountDeletion,
   auditRequestMeta,
+  safeJsonParse,
 } from "../lib/audit";
 import {
   deliverUserEmailNotifications,
@@ -470,12 +471,8 @@ app.patch("/me", async (c) => {
         beforeRow.profile_readme_source_meta !== row.profile_readme_source_meta
       ) {
         changes.profile_readme_source_meta = {
-          from: beforeRow.profile_readme_source_meta
-            ? JSON.parse(beforeRow.profile_readme_source_meta)
-            : null,
-          to: row.profile_readme_source_meta
-            ? JSON.parse(row.profile_readme_source_meta)
-            : null,
+          from: safeJsonParse(beforeRow.profile_readme_source_meta, null),
+          to: safeJsonParse(row.profile_readme_source_meta, null),
         };
       }
     }
@@ -542,7 +539,8 @@ app.patch("/me", async (c) => {
       c.env.APP_URL,
     ).catch(() => {}),
   );
-  return c.json({ user: await selfUser(c.env.APP_URL, c.env.DB, row!) });
+  if (!row) return c.json({ error: "user_not_found" }, 404);
+  return c.json({ user: await selfUser(c.env.APP_URL, c.env.DB, row) });
 });
 
 // Change password
@@ -910,25 +908,36 @@ app.delete("/me", async (c) => {
     }
   }
 
-  // Before the delete — the membership rows this reads go with the user.
-  await recordAccountDeletion(
-    c.env,
-    c.executionCtx,
-    { id: row.id, username: row.username },
-    {
-      actorId: row.id,
-      actorName: row.username,
-      cause: "self",
-      ...auditRequestMeta(c),
-      metadata: {
-        email: row.email,
-        role: row.role,
-        origin_team_id: row.origin_team_id,
+  // Pre-read memberships (they cascade-delete with the user), delete first,
+  // and only emit deletion audit events if this request actually removed the row.
+  const { results: memberships } = await c.env.DB.prepare(
+    "SELECT team_id FROM team_members WHERE user_id = ?",
+  )
+    .bind(user.id)
+    .all<{ team_id: string }>();
+  const del = await c.env.DB.prepare("DELETE FROM users WHERE id = ?")
+    .bind(user.id)
+    .run();
+  if ((del.meta.changes ?? 0) > 0) {
+    await recordAccountDeletion(
+      c.env,
+      c.executionCtx,
+      { id: row.id, username: row.username },
+      {
+        actorId: row.id,
+        actorName: row.username,
+        cause: "self",
+        teamIds: memberships.map((m) => m.team_id),
+        extraTeamIds: row.origin_team_id ? [row.origin_team_id] : undefined,
+        ...auditRequestMeta(c),
+        metadata: {
+          email: row.email,
+          role: row.role,
+          origin_team_id: row.origin_team_id,
+        },
       },
-    },
-  );
-
-  await c.env.DB.prepare("DELETE FROM users WHERE id = ?").bind(user.id).run();
+    );
+  }
   // Avatar + every README image just lost their owning row — sweep so
   // those URLs stop being servable instead of waiting for the next cron.
   c.executionCtx.waitUntil(
@@ -1160,26 +1169,28 @@ app.delete("/me/emails/:id", async (c) => {
     }>();
   if (!emailRow) return c.json({ error: "email_not_found" }, 404);
 
-  await c.env.DB.prepare("DELETE FROM user_emails WHERE id = ?")
+  const del = await c.env.DB.prepare("DELETE FROM user_emails WHERE id = ?")
     .bind(c.req.param("id"))
     .run();
 
-  auditRequestAction(
-    c,
-    {
-      action: "user.email.remove",
-      resourceType: "user_email",
-      resourceId: emailRow.id,
-      resourceName: emailRow.email,
-      metadata: {
-        email_id: emailRow.id,
-        email: emailRow.email,
-        was_verified: emailRow.verified === 1,
-        verified_via: emailRow.verified_via,
+  if ((del.meta.changes ?? 0) > 0) {
+    auditRequestAction(
+      c,
+      {
+        action: "user.email.remove",
+        resourceType: "user_email",
+        resourceId: emailRow.id,
+        resourceName: emailRow.email,
+        metadata: {
+          email_id: emailRow.id,
+          email: emailRow.email,
+          was_verified: emailRow.verified === 1,
+          verified_via: emailRow.verified_via,
+        },
       },
-    },
-    [{ scope: "user", scopeId: user.id }],
-  );
+      [{ scope: "user", scopeId: user.id }],
+    );
+  }
 
   return c.json({ ok: true });
 });

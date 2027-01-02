@@ -11,7 +11,7 @@
 // Telegram / General) so owners get real-time pushes. Delivery is always
 // best-effort and must be wrapped in ctx.waitUntil at the call site.
 
-import { randomId } from "./crypto";
+import { randomId, sha256Hex } from "./crypto";
 import { decryptSecret } from "./secretCrypto";
 import { safeFetch, validateOutboundUrl } from "./safeFetch";
 import { geoJson } from "./geo";
@@ -288,16 +288,70 @@ export function dedupeAuditTargets(targets: AuditTarget[]): AuditTarget[] {
   return out;
 }
 
+/** Parse JSON defensively inside audit builders so a corrupt DB column can
+ *  never crash the route being audited. */
+export function safeJsonParse<T>(
+  raw: string | null | undefined,
+  fallback: T,
+): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+/** Strip userinfo, query string, and fragment from URLs before persisting them
+ *  in audit events or forwarding them to external webhooks. */
+export function sanitizeAuditUrl(
+  raw: string | null | undefined,
+): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const u = new URL(trimmed);
+    return `${u.origin}${u.pathname}`;
+  } catch {
+    return trimmed.replace(/[?#].*$/, "");
+  }
+}
+
+/** Non-reversible deterministic identifier for an invite token in audit logs
+ *  (never leaks a plaintext token prefix and never collides on `__HASH_v1__`). */
+export async function inviteAuditId(token: string): Promise<string> {
+  return `invite:${(await sha256Hex(token)).slice(0, 12)}`;
+}
+
+/** True when a target scope may receive actor-private credential identifiers
+ *  such as `session_id`, `pat_id`, `pat_name`, or `token_id`. */
+export function targetGetsPrivateAuth(
+  target: AuditTarget,
+  actorId: string | null,
+): boolean {
+  return (
+    target.scope === "platform" ||
+    (target.scope === "user" && actorId !== null && target.scopeId === actorId)
+  );
+}
+
 /** Describe how the current request authenticated (session, PAT, or app-self)
- *  so audit entries distinguish browser actions from API tokens. */
+ *  so audit entries distinguish browser actions from API tokens. Pass
+ *  `{ includePrivate: false }` when writing to a non-actor scope so live
+ *  `session_id` / `pat_id` / `pat_name` never leak across scopes. */
 export function auditAuthContext(
   c: Context<{ Bindings: Env; Variables: Variables }>,
+  opts: { includePrivate?: boolean } = {},
 ): Record<string, unknown> {
+  const includePrivate = opts.includePrivate !== false;
   if (c.get("patAuth")) {
     return {
       auth_via: "pat",
-      ...(c.get("patId") ? { pat_id: c.get("patId") } : {}),
-      ...(c.get("patName") ? { pat_name: c.get("patName") } : {}),
+      ...(includePrivate && c.get("patId") ? { pat_id: c.get("patId") } : {}),
+      ...(includePrivate && c.get("patName")
+        ? { pat_name: c.get("patName") }
+        : {}),
     };
   }
   const appSelf = c.get("appSelfAuth");
@@ -310,7 +364,10 @@ export function auditAuthContext(
   }
   const sessionId = c.get("sessionId");
   if (sessionId) {
-    return { auth_via: "session", session_id: sessionId };
+    return {
+      auth_via: "session",
+      ...(includePrivate ? { session_id: sessionId } : {}),
+    };
   }
   return {};
 }
@@ -350,9 +407,11 @@ export function auditRequestAction(
 ): void {
   const actor = c.get("user");
   const appSelf = c.get("appSelfAuth");
+  const actorId = actor?.id ?? appSelf?.appId ?? null;
   const meta = auditRequestMeta(c);
-  const authCtx = auditAuthContext(c);
-  const mergedMetadata =
+  const privateAuthCtx = auditAuthContext(c, { includePrivate: true });
+  const publicAuthCtx = auditAuthContext(c, { includePrivate: false });
+  const mergeMeta = (authCtx: Record<string, unknown>) =>
     entry.metadata &&
     typeof entry.metadata === "object" &&
     !Array.isArray(entry.metadata)
@@ -360,10 +419,11 @@ export function auditRequestAction(
       : entry.metadata === undefined
         ? authCtx
         : { ...authCtx, value: entry.metadata };
+  const privateMeta = mergeMeta(privateAuthCtx);
+  const publicMeta = mergeMeta(publicAuthCtx);
   const base = {
     ...entry,
-    metadata: mergedMetadata,
-    actorId: actor?.id ?? appSelf?.appId ?? null,
+    actorId,
     actorName: actor?.username ?? appSelf?.clientId ?? null,
     ip: meta.ip ?? getIp(c),
     userAgent: meta.userAgent,
@@ -374,7 +434,11 @@ export function auditRequestAction(
     recordAudit(
       c.env,
       c.executionCtx,
-      uniqueTargets.map((t) => ({ ...base, ...t })),
+      uniqueTargets.map((t) => ({
+        ...base,
+        ...t,
+        metadata: targetGetsPrivateAuth(t, actorId) ? privateMeta : publicMeta,
+      })),
     ),
   );
 }

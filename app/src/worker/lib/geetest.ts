@@ -45,13 +45,33 @@ export async function verifyGeetestDetailed(
   captchaKey: string,
   failOpen: boolean,
 ): Promise<GeetestVerifyDetail> {
+  if (!output || typeof output !== "object" || Array.isArray(output)) {
+    return { ok: false, failedOpen: false, reason: "invalid_fields" };
+  }
   const { lot_number, captcha_output, pass_token, gen_time } = output;
-  if (!lot_number || !captcha_output || !pass_token || !gen_time) {
+  if (
+    typeof lot_number !== "string" ||
+    typeof captcha_output !== "string" ||
+    typeof pass_token !== "string" ||
+    typeof gen_time !== "string" ||
+    !lot_number ||
+    !captcha_output ||
+    !pass_token ||
+    !gen_time
+  ) {
     // Structurally invalid or missing output is ALWAYS rejected — fail-open
     // covers a GeeTest outage, not a client that simply sent nothing. Accepting
     // an empty `geetest` object here would let anyone bypass the captcha
     // whenever the operator enabled fail-open.
     return { ok: false, failedOpen: false, reason: "missing_fields" };
+  }
+  if (
+    lot_number.length > 128 ||
+    gen_time.length > 32 ||
+    captcha_output.length > 4096 ||
+    pass_token.length > 1024
+  ) {
+    return { ok: false, failedOpen: false, reason: "invalid_fields" };
   }
 
   let signToken: string;

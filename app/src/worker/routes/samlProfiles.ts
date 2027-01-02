@@ -175,27 +175,29 @@ app.post("/:id/share", async (c) => {
   if (limited) return limited;
   // Same row, same ID: the app it was made for keeps seeing the same user.
   const now = Math.floor(Date.now() / 1000);
-  await c.env.DB.prepare(
+  const upd = await c.env.DB.prepare(
     `UPDATE saml_profiles SET app_id = NULL, name = ?, updated_at = ?
      WHERE id = ? AND user_id = ? AND app_id IS NOT NULL`,
   )
     .bind(read.name, now, profile.id, profile.user_id)
     .run();
-  auditRequestAction(
-    c,
-    {
-      action: "saml.profile.share",
-      resourceType: "saml_profile",
-      resourceId: profile.id,
-      resourceName: read.name,
-      metadata: {
-        previous_app_id: profile.app_id,
-        name: read.name,
-        linked_app_ids: profile.apps.map((a) => a.id),
+  if ((upd.meta.changes ?? 0) > 0) {
+    auditRequestAction(
+      c,
+      {
+        action: "saml.profile.share",
+        resourceType: "saml_profile",
+        resourceId: profile.id,
+        resourceName: read.name,
+        metadata: {
+          previous_app_id: profile.app_id,
+          name: read.name,
+          linked_app_ids: profile.apps.map((a) => a.id),
+        },
       },
-    },
-    [{ scope: "user", scopeId: profile.user_id }],
-  );
+      [{ scope: "user", scopeId: profile.user_id }],
+    );
+  }
   return c.json({
     profile: view({
       ...profile,

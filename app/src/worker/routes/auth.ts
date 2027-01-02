@@ -1262,38 +1262,42 @@ app.delete("/passkeys/:id", requireAuth, async (c) => {
     }
   }
 
-  await c.env.DB.prepare("DELETE FROM passkeys WHERE id = ? AND user_id = ?")
+  const del = await c.env.DB.prepare(
+    "DELETE FROM passkeys WHERE id = ? AND user_id = ?",
+  )
     .bind(id, user.id)
     .run();
-  c.executionCtx.waitUntil(
-    deliverUserEmailNotifications(
-      c.env,
-      user.id,
-      "security.passkey_removed",
+  if ((del.meta.changes ?? 0) > 0) {
+    c.executionCtx.waitUntil(
+      deliverUserEmailNotifications(
+        c.env,
+        user.id,
+        "security.passkey_removed",
+        {
+          name: row.name,
+          ...notificationActorMetaFromHeaders(c.req.raw.headers),
+        },
+        c.env.APP_URL,
+      ).catch(() => {}),
+    );
+    auditRequestAction(
+      c,
       {
-        name: row.name,
-        ...notificationActorMetaFromHeaders(c.req.raw.headers),
+        action: "user.passkey.remove",
+        resourceType: "passkey",
+        resourceId: id,
+        resourceName: row.name,
+        metadata: {
+          passkey_id: id,
+          name: row.name,
+          device_type: row.device_type,
+          backed_up: row.backed_up === 1,
+          has_2fa_remaining: has2faAfter,
+        },
       },
-      c.env.APP_URL,
-    ).catch(() => {}),
-  );
-  auditRequestAction(
-    c,
-    {
-      action: "user.passkey.remove",
-      resourceType: "passkey",
-      resourceId: id,
-      resourceName: row.name,
-      metadata: {
-        passkey_id: id,
-        name: row.name,
-        device_type: row.device_type,
-        backed_up: row.backed_up === 1,
-        has_2fa_remaining: has2faAfter,
-      },
-    },
-    [{ scope: "user", scopeId: user.id }],
-  );
+      [{ scope: "user", scopeId: user.id }],
+    );
+  }
   return c.json({ ok: true });
 });
 

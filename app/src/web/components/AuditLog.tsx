@@ -486,6 +486,10 @@ function formatDiffValue(v: unknown): string {
 }
 
 export function AuditLog({ base }: { base: string }) {
+  return <AuditLogInner key={base} base={base} />;
+}
+
+function AuditLogInner({ base }: { base: string }) {
   const api = useApi();
   const styles = useStyles();
   const { t } = useTranslation();
@@ -577,14 +581,16 @@ export function AuditLog({ base }: { base: string }) {
       if (dot > 0) prefixes.add(`${a.slice(0, dot)}.*`);
     }
     const groups = [...prefixes].sort();
-    const needle = actionInput.trim().toLowerCase();
+    const rawNeedle = actionInput.trim();
+    const needle =
+      rawNeedle === (filters.action ?? "") ? "" : rawNeedle.toLowerCase();
     const match = (s: string) => !needle || s.toLowerCase().includes(needle);
     return {
       actionGroups: groups,
       filteredGroups: groups.filter(match),
       filteredActions: actions.filter(match),
     };
-  }, [data?.actions, actionInput]);
+  }, [data?.actions, actionInput, filters.action]);
 
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);

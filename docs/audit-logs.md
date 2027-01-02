@@ -76,7 +76,7 @@ Fill in a **Webhook URL**. Events arrive as color-coded embed cards (red for fai
 
 ### Telegram
 
-Fill in a **Bot Token**, and optionally a **Chat ID** and **Thread ID**. Messages are sent as formatted HTML including location, auth context, and summary details when available.
+Fill in a **Bot Token** and **Chat ID**, and optionally a **Thread ID**. Messages are sent as formatted HTML including location, auth context, and summary details when available.
 
 ### General Webhook
 

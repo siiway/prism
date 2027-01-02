@@ -22,7 +22,7 @@ import { registerImageProxyMapping } from "../lib/proxyImage";
 import { getConfig } from "../lib/config";
 import { SvgRejectedError, decodeSvg, sanitizeSvg } from "../lib/svgSanitize";
 import { requireAuth } from "../middleware/auth";
-import { auditRequestAction } from "../lib/audit";
+import { auditRequestAction, sanitizeAuditUrl } from "../lib/audit";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
 const app = new Hono<AppEnv>();
@@ -165,7 +165,8 @@ app.post("/register", requireAuth, async (c) => {
         metadata: {
           mapping_id: id,
           host: parsed.hostname,
-          url: raw,
+          url: sanitizeAuditUrl(raw),
+          has_query: parsed.search.length > 0,
         },
       },
       [{ scope: "user", scopeId: user.id }],

@@ -7,7 +7,7 @@
 // user's sign-ins, apps included, through signOutEverywhere.
 
 import type { Context } from "hono";
-import { auditRequestMeta, recordAudit } from "./audit";
+import { auditRequestMeta, recordAudit, sanitizeAuditUrl } from "./audit";
 import { getIp } from "./clientIp";
 import { redactIp } from "../../shared/ip";
 import { getJwtSecret } from "./config";
@@ -168,7 +168,9 @@ export async function endBrowserSession(
           session_id: sessionId ?? null,
           saml_slo_started: !!samlLogout,
           backchannel_logout_triggered: true,
-          ...(finishUrl !== undefined ? { finish_url: finishUrl } : {}),
+          ...(finishUrl !== undefined
+            ? { finish_url: sanitizeAuditUrl(finishUrl) }
+            : {}),
           ...(auditMeta ?? {}),
         },
       }),

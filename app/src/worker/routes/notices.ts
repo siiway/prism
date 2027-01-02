@@ -129,15 +129,29 @@ readerRoutes.post("/:id/dismiss", async (c) => {
   const user = c.get("user");
   if (!user) return c.json({ error: "unauthorized" }, 401);
 
-  // Unreachable in practice — with no tables the list is empty, so there is
-  // nothing on screen to dismiss. Handled anyway because a stale tab from
-  // before a rollback is exactly the case that produces one of these.
+  // Enforce the exact same visibility predicates as GET /api/notices before
+  // checking dismissibility or writing `notice.title` to the caller's audit
+  // log, so unpublished drafts, admin-only notices, and other teams' private
+  // notices cannot be probed or leaked via dismissal.
+  const now = Math.floor(Date.now() / 1000);
+  const audiences: string[] = ["public", "users"];
+  if (user.role === "admin") audiences.push("admins");
+  const placeholders = audiences.map(() => "?").join(", ");
   const notice = await readWithFallback(
     () =>
       c.env.DB.prepare(
-        "SELECT id, title, is_dismissible FROM notices WHERE id = ?",
+        `SELECT id, title, is_dismissible
+           FROM notices
+          WHERE id = ?
+            AND is_published = 1
+            AND (audience IN (${placeholders})
+                 OR (audience = 'team' AND team_id IN (
+                       SELECT team_id FROM team_members WHERE user_id = ?
+                     )))
+            AND (starts_at IS NULL OR starts_at <= ?)
+            AND (ends_at IS NULL OR ends_at > ?)`,
       )
-        .bind(c.req.param("id"))
+        .bind(c.req.param("id"), ...audiences, user.id, now, now)
         .first<{ id: string; title: string; is_dismissible: number }>(),
     null,
   );
@@ -538,7 +552,8 @@ adminRoutes.patch("/:id", async (c) => {
     updated?.audience === "team" &&
     existing.team_id !== null &&
     existing.team_id === updated.team_id &&
-    (wasPublished || nowPublished);
+    wasPublished &&
+    nowPublished;
 
   // Full diff always goes to platform scope; only mirror the diff directly to
   // a team when the notice stayed on that same team and was/is published.

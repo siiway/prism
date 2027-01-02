@@ -40,6 +40,7 @@ import {
   auditRequestAction,
   recordAccountDeletion,
   auditRequestMeta,
+  sanitizeAuditUrl,
 } from "../lib/audit";
 import {
   dissolveTeam,
@@ -524,6 +525,7 @@ app.delete("/users/:id", async (c) => {
       actorId: admin.id,
       actorName: admin.username,
       cause: "admin",
+      extraTeamIds: user.origin_team_id ? [user.origin_team_id] : undefined,
       metadata: userMeta,
       ...auditRequestMeta(c),
     },
@@ -1158,7 +1160,7 @@ app.delete("/image-proxy/:id", async (c) => {
     .run();
   forgetImageProxyMapping(existing.url);
   auditAdmin(c, "admin.image_proxy.delete", "image_proxy_mappings", id, {
-    url: existing.url,
+    url: sanitizeAuditUrl(existing.url),
   });
   return c.json({ ok: true });
 });

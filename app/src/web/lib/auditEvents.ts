@@ -225,10 +225,8 @@ export const AUDIT_EVENT_CATALOG: Record<
       "token.replay_detected",
       "2fa.challenge_create",
       "2fa.authorize",
-      "2fa.deny",
       "2fa.verify",
     ],
-    saml: ["authorize.deny"],
     domain: [
       "add",
       "verify",

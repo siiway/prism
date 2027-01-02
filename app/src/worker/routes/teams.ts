@@ -71,7 +71,7 @@ import {
   createTeamStatements,
   auditTeam,
 } from "../lib/teams";
-import { auditRequestAction, diffFields } from "../lib/audit";
+import { auditRequestAction, diffFields, inviteAuditId } from "../lib/audit";
 import teamDomainRoutes from "./teams-domains";
 import teamGroupRoutes from "./teams-groups";
 import teamInviteRoutes from "./teams-invites";
@@ -358,13 +358,14 @@ app.post("/join/:token", requireAuth, async (c) => {
   ]);
   const slugById = new Map(joinGroupRows.results.map((g) => [g.id, g.slug]));
   const groupSlugs = groupIds.map((gid) => slugById.get(gid) ?? gid);
+  const inviteId = await inviteAuditId(invite.token);
   const joinAuditMeta = existing
     ? {
         added: groupSlugs,
         added_ids: groupIds,
         removed: [],
         via: "invite",
-        invite_id: `invite:${invite.token.slice(0, 8)}`,
+        invite_id: inviteId,
         invite_uses: invite.uses + 1,
         invite_max_uses: invite.max_uses,
         team_id: invite.team_id,
@@ -375,7 +376,7 @@ app.post("/join/:token", requireAuth, async (c) => {
         member_groups: groupSlugs,
         member_group_ids: groupIds,
         via: "invite",
-        invite_id: `invite:${invite.token.slice(0, 8)}`,
+        invite_id: inviteId,
         invite_created_by: invite.created_by,
         invite_email: invite.email,
         invite_uses: invite.uses + 1,
@@ -394,6 +395,7 @@ app.post("/join/:token", requireAuth, async (c) => {
       metadata: joinAuditMeta,
     },
   );
+  // Keep internal invite creator/usage counters out of the joining user's log.
   auditRequestAction(
     c,
     {
@@ -402,8 +404,13 @@ app.post("/join/:token", requireAuth, async (c) => {
       resourceId: invite.team_id,
       resourceName: joinTeamRow?.name ?? invite.team_id,
       metadata: {
-        ...joinAuditMeta,
+        team_id: invite.team_id,
+        team_name: joinTeamRow?.name ?? null,
+        via: "invite",
         already_member: !!existing,
+        ...(existing
+          ? { added: groupSlugs }
+          : { role: invite.role, member_groups: groupSlugs }),
       },
     },
     [{ scope: "user", scopeId: user.id }],
@@ -1159,23 +1166,42 @@ app.patch("/:id", async (c) => {
     ],
   );
   const reparented = "parent_team_id" in changes;
-  const reparentTargets = [
-    ...(reparented && team.parent_team_id
-      ? [{ scope: "team" as const, scopeId: team.parent_team_id }]
-      : []),
-    ...(reparented && updated?.parent_team_id
-      ? [{ scope: "team" as const, scopeId: updated.parent_team_id }]
-      : []),
-  ];
   auditTeam(c, id, "team.update", {
     resourceName: updated?.name ?? team.name,
-    extraTargets: reparentTargets,
     metadata: {
       fields,
       changes,
       ...(eff.inherited_from ? { inherited_from: eff.inherited_from } : {}),
     },
   });
+  // Emit sanitized detach/attach notifications to old and new parent teams
+  // so neither parent learns the other parent's ID or unrelated team settings.
+  if (reparented) {
+    if (team.parent_team_id) {
+      auditTeam(c, team.parent_team_id, "team.update", {
+        resourceType: "team",
+        resourceId: id,
+        resourceName: updated?.name ?? team.name,
+        metadata: {
+          sub_team_id: id,
+          sub_team_name: updated?.name ?? team.name,
+          reparent: "detached",
+        },
+      });
+    }
+    if (updated?.parent_team_id) {
+      auditTeam(c, updated.parent_team_id, "team.update", {
+        resourceType: "team",
+        resourceId: id,
+        resourceName: updated.name,
+        metadata: {
+          sub_team_id: id,
+          sub_team_name: updated.name,
+          reparent: "attached",
+        },
+      });
+    }
+  }
 
   return c.json({
     team: { ...serializeTeamRow(updated!), my_role: member.role },
@@ -1220,17 +1246,8 @@ app.delete("/:id", async (c) => {
     );
 
   const summary = await dissolveTeam(c.env.DB, id, user.id);
-  const extraTargets = [
-    ...(teamRow?.parent_team_id
-      ? [{ scope: "team" as const, scopeId: teamRow.parent_team_id }]
-      : []),
-    ...summary.dissolved_teams
-      .filter((t) => t.id !== id)
-      .map((t) => ({ scope: "team" as const, scopeId: t.id })),
-  ];
   auditTeam(c, id, "team.delete", {
     resourceName: teamRow?.name ?? id,
-    extraTargets,
     metadata: {
       name: teamRow?.name ?? null,
       parent_team_id: teamRow?.parent_team_id ?? null,
@@ -1239,6 +1256,34 @@ app.delete("/:id", async (c) => {
       ...(eff.inherited_from ? { inherited_from: eff.inherited_from } : {}),
     },
   });
+  if (teamRow?.parent_team_id) {
+    auditTeam(c, teamRow.parent_team_id, "team.delete", {
+      resourceType: "team",
+      resourceId: id,
+      resourceName: teamRow.name,
+      elevated: actedAsSiteAdmin(c, id),
+      metadata: {
+        sub_team_id: id,
+        name: teamRow.name,
+      },
+    });
+  }
+  for (const sub of summary.dissolved_teams) {
+    if (sub.id === id) continue;
+    auditTeam(c, sub.id, "team.delete", {
+      resourceType: "team",
+      resourceId: sub.id,
+      resourceName: sub.name,
+      elevated: actedAsSiteAdmin(c, id),
+      metadata: {
+        name: sub.name,
+        parent_team_id: sub.parent_team_id,
+        reassigned_apps: summary.reassigned_apps.filter(
+          (a) => a.from_team_id === sub.id,
+        ),
+      },
+    });
+  }
   for (const appInfo of summary.reassigned_apps) {
     if (!appInfo.to_owner_id) continue;
     auditRequestAction(
@@ -1794,14 +1839,6 @@ app.delete("/:id/members/:userId", async (c) => {
     });
     auditTeam(c, id, "team.delete", {
       resourceName: teamInfoRow?.name ?? id,
-      extraTargets: [
-        ...(teamInfoRow?.parent_team_id
-          ? [{ scope: "team" as const, scopeId: teamInfoRow.parent_team_id }]
-          : []),
-        ...summary.dissolved_teams
-          .filter((t) => t.id !== id)
-          .map((t) => ({ scope: "team" as const, scopeId: t.id })),
-      ],
       metadata: {
         reason: "last_owner_left",
         name: teamInfoRow?.name ?? null,
@@ -1810,6 +1847,36 @@ app.delete("/:id/members/:userId", async (c) => {
         reassigned_apps: summary.reassigned_apps,
       },
     });
+    if (teamInfoRow?.parent_team_id) {
+      auditTeam(c, teamInfoRow.parent_team_id, "team.delete", {
+        resourceType: "team",
+        resourceId: id,
+        resourceName: teamInfoRow.name,
+        elevated: actedAsSiteAdmin(c, id),
+        metadata: {
+          reason: "last_owner_left",
+          sub_team_id: id,
+          name: teamInfoRow.name,
+        },
+      });
+    }
+    for (const sub of summary.dissolved_teams) {
+      if (sub.id === id) continue;
+      auditTeam(c, sub.id, "team.delete", {
+        resourceType: "team",
+        resourceId: sub.id,
+        resourceName: sub.name,
+        elevated: actedAsSiteAdmin(c, id),
+        metadata: {
+          reason: "last_owner_left",
+          name: sub.name,
+          parent_team_id: sub.parent_team_id,
+          reassigned_apps: summary.reassigned_apps.filter(
+            (a) => a.from_team_id === sub.id,
+          ),
+        },
+      });
+    }
     for (const appInfo of summary.reassigned_apps) {
       if (!appInfo.to_owner_id) continue;
       auditRequestAction(

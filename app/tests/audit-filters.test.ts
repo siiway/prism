@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import auditRoutes from "../src/worker/routes/audit";
 import {
   auditFilterWhere,
+  auditSearchClause,
   parseAuditFilters,
 } from "../src/worker/lib/auditFilters";
 import { signJWT } from "../src/worker/lib/jwt";
@@ -186,6 +187,21 @@ describe("auditFilters unit tests", () => {
         ]),
       ),
     ).toBeNull();
+    // Non-string field / operator values must be rejected instead of throwing or bypassing checks
+    expect(
+      parseAuditFilters(
+        JSON.stringify([
+          { field: ["ip"], operator: "contains", values: [".113.7"] },
+        ]),
+      ),
+    ).toBeNull();
+    expect(
+      parseAuditFilters(
+        JSON.stringify([
+          { field: "action", operator: ["wildcard"], values: ["*"] },
+        ]),
+      ),
+    ).toBeNull();
     expect(
       parseAuditFilters(
         JSON.stringify([
@@ -197,6 +213,13 @@ describe("auditFilters unit tests", () => {
       { field: "ip", operator: "prefix", values: ["203.0.113.9"] },
     ]);
     expect(ipWhere.args).toEqual(["203.0.%"]);
+  });
+
+  test("clamps metadata LIKE pattern when free-text query is a full IP", () => {
+    const res = auditSearchClause("203.0.113.7");
+    expect(res.args[res.args.length - 2]).toBe("%203.0.%");
+    expect(res.args[res.args.length - 1]).toBe("203.0.%");
+    expect(res.args[res.args.length - 2]).not.toContain("113.7");
   });
 
   test("escapes LIKE metacharacters while translating * and ? globs", () => {
@@ -707,5 +730,92 @@ describe("audit webhook test endpoint, diffing, and enriched payloads", () => {
     expect(sent).toHaveLength(1);
     const tgPayload = JSON.parse(sent[0]!.body) as Record<string, unknown>;
     expect(tgPayload.message_thread_id).toBeUndefined();
+
+    // 10. Reject SECRET_MASK on create, Telegram without chat_id, non-object config, and malformed JSON bodies
+    const maskDiscord = await req("/api/audit/platform/webhooks", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        name: "Masked Discord",
+        kind: "discord",
+        config: { webhook_url: "__prism_secret_unchanged__" },
+      }),
+    });
+    expect(maskDiscord.status).toBe(400);
+
+    const maskTg = await req("/api/audit/platform/webhooks", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        name: "Masked TG",
+        kind: "telegram",
+        config: { bot_token: "__prism_secret_unchanged__", chat_id: "-100123" },
+      }),
+    });
+    expect(maskTg.status).toBe(400);
+
+    const tgNoChat = await req("/api/audit/platform/webhooks", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        name: "TG No Chat",
+        kind: "telegram",
+        config: { bot_token: "123456:valid_token_abc" },
+      }),
+    });
+    expect(tgNoChat.status).toBe(400);
+
+    const arrayCfg = await req("/api/audit/platform/webhooks", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        name: "Bad Cfg",
+        kind: "general",
+        config: ["not-an-object"],
+      }),
+    });
+    expect(arrayCfg.status).toBe(400);
+
+    const badJson = await req("/api/audit/platform/webhooks", {
+      method: "POST",
+      cookie: adminCookie,
+      body: "{not-json",
+    });
+    expect(badJson.status).toBe(400);
+
+    const arrayBody = await req("/api/audit/platform/webhooks", {
+      method: "POST",
+      cookie: adminCookie,
+      body: "[]",
+    });
+    expect(arrayBody.status).toBe(400);
+
+    // 11. Extreme page numbers are clamped and never overflow SQLite
+    const bigPageRes = await req("/api/audit/platform/events?page=1e20", {
+      cookie: adminCookie,
+    });
+    expect(bigPageRes.status).toBe(200);
+
+    // 12. CSV export neutralizes spreadsheet formula-leading cells
+    insertEvent({
+      id: "e_csv_formula",
+      scope: "user",
+      scope_id: "admin1",
+      action: "user.profile.update",
+      actor_id: "admin1",
+      actor_name: "=cmd|' /C calc'!A0",
+      resource_name: "+1-2",
+      user_agent: "-1+1",
+      metadata: { note: "@SUM(A1:A2)" },
+      created_at: 999999,
+    });
+    const csvRes = await req("/api/audit/me/export?format=csv", {
+      cookie: adminCookie,
+    });
+    expect(csvRes.status).toBe(200);
+    const csvText = await csvRes.text();
+    expect(csvText).toContain("'=cmd|' /C calc'!A0");
+    expect(csvText).toContain("'+1-2");
+    expect(csvText).toContain("'-1+1");
   });
 });

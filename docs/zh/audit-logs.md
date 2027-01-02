@@ -76,7 +76,7 @@ Prism 会将与安全相关的操作记录到一个只追加的审核日志中�
 
 ### Telegram
 
-填入 **Bot Token**，可选填 **Chat ID** 和 **Thread ID**。消息以格式化 HTML 发送，存在时附带属地、认证上下文和摘要详情。
+填入 **Bot Token** 和 **Chat ID**，可选填 **Thread ID**。消息以格式化 HTML 发送，存在时附带属地、认证上下文和摘要详情。
 
 ### 通用 Webhook
 

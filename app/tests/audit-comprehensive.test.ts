@@ -11,6 +11,8 @@ import appRoutes from "../src/worker/routes/apps";
 import oauthRoutes from "../src/worker/routes/oauth";
 import samlProfileRoutes from "../src/worker/routes/samlProfiles";
 import adminRoutes from "../src/worker/routes/admin";
+import { readerRoutes as noticeReaderRoutes } from "../src/worker/routes/notices";
+import proxyRoutes from "../src/worker/routes/proxy";
 import { setConfigValues } from "../src/worker/lib/config";
 import { issueCapChallenge, redeemCapChallenge } from "../src/worker/lib/cap";
 import { hashPassword, sha256Hex } from "../src/worker/lib/crypto";
@@ -79,6 +81,8 @@ function buildApp(): Hono {
   h.route("/api/oauth", oauthRoutes);
   h.route("/api/saml/profiles", samlProfileRoutes);
   h.route("/api/admin", adminRoutes);
+  h.route("/api/notices", noticeReaderRoutes);
+  h.route("/api/proxy/image", proxyRoutes);
   return h;
 }
 
@@ -1274,5 +1278,513 @@ describe("teams, apps, OAuth, SAML, and admin audit logging", () => {
     expect(leaves.map((r) => r.scope).sort()).toEqual(["team", "user"]);
     expect(queryAudit("team.member.remove")).toHaveLength(0);
     expect(queryAudit("user.team.removed")).toHaveLength(0);
+  });
+});
+
+describe("audit security and privacy regressions", () => {
+  test("notice dismiss enforces visibility and draft->published transition does not leak old draft title", async () => {
+    const { cookie: adminCookie } = await seedUser({
+      id: "n_admin",
+      username: "nadmin",
+      email: "nadmin@example.com",
+      role: "admin",
+    });
+    const { cookie: userCookie } = await seedUser({
+      id: "n_user",
+      username: "nuser",
+      email: "nuser@example.com",
+      role: "user",
+    });
+
+    sqlite
+      .prepare(
+        `INSERT INTO teams (id, name, created_at, updated_at) VALUES ('t_notice_a', 'Team A', 1000, 1000)`,
+      )
+      .run();
+    sqlite
+      .prepare(
+        `INSERT INTO teams (id, name, created_at, updated_at) VALUES ('t_notice_b', 'Team B', 1000, 1000)`,
+      )
+      .run();
+    sqlite
+      .prepare(
+        `INSERT INTO team_members (team_id, user_id, role, joined_at) VALUES ('t_notice_a', 'n_admin', 'owner', 1000)`,
+      )
+      .run();
+
+    sqlite
+      .prepare(
+        `INSERT INTO notices (id, title, body, level, audience, team_id, is_published, is_dismissible, pinned, created_by, created_at, updated_at) VALUES
+           ('n_draft', 'SECRET DRAFT TITLE', 'body', 'info', 'users', NULL, 0, 1, 0, 'n_admin', 1000, 1000),
+           ('n_adm', 'SECRET ADMIN TITLE', 'body', 'info', 'admins', NULL, 1, 1, 0, 'n_admin', 1000, 1000),
+           ('n_other_team', 'SECRET TEAM B TITLE', 'body', 'info', 'team', 't_notice_b', 1, 1, 0, 'n_admin', 1000, 1000),
+           ('n_team_draft', 'CONFIDENTIAL OLD DRAFT', 'body', 'info', 'team', 't_notice_a', 0, 1, 0, 'n_admin', 1000, 1000)`,
+      )
+      .run();
+
+    for (const id of ["n_draft", "n_adm", "n_other_team"]) {
+      const res = await req(`/api/notices/${id}/dismiss`, {
+        method: "POST",
+        cookie: userCookie,
+      });
+      expect(res.status).toBe(404);
+    }
+
+    const patchRes = await req("/api/admin/notices/n_team_draft", {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        title: "Public Team Announcement",
+        is_published: true,
+      }),
+    });
+    expect(patchRes.status).toBe(200);
+    await waitAudit();
+
+    expect(queryAudit("user.notice.dismiss")).toHaveLength(0);
+    const allEvents = queryAudit();
+    expect(
+      allEvents.some(
+        (e) =>
+          e.metadata.includes("SECRET DRAFT TITLE") ||
+          e.metadata.includes("SECRET ADMIN TITLE") ||
+          e.metadata.includes("SECRET TEAM B TITLE"),
+      ),
+    ).toBe(false);
+
+    const teamNoticeEvents = allEvents.filter(
+      (e) => e.scope === "team" && e.scope_id === "t_notice_a",
+    );
+    expect(
+      teamNoticeEvents.some((e) =>
+        e.metadata.includes("CONFIDENTIAL OLD DRAFT"),
+      ),
+    ).toBe(false);
+  });
+
+  test("captcha handles upstream 502 HTML and rejects malformed provider and geetest payloads", async () => {
+    await setConfigValues(env.DB, {
+      allow_registration: true,
+      captcha_providers: ["turnstile", "geetest"],
+      turnstile_site_key: "site-k",
+      turnstile_secret_key: "sec-k",
+      geetest_captcha_id: "gt-id",
+      geetest_captcha_key: "gt-key",
+    });
+
+    globalThis.fetch = (async () =>
+      new Response("<html>502 Bad Gateway</html>", {
+        status: 502,
+        headers: { "Content-Type": "text/html" },
+      })) as unknown as typeof fetch;
+
+    const badUpstream = await req("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        email: "cap502@example.com",
+        username: "cap502",
+        password: "Password123!",
+        provider: "turnstile",
+        captcha_token: "tok-502",
+      }),
+    });
+    expect(badUpstream.status).toBe(400);
+
+    const badProvider = await req("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        email: "capbad@example.com",
+        username: "capbad",
+        password: "Password123!",
+        provider: ["turnstile"],
+        captcha_token: "tok-bad",
+      }),
+    });
+    expect(badProvider.status).toBe(400);
+
+    const badGeetest = await req("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        email: "gtbad@example.com",
+        username: "gtbad",
+        password: "Password123!",
+        provider: "geetest",
+        geetest: {
+          lot_number: "x".repeat(200),
+          captcha_output: "abc",
+          pass_token: "def",
+          gen_time: "123",
+        },
+      }),
+    });
+    expect(badGeetest.status).toBe(400);
+  });
+
+  test("oauth.2fa.deny stays in user scope and cross-scope events hide actor session_id/pat_name/token_id", async () => {
+    const { cookie: ownerCookie } = await seedUser({
+      id: "owner_cs",
+      username: "owner_cs",
+      email: "owner_cs@example.com",
+    });
+    const { cookie: actorCookie } = await seedUser({
+      id: "actor_cs",
+      username: "actor_cs",
+      email: "actor_cs@example.com",
+    });
+    await setConfigValues(env.DB, {
+      captcha_providers: ["none"],
+      inherit_team_membership: true,
+    });
+
+    const teamRes = await req("/api/teams", {
+      method: "POST",
+      cookie: ownerCookie,
+      body: JSON.stringify({ name: "Cross Scope Team" }),
+    });
+    const { team } = (await teamRes.json()) as { team: { id: string } };
+    sqlite
+      .prepare(
+        `INSERT INTO team_members (team_id, user_id, role, joined_at) VALUES (?, 'actor_cs', 'admin', 1000)`,
+      )
+      .run(team.id);
+    sqlite
+      .prepare(
+        `INSERT INTO oauth_apps (id, owner_id, team_id, name, client_id, client_secret, redirect_uris, allowed_scopes, is_public, is_active, created_at, updated_at)
+         VALUES ('app_cs', 'owner_cs', ?, 'Team 2FA App', 'cid_cs', 'csec_cs', '[{"type":"equals","value":"https://teamapp.example/cb"}]', '["openid"]', 0, 1, 1000, 1000)`,
+      )
+      .run(team.id);
+
+    // 1. 2FA deny must go ONLY to actor's user scope, never team or app owner
+    const chRes = await req("/api/oauth/2fa/challenges", {
+      method: "POST",
+      body: JSON.stringify({
+        client_id: "cid_cs",
+        client_secret: "csec_cs",
+        redirect_uri: "https://teamapp.example/cb",
+        action: "Sensitive op",
+      }),
+    });
+    expect(chRes.status).toBe(200);
+    const { challenge_id: chId } = (await chRes.json()) as {
+      challenge_id: string;
+    };
+    const denyRes = await req("/api/oauth/2fa/authorize", {
+      method: "POST",
+      cookie: actorCookie,
+      body: JSON.stringify({ challenge_id: chId, decision: "deny" }),
+    });
+    expect(denyRes.status).toBe(200);
+
+    // 2. Actor updates team via session -> team scope hides actor session_id
+    const updTeam = await req(`/api/teams/${team.id}`, {
+      method: "PATCH",
+      cookie: actorCookie,
+      body: JSON.stringify({ description: "Updated desc" }),
+    });
+    expect(updTeam.status).toBe(200);
+
+    // 3. Actor edits team via PAT -> team scope hides pat_id / pat_name
+    const patRaw = "prism_pat_cross_scope_secret";
+    sqlite
+      .prepare(
+        `INSERT INTO personal_access_tokens (id, user_id, name, token, scopes, created_at)
+         VALUES ('pat_cs', 'actor_cs', 'Secret Laptop PAT', ?, '["teams:write"]', 1000)`,
+      )
+      .run(patRaw);
+    const patUpd = await req(`/api/oauth/me/teams/${team.id}`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${patRaw}` },
+      body: JSON.stringify({ description: "PAT desc" }),
+    });
+    expect(patUpd.status).toBe(200);
+    await waitAudit();
+
+    const denies = queryAudit("oauth.2fa.deny");
+    expect(denies).toHaveLength(1);
+    expect(denies[0].scope).toBe("user");
+    expect(denies[0].scope_id).toBe("actor_cs");
+
+    const teamUpdates = queryAudit("team.update").filter(
+      (r) => r.scope === "team" && r.scope_id === team.id,
+    );
+    expect(teamUpdates.length).toBeGreaterThanOrEqual(2);
+    for (const row of teamUpdates) {
+      const meta = JSON.parse(row.metadata) as Record<string, unknown>;
+      expect(meta.session_id).toBeUndefined();
+      expect(meta.pat_id).toBeUndefined();
+      expect(meta.pat_name).toBeUndefined();
+      expect(meta.token_id).toBeUndefined();
+    }
+  });
+
+  test("OAuth phantom revoke guard, max_age before team grant, and URL sanitization", async () => {
+    const { cookie: ownerCookie } = await seedUser({
+      id: "o_u1",
+      username: "ou1",
+      email: "ou1@example.com",
+    });
+    await setConfigValues(env.DB, {
+      captcha_providers: ["none"],
+    });
+    const teamRes = await req("/api/teams", {
+      method: "POST",
+      cookie: ownerCookie,
+      body: JSON.stringify({ name: "Grant Team" }),
+    });
+    const { team } = (await teamRes.json()) as { team: { id: string } };
+    sqlite
+      .prepare(
+        `INSERT INTO oauth_apps (id, owner_id, name, client_id, client_secret, redirect_uris, allowed_scopes, is_public, is_active, created_at, updated_at)
+         VALUES ('app_o1', 'o_u1', 'OAuth App', 'cid_o1', 'csec_o1', '[{"type":"equals","value":"https://app.example/cb"}]', '["openid","team:read"]', 0, 1, 1000, 1000)`,
+      )
+      .run();
+
+    // 1. Revoking non-existent consent does NOT emit app.revoked
+    const revokeRes = await req("/api/oauth/consents/cid_o1", {
+      method: "DELETE",
+      cookie: ownerCookie,
+    });
+    expect(revokeRes.status).toBe(200);
+
+    // 2. Failing max_age on authorize with team_id does NOT insert grant or emit team.oauth.scope_grant
+    const authRes = await req("/api/oauth/authorize", {
+      method: "POST",
+      cookie: ownerCookie,
+      body: JSON.stringify({
+        client_id: "cid_o1",
+        redirect_uri: "https://app.example/cb",
+        scope: "openid team:read",
+        action: "approve",
+        team_id: team.id,
+        max_age: 1,
+      }),
+    });
+    expect(authRes.status).toBe(400);
+    const grants = sqlite
+      .query("SELECT id FROM team_scope_grants WHERE team_id = ?")
+      .all(team.id);
+    expect(grants).toHaveLength(0);
+
+    // 3. Image proxy registration & app webhook create/update strip query strings from audit URL
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (new URL(url).hostname === "cloudflare-dns.com") {
+        return new Response(
+          JSON.stringify({
+            Status: 0,
+            Answer: [{ type: 1, data: "93.184.216.34" }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("ok", { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const proxyRes = await req("/api/proxy/image/register", {
+      method: "POST",
+      cookie: ownerCookie,
+      body: JSON.stringify({
+        url: "https://images.example.com/pic.png?token=SUPER_SECRET_QUERY",
+      }),
+    });
+    expect(proxyRes.status).toBe(200);
+
+    const whCreate = await req("/api/apps/app_o1/webhooks", {
+      method: "POST",
+      cookie: ownerCookie,
+      body: JSON.stringify({
+        url: "https://hooks.example.com/app?key=HOOK_SECRET_1",
+        events: ["user.authorized"],
+      }),
+    });
+    expect(whCreate.status).toBe(201);
+    const createdWh = (await whCreate.json()) as { id: string };
+
+    const whPatch = await req(`/api/apps/app_o1/webhooks/${createdWh.id}`, {
+      method: "PATCH",
+      cookie: ownerCookie,
+      body: JSON.stringify({
+        url: "https://hooks.example.com/app2?key=HOOK_SECRET_2",
+      }),
+    });
+    expect(whPatch.status).toBe(200);
+    await waitAudit();
+
+    expect(queryAudit("app.revoked")).toHaveLength(0);
+    expect(queryAudit("team.oauth.scope_grant")).toHaveLength(0);
+
+    const proxyAudits = queryAudit("proxy.image.register");
+    expect(proxyAudits).toHaveLength(1);
+    expect(proxyAudits[0].metadata).not.toContain("SUPER_SECRET_QUERY");
+    expect(JSON.parse(proxyAudits[0].metadata).url).toBe(
+      "https://images.example.com/pic.png",
+    );
+
+    const whAudits = [
+      ...queryAudit("app.webhook.create"),
+      ...queryAudit("app.webhook.update"),
+    ];
+    expect(whAudits.length).toBeGreaterThanOrEqual(2);
+    for (const row of whAudits) {
+      expect(row.metadata).not.toContain("HOOK_SECRET_1");
+      expect(row.metadata).not.toContain("HOOK_SECRET_2");
+    }
+  });
+
+  test("personal app edit by site admin skips platform mirror; team reparent sanitizes; invite patch uses fields[]; db/kv redact secrets", async () => {
+    const { cookie: adminCookie } = await seedUser({
+      id: "sa_reg",
+      username: "sa_reg",
+      email: "sa_reg@example.com",
+      role: "admin",
+    });
+
+    // 1. Site admin editing their own personal app must NOT mirror to platform or set site_admin: true
+    sqlite
+      .prepare(
+        `INSERT INTO oauth_apps (id, owner_id, name, client_id, client_secret, redirect_uris, allowed_scopes, is_public, is_active, created_at, updated_at)
+         VALUES ('app_sa_own', 'sa_reg', 'My Personal App', 'cid_sa_own', 'csec_sa_own', '[{"type":"equals","value":"https://me.example/cb"}]', '["openid"]', 0, 1, 1000, 1000)`,
+      )
+      .run();
+    const appPatch = await req("/api/apps/app_sa_own", {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: JSON.stringify({ description: "Personal edit" }),
+    });
+    expect(appPatch.status).toBe(200);
+
+    // 2. Team reparent emits sanitized detach/attach events without cross-parent IDs or unrelated fields
+    const p1Res = await req("/api/teams", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({ name: "Parent One" }),
+    });
+    const p2Res = await req("/api/teams", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({ name: "Parent Two" }),
+    });
+    const { team: p1 } = (await p1Res.json()) as { team: { id: string } };
+    const { team: p2 } = (await p2Res.json()) as { team: { id: string } };
+    const childRes = await req("/api/teams", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({ name: "Child Team", parent_team_id: p1.id }),
+    });
+    const { team: child } = (await childRes.json()) as { team: { id: string } };
+
+    const reparentRes = await req(`/api/teams/${child.id}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        parent_team_id: p2.id,
+        description: "Sensitive unrelated desc",
+      }),
+    });
+    expect(reparentRes.status).toBe(200);
+
+    // 3. Team invite PATCH logs fields as string[] and hashed invite_id
+    const invCreate = await req(`/api/teams/${p1.id}/invites`, {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        role: "member",
+        max_uses: 5,
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+      }),
+    });
+    expect(invCreate.status).toBe(201);
+    const { invite } = (await invCreate.json()) as {
+      invite: { token: string };
+    };
+    const invPatch = await req(`/api/teams/${p1.id}/invites/${invite.token}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: JSON.stringify({ max_uses: 10 }),
+    });
+    expect(invPatch.status).toBe(200);
+
+    // 4. admin-db and admin-kv redact sensitive PKs, SQL IPs, and KV bearer-token keys
+    const consoleEnv = { D1_CONSOLE: "full", KV_CONSOLE: "full" };
+    const dbRes = await req(
+      "/api/admin/db/query",
+      {
+        method: "POST",
+        cookie: adminCookie,
+        body: JSON.stringify({
+          sql: "SELECT '198.51.100.42' AS ip_addr",
+        }),
+      },
+      consoleEnv,
+    );
+    expect(dbRes.status).toBe(200);
+
+    const dbDelRes = await req(
+      "/api/admin/db/tables/team_invites/rows",
+      {
+        method: "DELETE",
+        cookie: adminCookie,
+        body: JSON.stringify({ key: { token: invite.token } }),
+      },
+      consoleEnv,
+    );
+    expect(dbDelRes.status).toBe(200);
+
+    await kvCache.put("social:pending:secret_token_999", "payload");
+    const kvDelRes = await req(
+      "/api/admin/kv/cache/keys/social%3Apending%3Asecret_token_999",
+      { method: "DELETE", cookie: adminCookie },
+      consoleEnv,
+    );
+    expect(kvDelRes.status).toBe(200);
+    await waitAudit();
+
+    // Assertions
+    const ownAppUpdates = queryAudit("app.update").filter(
+      (r) => r.resource_id === "app_sa_own",
+    );
+    expect(ownAppUpdates.map((r) => r.scope)).toEqual(["user"]);
+    expect(JSON.parse(ownAppUpdates[0].metadata).site_admin).toBeUndefined();
+
+    const p1Updates = queryAudit("team.update").filter(
+      (r) => r.scope === "team" && r.scope_id === p1.id,
+    );
+    expect(p1Updates).toHaveLength(1);
+    const p1Meta = JSON.parse(p1Updates[0].metadata);
+    expect(p1Meta.reparent).toBe("detached");
+    expect(p1Updates[0].metadata).not.toContain(p2.id);
+    expect(p1Updates[0].metadata).not.toContain("Sensitive unrelated desc");
+
+    const p2Updates = queryAudit("team.update").filter(
+      (r) => r.scope === "team" && r.scope_id === p2.id,
+    );
+    expect(p2Updates).toHaveLength(1);
+    const p2Meta = JSON.parse(p2Updates[0].metadata);
+    expect(p2Meta.reparent).toBe("attached");
+    expect(p2Updates[0].metadata).not.toContain(p1.id);
+    expect(p2Updates[0].metadata).not.toContain("Sensitive unrelated desc");
+
+    const invUpdates = queryAudit("team.invite.update");
+    expect(invUpdates.length).toBeGreaterThanOrEqual(1);
+    for (const row of invUpdates) {
+      const invMeta = JSON.parse(row.metadata);
+      expect(Array.isArray(invMeta.fields)).toBe(true);
+      expect(invMeta.fields).toContain("max_uses");
+      expect(row.resource_id).toMatch(/^invite:[0-9a-f]{12}$/);
+      expect(row.metadata).not.toContain(invite.token.slice(0, 8));
+    }
+
+    const dbRead = queryAudit("admin.db.query.read");
+    expect(dbRead).toHaveLength(1);
+    expect(dbRead[0].metadata).not.toContain("198.51.100.42");
+
+    const dbDel = queryAudit("admin.db.row.delete");
+    expect(dbDel).toHaveLength(1);
+    expect(dbDel[0].metadata).not.toContain(invite.token);
+
+    const kvDel = queryAudit("admin.kv.delete");
+    expect(kvDel).toHaveLength(1);
+    expect(kvDel[0].metadata).not.toContain("secret_token_999");
+    expect(kvDel[0].resource_id).toBe("social:pending:[redacted]");
   });
 });

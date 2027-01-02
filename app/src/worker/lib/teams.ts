@@ -8,6 +8,7 @@ import {
   auditRequestMeta,
   dedupeAuditTargets,
   recordAudit,
+  targetGetsPrivateAuth,
   type AuditInput,
   type AuditTarget,
 } from "./audit";
@@ -586,13 +587,14 @@ export function auditTeam(
 ): void {
   const actor = c.get("user");
   const meta = auditRequestMeta(c);
-  const authCtx = auditAuthContext(c);
+  const privateAuthCtx = auditAuthContext(c, { includePrivate: true });
+  const publicAuthCtx = auditAuthContext(c, { includePrivate: false });
   // An action taken through the site-admin override is the site acting on the
   // team, not one of its members — say so in the entry, or the team's own log
   // would show an outsider's change as if a member had made it.
   const elevated = opts.elevated ?? actedAsSiteAdmin(c, teamId);
   const rawMeta = opts.metadata ?? {};
-  const mergedMeta =
+  const mergeMeta = (authCtx: Record<string, unknown>) =>
     rawMeta && typeof rawMeta === "object" && !Array.isArray(rawMeta)
       ? {
           ...authCtx,
@@ -604,6 +606,8 @@ export function auditTeam(
           value: rawMeta,
           ...(elevated ? { site_admin: true } : {}),
         };
+  const privateMeta = mergeMeta(privateAuthCtx);
+  const publicMeta = mergeMeta(publicAuthCtx);
   const base = {
     action,
     actorId: actor.id,
@@ -614,7 +618,6 @@ export function auditTeam(
     ip: meta.ip,
     userAgent: meta.userAgent,
     geo: meta.geo,
-    metadata: mergedMeta,
   };
   const targets: AuditTarget[] = [
     { scope: "team", scopeId: teamId },
@@ -624,6 +627,7 @@ export function auditTeam(
   const events: AuditInput[] = dedupeAuditTargets(targets).map((t) => ({
     ...base,
     ...t,
+    metadata: targetGetsPrivateAuth(t, actor.id) ? privateMeta : publicMeta,
   }));
   c.executionCtx.waitUntil(recordAudit(c.env, c.executionCtx, events));
 }

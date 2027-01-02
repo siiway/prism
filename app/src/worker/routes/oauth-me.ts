@@ -20,7 +20,10 @@ import { verifyAccessToken } from "../lib/jwt";
 import { randomBase64url, randomId } from "../lib/crypto";
 import { addDomain, verifyDomain } from "../lib/domains";
 import { proxyImageUrl } from "../lib/proxyImage";
-import { validateRedirectUriForRegistration } from "../lib/redirectUri";
+import {
+  parseRedirectUris,
+  validateRedirectUriForRegistration,
+} from "../lib/redirectUri";
 import {
   guardCapability,
   hasLiveRestrictedAccounts,
@@ -50,6 +53,8 @@ import {
   dedupeAuditTargets,
   diffFields,
   recordAudit,
+  safeJsonParse,
+  targetGetsPrivateAuth,
   type AuditInput,
   type AuditTarget,
 } from "../lib/audit";
@@ -71,13 +76,16 @@ interface ResolvedBearerToken {
 
 function bearerAuthMeta(
   resolved: ResolvedBearerToken,
+  includePrivate: boolean,
 ): Record<string, unknown> {
   return {
     auth_via: resolved.credentialType,
     auth_scheme: resolved.authScheme,
-    token_id: resolved.tokenId,
+    ...(includePrivate ? { token_id: resolved.tokenId } : {}),
     ...(resolved.clientId ? { oauth_client_id: resolved.clientId } : {}),
-    ...(resolved.patName ? { pat_name: resolved.patName } : {}),
+    ...(includePrivate && resolved.patName
+      ? { pat_name: resolved.patName }
+      : {}),
   };
 }
 
@@ -91,8 +99,9 @@ function auditOAuthMe(
   targets: AuditTarget[],
 ): void {
   const meta = auditRequestMeta(c);
-  const authCtx = bearerAuthMeta(resolved);
-  const mergedMetadata =
+  const privateAuthCtx = bearerAuthMeta(resolved, true);
+  const publicAuthCtx = bearerAuthMeta(resolved, false);
+  const mergeMeta = (authCtx: Record<string, unknown>) =>
     entry.metadata &&
     typeof entry.metadata === "object" &&
     !Array.isArray(entry.metadata)
@@ -100,6 +109,8 @@ function auditOAuthMe(
       : entry.metadata === undefined
         ? authCtx
         : { ...authCtx, value: entry.metadata };
+  const privateMeta = mergeMeta(privateAuthCtx);
+  const publicMeta = mergeMeta(publicAuthCtx);
   const uniqueTargets = dedupeAuditTargets(targets);
   c.executionCtx.waitUntil(
     recordAudit(
@@ -108,7 +119,9 @@ function auditOAuthMe(
       uniqueTargets.map((t) => ({
         ...t,
         ...entry,
-        metadata: mergedMetadata,
+        metadata: targetGetsPrivateAuth(t, resolved.userId)
+          ? privateMeta
+          : publicMeta,
         actorId: resolved.userId,
         actorName: resolved.username,
         ip: meta.ip,
@@ -849,19 +862,23 @@ app.delete("/me/domains/:domain", async (c) => {
 
   if (!row) return c.json({ error: "domain_not_found" }, 404);
 
-  await c.env.DB.prepare("DELETE FROM domains WHERE id = ?").bind(row.id).run();
-  auditOAuthMe(
-    c,
-    resolved,
-    {
-      action: "domain.delete",
-      resourceType: "domain",
-      resourceId: row.id,
-      resourceName: domain,
-      metadata: { domain, verified: row.verified === 1 },
-    },
-    [{ scope: "user", scopeId: resolved.userId }],
-  );
+  const delRes = await c.env.DB.prepare("DELETE FROM domains WHERE id = ?")
+    .bind(row.id)
+    .run();
+  if ((delRes.meta.changes ?? 0) > 0) {
+    auditOAuthMe(
+      c,
+      resolved,
+      {
+        action: "domain.delete",
+        resourceType: "domain",
+        resourceId: row.id,
+        resourceName: domain,
+        metadata: { domain, verified: row.verified === 1 },
+      },
+      [{ scope: "user", scopeId: resolved.userId }],
+    );
+  }
 
   return c.json({ ok: true });
 });
@@ -1291,21 +1308,22 @@ app.patch("/me/apps/:id", async (c) => {
     .bind(appId)
     .first<OAuthAppRow>();
 
+  if (!updated) return c.json({ error: "app_not_found" }, 404);
   const beforeSnap: Record<string, unknown> = {
     name: access.app.name,
     description: access.app.description,
     website_url: access.app.website_url,
-    redirect_uris: JSON.parse(access.app.redirect_uris),
-    allowed_scopes: JSON.parse(access.app.allowed_scopes),
+    redirect_uris: parseRedirectUris(access.app.redirect_uris),
+    allowed_scopes: safeJsonParse(access.app.allowed_scopes, []),
     is_public: access.app.is_public === 1,
   };
   const afterSnap: Record<string, unknown> = {
-    name: updated!.name,
-    description: updated!.description,
-    website_url: updated!.website_url,
-    redirect_uris: JSON.parse(updated!.redirect_uris),
-    allowed_scopes: JSON.parse(updated!.allowed_scopes),
-    is_public: updated!.is_public === 1,
+    name: updated.name,
+    description: updated.description,
+    website_url: updated.website_url,
+    redirect_uris: parseRedirectUris(updated.redirect_uris),
+    allowed_scopes: safeJsonParse(updated.allowed_scopes, []),
+    is_public: updated.is_public === 1,
   };
   const diff = diffFields(beforeSnap, afterSnap, Object.keys(beforeSnap));
   auditOAuthMe(
@@ -1315,9 +1333,9 @@ app.patch("/me/apps/:id", async (c) => {
       action: "app.update",
       resourceType: "app",
       resourceId: appId,
-      resourceName: updated!.name,
+      resourceName: updated.name,
       metadata: {
-        client_id: updated!.client_id,
+        client_id: updated.client_id,
         fields: diff.fields,
         changes: diff.changes,
       },
@@ -1329,7 +1347,7 @@ app.patch("/me/apps/:id", async (c) => {
     client_secret: clientSecret,
     registration_access_token: registrationAccessToken,
     ...appWithoutSecrets
-  } = updated!;
+  } = updated;
   return c.json({
     app: {
       ...appWithoutSecrets,
@@ -1350,7 +1368,7 @@ app.delete("/me/apps/:id", async (c) => {
   if (!access.app) return c.json({ error: "app_not_found" }, 404);
   if (!access.allowed) return c.json({ error: "forbidden" }, 403);
 
-  const [tokensRes, consentsRes] = await c.env.DB.batch([
+  const [tokensRes, consentsRes, appDelRes] = await c.env.DB.batch([
     c.env.DB.prepare(
       "DELETE FROM oauth_tokens WHERE client_id = (SELECT client_id FROM oauth_apps WHERE id = ?)",
     ).bind(appId),
@@ -1360,22 +1378,24 @@ app.delete("/me/apps/:id", async (c) => {
     c.env.DB.prepare("DELETE FROM oauth_apps WHERE id = ?").bind(appId),
   ]);
 
-  auditOAuthMe(
-    c,
-    resolved,
-    {
-      action: "app.delete",
-      resourceType: "app",
-      resourceId: appId,
-      resourceName: access.app.name,
-      metadata: {
-        client_id: access.app.client_id,
-        tokens_revoked: tokensRes.meta.changes ?? 0,
-        consents_revoked: consentsRes.meta.changes ?? 0,
+  if ((appDelRes.meta.changes ?? 0) > 0) {
+    auditOAuthMe(
+      c,
+      resolved,
+      {
+        action: "app.delete",
+        resourceType: "app",
+        resourceId: appId,
+        resourceName: access.app.name,
+        metadata: {
+          client_id: access.app.client_id,
+          tokens_revoked: tokensRes.meta.changes ?? 0,
+          consents_revoked: consentsRes.meta.changes ?? 0,
+        },
       },
-    },
-    [appOwnerAuditTarget(access.app)],
-  );
+      [appOwnerAuditTarget(access.app)],
+    );
+  }
 
   return c.json({ ok: true });
 });
@@ -1574,45 +1594,47 @@ app.delete("/me/teams/:id/members/:userId", async (c) => {
       .first<{ name: string }>(),
   ]);
 
-  await c.env.DB.prepare(
+  const delRes = await c.env.DB.prepare(
     "DELETE FROM team_members WHERE team_id = ? AND user_id = ?",
   )
     .bind(teamId, targetUserId)
     .run();
   await reconcileUserTeamGrants(c.env.DB, targetUserId, teamId);
 
-  const isSelf = targetUserId === resolved.userId;
-  auditOAuthMe(
-    c,
-    resolved,
-    {
-      action: isSelf ? "team.member.leave" : "team.member.remove",
-      resourceType: "user",
-      resourceId: targetUserId,
-      resourceName: targetUser ? `@${targetUser.username}` : targetUserId,
-      metadata: {
-        team_id: teamId,
-        team_name: teamRow?.name ?? null,
-        previous_role: target.role,
+  if ((delRes.meta.changes ?? 0) > 0) {
+    const isSelf = targetUserId === resolved.userId;
+    auditOAuthMe(
+      c,
+      resolved,
+      {
+        action: isSelf ? "team.member.leave" : "team.member.remove",
+        resourceType: "user",
+        resourceId: targetUserId,
+        resourceName: targetUser ? `@${targetUser.username}` : targetUserId,
+        metadata: {
+          team_id: teamId,
+          team_name: teamRow?.name ?? null,
+          previous_role: target.role,
+        },
       },
-    },
-    [{ scope: "team", scopeId: teamId }],
-  );
-  auditOAuthMe(
-    c,
-    resolved,
-    {
-      action: isSelf ? "team.member.leave" : "user.team.removed",
-      resourceType: "team",
-      resourceId: teamId,
-      resourceName: teamRow?.name ?? teamId,
-      metadata: {
-        team_id: teamId,
-        previous_role: target.role,
+      [{ scope: "team", scopeId: teamId }],
+    );
+    auditOAuthMe(
+      c,
+      resolved,
+      {
+        action: isSelf ? "team.member.leave" : "user.team.removed",
+        resourceType: "team",
+        resourceId: teamId,
+        resourceName: teamRow?.name ?? teamId,
+        metadata: {
+          team_id: teamId,
+          previous_role: target.role,
+        },
       },
-    },
-    [{ scope: "user", scopeId: targetUserId }],
-  );
+      [{ scope: "user", scopeId: targetUserId }],
+    );
+  }
 
   return c.json({ ok: true });
 });
@@ -2076,46 +2098,48 @@ app.delete("/me/team/:teamId/members/:userId", async (c) => {
       .first<{ name: string }>(),
   ]);
 
-  await c.env.DB.prepare(
+  const delRes = await c.env.DB.prepare(
     "DELETE FROM team_members WHERE team_id = ? AND user_id = ?",
   )
     .bind(teamId, userId)
     .run();
   await reconcileUserTeamGrants(c.env.DB, userId, teamId);
 
-  auditOAuthMe(
-    c,
-    resolved,
-    {
-      action: "team.member.remove",
-      resourceType: "user",
-      resourceId: userId,
-      resourceName: targetUser ? `@${targetUser.username}` : userId,
-      metadata: {
-        team_id: teamId,
-        team_name: teamRow?.name ?? null,
-        previous_role: target.role,
-        bound_team_scope: true,
+  if ((delRes.meta.changes ?? 0) > 0) {
+    auditOAuthMe(
+      c,
+      resolved,
+      {
+        action: "team.member.remove",
+        resourceType: "user",
+        resourceId: userId,
+        resourceName: targetUser ? `@${targetUser.username}` : userId,
+        metadata: {
+          team_id: teamId,
+          team_name: teamRow?.name ?? null,
+          previous_role: target.role,
+          bound_team_scope: true,
+        },
       },
-    },
-    [{ scope: "team", scopeId: teamId }],
-  );
-  auditOAuthMe(
-    c,
-    resolved,
-    {
-      action: "user.team.removed",
-      resourceType: "team",
-      resourceId: teamId,
-      resourceName: teamRow?.name ?? teamId,
-      metadata: {
-        team_id: teamId,
-        previous_role: target.role,
-        bound_team_scope: true,
+      [{ scope: "team", scopeId: teamId }],
+    );
+    auditOAuthMe(
+      c,
+      resolved,
+      {
+        action: "user.team.removed",
+        resourceType: "team",
+        resourceId: teamId,
+        resourceName: teamRow?.name ?? teamId,
+        metadata: {
+          team_id: teamId,
+          previous_role: target.role,
+          bound_team_scope: true,
+        },
       },
-    },
-    [{ scope: "user", scopeId: userId }],
-  );
+      [{ scope: "user", scopeId: userId }],
+    );
+  }
 
   return c.json({ ok: true });
 });

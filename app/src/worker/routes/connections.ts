@@ -2232,43 +2232,45 @@ app.delete("/:id", requireAuth, async (c) => {
     .first<{ provider: string; provider_user_id: string }>();
   if (!conn) return c.json({ error: "connection_not_found" }, 404);
 
-  await c.env.DB.prepare(
+  const del = await c.env.DB.prepare(
     "DELETE FROM social_connections WHERE id = ? AND user_id = ?",
   )
     .bind(id, user.id)
     .run();
 
-  // Resolve provider name for the notification
-  const source = await resolveSource(c.env, conn.provider);
-  auditRequestAction(
-    c,
-    {
-      action: "user.connection.remove",
-      resourceType: "social_connection",
-      resourceId: id,
-      resourceName: source?.name ?? conn.provider,
-      metadata: {
-        connection_id: id,
-        provider_slug: conn.provider,
-        base_provider: source?.provider ?? conn.provider,
-        provider_name: source?.name ?? conn.provider,
-        provider_user_id: conn.provider_user_id,
-      },
-    },
-    [{ scope: "user", scopeId: user.id }],
-  );
-  c.executionCtx.waitUntil(
-    deliverUserEmailNotifications(
-      c.env,
-      user.id,
-      "connection.removed",
+  if ((del.meta.changes ?? 0) > 0) {
+    // Resolve provider name for the notification
+    const source = await resolveSource(c.env, conn.provider);
+    auditRequestAction(
+      c,
       {
-        provider_name: source?.name ?? conn.provider,
-        ...notificationActorMetaFromHeaders(c.req.raw.headers),
+        action: "user.connection.remove",
+        resourceType: "social_connection",
+        resourceId: id,
+        resourceName: source?.name ?? conn.provider,
+        metadata: {
+          connection_id: id,
+          provider_slug: conn.provider,
+          base_provider: source?.provider ?? conn.provider,
+          provider_name: source?.name ?? conn.provider,
+          provider_user_id: conn.provider_user_id,
+        },
       },
-      c.env.APP_URL,
-    ).catch(() => {}),
-  );
+      [{ scope: "user", scopeId: user.id }],
+    );
+    c.executionCtx.waitUntil(
+      deliverUserEmailNotifications(
+        c.env,
+        user.id,
+        "connection.removed",
+        {
+          provider_name: source?.name ?? conn.provider,
+          ...notificationActorMetaFromHeaders(c.req.raw.headers),
+        },
+        c.env.APP_URL,
+      ).catch(() => {}),
+    );
+  }
 
   return c.json({ ok: true });
 });

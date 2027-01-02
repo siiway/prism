@@ -93,16 +93,46 @@ export interface CaptchaSubmission {
   cap_token?: string;
 }
 
+const KNOWN_CAPTCHA_PROVIDERS = new Set<string>([
+  "none",
+  "turnstile",
+  "hcaptcha",
+  "recaptcha",
+  "geetest",
+  "cap",
+]);
+const CAPTCHA_VERIFY_TIMEOUT_MS = 10_000;
+
+function sanitizeDeclaredProvider(raw: unknown): CaptchaProvider | undefined {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  if (typeof raw !== "string") return "invalid" as CaptchaProvider;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (KNOWN_CAPTCHA_PROVIDERS.has(trimmed)) return trimmed as CaptchaProvider;
+  const safe = trimmed.slice(0, 32).replace(/[^a-zA-Z0-9._-]/g, "_");
+  return (safe || "invalid") as CaptchaProvider;
+}
+
 /** Pull the captcha fields out of a parsed request body. Keeps the route
  *  handlers from re-listing the field set at every callsite. */
 function extractCaptchaSubmission(body: unknown): CaptchaSubmission {
-  const b = (body ?? {}) as Record<string, unknown>;
+  const b =
+    body && typeof body === "object" && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : {};
   return {
-    provider: b.provider as CaptchaProvider | undefined,
-    captcha_token: b.captcha_token as string | undefined,
-    captcha_variant: b.captcha_variant as TurnstileVariant | undefined,
-    geetest: b.geetest as GeetestOutput | undefined,
-    cap_token: b.cap_token as string | undefined,
+    provider: sanitizeDeclaredProvider(b.provider),
+    captcha_token:
+      typeof b.captcha_token === "string" ? b.captcha_token : undefined,
+    captcha_variant:
+      b.captcha_variant === "china" || b.captcha_variant === "global"
+        ? b.captcha_variant
+        : undefined,
+    geetest:
+      b.geetest && typeof b.geetest === "object" && !Array.isArray(b.geetest)
+        ? (b.geetest as GeetestOutput)
+        : undefined,
+    cap_token: typeof b.cap_token === "string" ? b.cap_token : undefined,
   };
 }
 
@@ -112,37 +142,67 @@ async function verifyTurnstile(
   ip: string,
   base: Omit<CaptchaAuditDetail, "passed">,
 ): Promise<CaptchaResult> {
-  const res = await fetch(
-    "https://challenges.cloudflare.com/turnstile/v0/siteverify",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        secret: secretKey,
-        response: token,
-        remoteip: ip,
-      }),
-    },
-  );
-  const data = (await res.json()) as {
-    success: boolean;
+  let res: Response;
+  let data: {
+    success?: boolean;
     hostname?: string;
     action?: string;
     cdata?: string;
     challenge_ts?: string;
     "error-codes"?: string[];
   };
+  try {
+    res = await fetch(
+      "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          secret: secretKey,
+          response: token,
+          remoteip: ip,
+        }),
+        signal: AbortSignal.timeout(CAPTCHA_VERIFY_TIMEOUT_MS),
+      },
+    );
+    if (!res.ok) {
+      return {
+        success: false,
+        error: "captcha_failed",
+        audit: compactAudit({
+          ...base,
+          passed: false,
+          error: "captcha_failed",
+          status: res.status,
+          reason: "upstream_error",
+        }),
+      };
+    }
+    data = await res.json();
+  } catch {
+    return {
+      success: false,
+      error: "captcha_failed",
+      audit: compactAudit({
+        ...base,
+        passed: false,
+        error: "captcha_failed",
+        reason: "network_error",
+      }),
+    };
+  }
+  const ok = data.success === true;
   const errorCodes =
     Array.isArray(data["error-codes"]) && data["error-codes"].length
       ? data["error-codes"]
       : undefined;
   return {
-    success: data.success,
-    error: data.success ? undefined : "captcha_failed",
+    success: ok,
+    error: ok ? undefined : "captcha_failed",
     audit: compactAudit({
       ...base,
-      passed: data.success,
-      error: data.success ? undefined : "captcha_failed",
+      passed: ok,
+      error: ok ? undefined : "captcha_failed",
       hostname: data.hostname || undefined,
       action: data.action || undefined,
       cdata: data.cdata || undefined,
@@ -163,29 +223,59 @@ async function verifyHCaptcha(
     response: token,
     remoteip: ip,
   });
-  const res = await fetch("https://hcaptcha.com/siteverify", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body,
-  });
-  const data = (await res.json()) as {
-    success: boolean;
+  let res: Response;
+  let data: {
+    success?: boolean;
     hostname?: string;
     challenge_ts?: string;
     credit?: boolean;
     "error-codes"?: string[];
   };
+  try {
+    res = await fetch("https://hcaptcha.com/siteverify", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+      signal: AbortSignal.timeout(CAPTCHA_VERIFY_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      return {
+        success: false,
+        error: "captcha_failed",
+        audit: compactAudit({
+          ...base,
+          passed: false,
+          error: "captcha_failed",
+          status: res.status,
+          reason: "upstream_error",
+        }),
+      };
+    }
+    data = await res.json();
+  } catch {
+    return {
+      success: false,
+      error: "captcha_failed",
+      audit: compactAudit({
+        ...base,
+        passed: false,
+        error: "captcha_failed",
+        reason: "network_error",
+      }),
+    };
+  }
+  const ok = data.success === true;
   const errorCodes =
     Array.isArray(data["error-codes"]) && data["error-codes"].length
       ? data["error-codes"]
       : undefined;
   return {
-    success: data.success,
-    error: data.success ? undefined : "captcha_failed",
+    success: ok,
+    error: ok ? undefined : "captcha_failed",
     audit: compactAudit({
       ...base,
-      passed: data.success,
-      error: data.success ? undefined : "captcha_failed",
+      passed: ok,
+      error: ok ? undefined : "captcha_failed",
       hostname: data.hostname || undefined,
       challenge_ts: data.challenge_ts || undefined,
       credit: typeof data.credit === "boolean" ? data.credit : undefined,
@@ -205,21 +295,51 @@ async function verifyRecaptcha(
     response: token,
     remoteip: ip,
   });
-  const res = await fetch("https://www.google.com/recaptcha/api/siteverify", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body,
-  });
-  const data = (await res.json()) as {
-    success: boolean;
+  let res: Response;
+  let data: {
+    success?: boolean;
     score?: number;
     action?: string;
     hostname?: string;
     challenge_ts?: string;
     "error-codes"?: string[];
   };
+  try {
+    res = await fetch("https://www.google.com/recaptcha/api/siteverify", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+      signal: AbortSignal.timeout(CAPTCHA_VERIFY_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      return {
+        success: false,
+        error: "captcha_failed",
+        audit: compactAudit({
+          ...base,
+          passed: false,
+          error: "captcha_failed",
+          status: res.status,
+          reason: "upstream_error",
+        }),
+      };
+    }
+    data = await res.json();
+  } catch {
+    return {
+      success: false,
+      error: "captcha_failed",
+      audit: compactAudit({
+        ...base,
+        passed: false,
+        error: "captcha_failed",
+        reason: "network_error",
+      }),
+    };
+  }
   // For reCAPTCHA v3, require score >= 0.5
-  const ok = data.success && (data.score === undefined || data.score >= 0.5);
+  const ok =
+    data.success === true && (data.score === undefined || data.score >= 0.5);
   const errorCodes =
     Array.isArray(data["error-codes"]) && data["error-codes"].length
       ? data["error-codes"]

@@ -125,12 +125,16 @@ export function multiExactOrGlobClause(
 /** Free-text search across the human-meaningful columns of an audit row.
  *  Never runs raw substring matching against `ip` (to prevent probing hidden
  *  octets on legacy rows); instead clamps IP-shaped queries to their redacted
- *  prefix. */
+ *  prefix. When `q` looks like a full IP with hidden octets/groups, also clamp
+ *  the `metadata` LIKE pattern so legacy nested IP fields cannot be probed. */
 export function auditSearchClause(q: string): {
   clause: string;
   args: string[];
 } {
   const pattern = `%${escapeLike(q)}%`;
+  const ipPrefix = ipFilterPrefix(q);
+  const trimmedQ = q.trim();
+  const isClampedIp = !!ipPrefix && ipPrefix !== trimmedQ;
   const cols = [
     "action",
     "actor_name",
@@ -139,12 +143,13 @@ export function auditSearchClause(q: string): {
     "resource_id",
     "resource_type",
     "user_agent",
-    "metadata",
   ];
   const parts = cols.map((col) => `LOWER(${col}) LIKE LOWER(?) ESCAPE '!'`);
   const args = cols.map(() => pattern);
 
-  const ipPrefix = ipFilterPrefix(q);
+  parts.push("LOWER(metadata) LIKE LOWER(?) ESCAPE '!'");
+  args.push(isClampedIp ? `%${escapeLike(ipPrefix)}%` : pattern);
+
   if (ipPrefix) {
     parts.push("ip LIKE ? ESCAPE '!'");
     args.push(`${escapeLike(ipPrefix)}%`);
@@ -163,23 +168,21 @@ export function parseAuditFilters(raw?: string): AuditFilter[] | null {
     if (!Array.isArray(data) || data.length > MAX_AUDIT_FILTERS) return null;
     const out: AuditFilter[] = [];
     for (const item of data) {
+      if (!item || typeof item !== "object") return null;
+      const rawField = (item as { field?: unknown }).field;
+      const rawOp = (item as { operator?: unknown }).operator;
+      const values = (item as { values?: unknown }).values;
       if (
-        !item ||
-        typeof item !== "object" ||
-        !Object.hasOwn(
-          FIELD_COLUMNS,
-          (item as { field?: unknown }).field as PropertyKey,
-        ) ||
-        !OPERATORS.has(String((item as { operator?: unknown }).operator)) ||
-        !Array.isArray((item as { values?: unknown }).values)
+        typeof rawField !== "string" ||
+        typeof rawOp !== "string" ||
+        !Object.hasOwn(FIELD_COLUMNS, rawField) ||
+        !OPERATORS.has(rawOp) ||
+        !Array.isArray(values)
       ) {
         return null;
       }
-      const { field, operator, values } = item as {
-        field: AuditFilterField;
-        operator: AuditFilterOperator;
-        values: unknown[];
-      };
+      const field = rawField as AuditFilterField;
+      const operator = rawOp as AuditFilterOperator;
       if (field === "ip" && !IP_OPERATORS.has(operator)) return null;
       const unary = operator === "empty" || operator === "notEmpty";
       const multi = operator === "in" || operator === "notIn";

@@ -20,6 +20,7 @@ import {
   dedupeAuditTargets,
   diffFields,
   recordAudit,
+  targetGetsPrivateAuth,
   testAuditWebhook,
 } from "../lib/audit";
 import type { AuditScope, AuditEventRow, AuditTarget } from "../lib/audit";
@@ -110,7 +111,10 @@ function readFilters(c: {
     resource,
     authVia,
     siteAdmin,
-    page: Math.max(1, Math.floor(num(c.req.query("page")) ?? 1)),
+    page: Math.min(
+      100_000,
+      Math.max(1, Math.floor(num(c.req.query("page")) ?? 1)),
+    ),
     limit: Math.min(
       MAX_PAGE_SIZE,
       Math.max(1, Math.floor(num(c.req.query("limit")) ?? PAGE_SIZE)),
@@ -250,7 +254,8 @@ async function exportEvents(
 function csvCell(value: unknown): string {
   if (value === null || value === undefined) return '""';
   const s = typeof value === "string" ? value : String(value);
-  return `"${s.replace(/"/g, '""')}"`;
+  const safe = /^[\t\r ]*[=+\-@]|^[\t\r]/.test(s) ? `'${s}` : s;
+  return `"${safe.replace(/"/g, '""')}"`;
 }
 
 const CSV_COLUMNS: Array<keyof AuditEventRow> = [
@@ -350,7 +355,7 @@ function validateConfig(
     const url = String(config.webhook_url ?? "");
     if (!url)
       return { error: "field_required", params: { field: "webhook_url" } };
-    if (url !== SECRET_MASK && validateOutboundUrl(url) !== null)
+    if (validateOutboundUrl(url) !== null)
       return { error: "public_url_required", params: { field: "webhook_url" } };
     return null;
   }
@@ -358,8 +363,11 @@ function validateConfig(
     const token = String(config.bot_token ?? "").trim();
     if (!token)
       return { error: "field_required", params: { field: "bot_token" } };
-    if (token !== SECRET_MASK && !/^\d+:[A-Za-z0-9_-]+$/.test(token))
+    if (!/^\d+:[A-Za-z0-9_-]+$/.test(token))
       return { error: "field_invalid", params: { field: "bot_token" } };
+    const chatId = String(config.chat_id ?? "").trim();
+    if (!chatId)
+      return { error: "field_required", params: { field: "chat_id" } };
     return null;
   }
   if (kind === "general") {
@@ -509,6 +517,16 @@ async function recordWebhookLifecycle(
     { scope, scopeId },
     ...(elevated && scope !== "platform" ? [PLATFORM_AUDIT] : []),
   ]);
+  const sharedMeta = {
+    name: wh.name,
+    kind: wh.kind,
+    ...(wh.events ? { events: wh.events } : {}),
+    ...(wh.is_active !== undefined ? { is_active: wh.is_active } : {}),
+    ...(wh.extraMetadata ?? {}),
+    ...(elevated || scope === "platform" ? { site_admin: true } : {}),
+  };
+  const privateAuthCtx = auditAuthContext(c, { includePrivate: true });
+  const publicAuthCtx = auditAuthContext(c, { includePrivate: false });
   const base = {
     action,
     actorId: actor.id,
@@ -519,20 +537,20 @@ async function recordWebhookLifecycle(
     ip: meta.ip,
     userAgent: meta.userAgent,
     geo: meta.geo,
-    metadata: {
-      ...auditAuthContext(c),
-      name: wh.name,
-      kind: wh.kind,
-      ...(wh.events ? { events: wh.events } : {}),
-      ...(wh.is_active !== undefined ? { is_active: wh.is_active } : {}),
-      ...(wh.extraMetadata ?? {}),
-      ...(elevated || scope === "platform" ? { site_admin: true } : {}),
-    },
   };
   await recordAudit(
     c.env,
     c.executionCtx,
-    targets.map((t) => ({ ...t, ...base })),
+    targets.map((t) => ({
+      ...t,
+      ...base,
+      metadata: {
+        ...(targetGetsPrivateAuth(t, actor.id)
+          ? privateAuthCtx
+          : publicAuthCtx),
+        ...sharedMeta,
+      },
+    })),
     opts,
   );
 }
@@ -551,6 +569,14 @@ async function createWebhook(
     return { error: "field_invalid", params: { field: "kind" }, status: 400 };
   if (!body.name?.trim())
     return { error: "field_required", params: { field: "name" }, status: 400 };
+  if (
+    body.config !== undefined &&
+    (body.config === null ||
+      typeof body.config !== "object" ||
+      Array.isArray(body.config))
+  ) {
+    return { error: "invalid_request", status: 400 };
+  }
   const config = body.config ?? {};
   const err = validateConfig(kind, config);
   if (err) return { ...err, status: 400 };
@@ -598,7 +624,8 @@ async function createWebhook(
   const row = await env.DB.prepare("SELECT * FROM audit_webhooks WHERE id = ?")
     .bind(id)
     .first<AuditWebhookRow>();
-  return { webhook: publicWebhook(row!, await decryptConfig(env, row!)) };
+  if (!row) return { error: "not_found", status: 404 };
+  return { webhook: publicWebhook(row, await decryptConfig(env, row)) };
 }
 
 async function updateWebhook(
@@ -619,6 +646,14 @@ async function updateWebhook(
     .first<AuditWebhookRow>();
   if (!row) return { error: "not_found", status: 404 };
 
+  if (
+    body.config !== undefined &&
+    (body.config === null ||
+      typeof body.config !== "object" ||
+      Array.isArray(body.config))
+  ) {
+    return { error: "invalid_request", status: 400 };
+  }
   const kind = row.kind;
   const priorConfig = await decryptConfig(env, row);
   const config = body.config
@@ -700,8 +735,9 @@ async function updateWebhook(
   )
     .bind(id)
     .first<AuditWebhookRow>();
+  if (!updated) return { error: "not_found", status: 404 };
   return {
-    webhook: publicWebhook(updated!, await decryptConfig(env, updated!)),
+    webhook: publicWebhook(updated, await decryptConfig(env, updated)),
   };
 }
 
@@ -959,7 +995,9 @@ function registerScope(
   app.post(`${base}/webhooks`, async (c) => {
     const r = await resolveScope(c);
     if (!r.ok) return c.json({ error: "forbidden" }, 403);
-    const body = await c.req.json<WebhookBody>();
+    const body = await c.req.json<WebhookBody>().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body))
+      return c.json({ error: "invalid_request" }, 400);
     const res = await createWebhook(
       c,
       r.scope,
@@ -979,7 +1017,9 @@ function registerScope(
   app.patch(`${base}/webhooks/:id`, async (c) => {
     const r = await resolveScope(c);
     if (!r.ok) return c.json({ error: "forbidden" }, 403);
-    const body = await c.req.json<WebhookBody>();
+    const body = await c.req.json<WebhookBody>().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body))
+      return c.json({ error: "invalid_request" }, 400);
     const res = await updateWebhook(
       c,
       r.scope,

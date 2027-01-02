@@ -99,25 +99,52 @@ function isProtected(key: string): boolean {
 
 // ─── Audit ────────────────────────────────────────────────────────────────────
 
+const SENSITIVE_KV_PREFIXES = [
+  "social:pending:",
+  "social:2fa:",
+  "connect:intent:",
+  "par:",
+  "passkey_site_verify:",
+  "gpg:challenge:",
+  "email-receive-test:",
+];
+
+function sanitizeKvKey(key: string): string {
+  for (const prefix of SENSITIVE_KV_PREFIXES) {
+    if (!key.startsWith(prefix)) continue;
+    const rest = key.slice(prefix.length);
+    const lastColon = rest.lastIndexOf(":");
+    if (lastColon !== -1) {
+      return `${prefix}${rest.slice(0, lastColon + 1)}[redacted]`;
+    }
+    return `${prefix}[redacted]`;
+  }
+  return key;
+}
+
 function auditKv(
   c: import("hono").Context<AppEnv>,
   action: string,
   metadata: Record<string, unknown>,
 ): void {
-  const resourceId =
+  const safeMetadata =
     typeof metadata.key === "string"
-      ? metadata.key
-      : typeof metadata.prefix === "string"
-        ? metadata.prefix
+      ? { ...metadata, key: sanitizeKvKey(metadata.key) }
+      : metadata;
+  const resourceId =
+    typeof safeMetadata.key === "string"
+      ? safeMetadata.key
+      : typeof safeMetadata.prefix === "string"
+        ? safeMetadata.prefix
         : null;
   const resourceName =
-    typeof metadata.namespace === "string" ? metadata.namespace : null;
+    typeof safeMetadata.namespace === "string" ? safeMetadata.namespace : null;
   auditRequestAction(c, {
     action,
     resourceType: "kv",
     resourceId,
     resourceName,
-    metadata: { ...metadata, site_admin: true },
+    metadata: { ...safeMetadata, site_admin: true },
   });
 }
 

@@ -2933,7 +2933,7 @@
     },
     "discordUrl": "Webhook URL",
     "tgBotToken": "Bot Token",
-    "tgChatId": "会话 ID（可选）",
+    "tgChatId": "会话 ID",
     "tgThreadId": "Thread ID（可选）",
     "generalUrl": "URL",
     "generalMethod": "方法",

@@ -16,6 +16,7 @@ import {
   auditRequestMeta,
   dedupeAuditTargets,
   recordAudit,
+  targetGetsPrivateAuth,
   type AuditInput,
   type AuditTarget,
 } from "./audit";
@@ -281,10 +282,16 @@ export async function recordAppAuthorization(
     scopes: string[];
     auto: boolean;
     protocol?: "saml";
+    /** Pseudonymous subject identifier for SAML apps — keeps the user's real
+     *  Prism id/username out of the SP owner's audit log. */
+    subject?: string | null;
+    /** User-scope details (consent preferences, SAML profile label, amr). */
     details?: Record<string, unknown>;
+    /** SP/app-visible details written to the app owner's audit scope. */
+    appOwnerDetails?: Record<string, unknown>;
   },
 ): Promise<void> {
-  const { user, app, scopes, protocol, details } = opts;
+  const { user, app, scopes, protocol, details, appOwnerDetails } = opts;
   let notify = !opts.auto;
   if (!notify && !app.is_first_party) {
     const prefs = await c.env.DB.prepare(
@@ -311,12 +318,16 @@ export async function recordAppAuthorization(
 
   // Transparent Control: the authorizing user sees the authorization in
   // their own log; the app's owner (user or team) sees it as an
-  // app-authorization.
+  // app-authorization without actor-private session/PAT/consent details.
   const meta = auditRequestMeta(c);
-  const authCtx = auditAuthContext(c);
+  const userTarget: AuditTarget = { scope: "user", scopeId: user.id };
+  const ownerTarget = appOwnerAuditTarget(app);
+  const ownerGetsPrivate = targetGetsPrivateAuth(ownerTarget, user.id);
+  const userAuthCtx = auditAuthContext(c, { includePrivate: true });
+  const ownerAuthCtx = auditAuthContext(c, {
+    includePrivate: ownerGetsPrivate,
+  });
   const base = {
-    actorId: user.id,
-    actorName: user.username,
     resourceType: "app",
     resourceId: app.id,
     resourceName: app.name,
@@ -324,28 +335,42 @@ export async function recordAppAuthorization(
     userAgent: meta.userAgent,
     geo: meta.geo,
   };
-  const sharedMeta: Record<string, unknown> = {
-    ...authCtx,
+  const commonMeta: Record<string, unknown> = {
     scopes,
     client_id: app.client_id,
     protocol: protocol ?? "oauth",
+  };
+  const userMeta: Record<string, unknown> = {
+    ...userAuthCtx,
+    ...commonMeta,
     auto_authorized: !!opts.auto,
     ...(details ?? {}),
   };
-  const ownerTarget = appOwnerAuditTarget(app);
+  const isPseudonymousSaml = protocol === "saml";
+  const ownerMeta: Record<string, unknown> = {
+    ...ownerAuthCtx,
+    ...commonMeta,
+    ...(appOwnerDetails ?? {}),
+    ...(isPseudonymousSaml
+      ? { ...(opts.subject ? { subject: opts.subject } : {}) }
+      : { user_id: user.id }),
+  };
   const events: AuditInput[] = [
     {
       ...base,
-      scope: "user",
-      scopeId: user.id,
+      ...userTarget,
+      actorId: user.id,
+      actorName: user.username,
       action: "oauth.authorize",
-      metadata: sharedMeta,
+      metadata: userMeta,
     },
     {
       ...base,
       ...ownerTarget,
+      actorId: isPseudonymousSaml ? (opts.subject ?? null) : user.id,
+      actorName: isPseudonymousSaml ? null : user.username,
       action: "app.authorized",
-      metadata: { ...sharedMeta, user_id: user.id },
+      metadata: ownerMeta,
     },
   ];
   c.executionCtx.waitUntil(recordAudit(c.env, c.executionCtx, events));

@@ -47,6 +47,9 @@ import {
   auditAuthContext,
   auditRequestAction,
   dedupeAuditTargets,
+  safeJsonParse,
+  sanitizeAuditUrl,
+  targetGetsPrivateAuth,
   type AuditInput,
 } from "../lib/audit";
 import { getEffectiveMember, listEffectiveTeamMemberships } from "../lib/teams";
@@ -542,9 +545,13 @@ app.delete("/consents/:client_id", requireAuth, async (c) => {
     codes_revoked: codesRes.meta.changes ?? 0,
     device_codes_revoked: deviceCodesRes.meta.changes ?? 0,
   };
-  const authCtx = auditAuthContext(c);
+  const didRevoke =
+    revokeCounts.consent_revoked ||
+    revokeCounts.tokens_revoked > 0 ||
+    revokeCounts.codes_revoked > 0 ||
+    revokeCounts.device_codes_revoked > 0;
 
-  if (appRow) {
+  if (appRow && didRevoke) {
     c.executionCtx.waitUntil(
       Promise.all([
         deliverAppEvent(c.env, appRow.id, "user.token_revoked", {
@@ -563,6 +570,11 @@ app.delete("/consents/:client_id", requireAuth, async (c) => {
       ]),
     );
     const meta = auditRequestMeta(c);
+    const ownerTarget = appOwnerAuditTarget(appRow);
+    const userAuthCtx = auditAuthContext(c, { includePrivate: true });
+    const ownerAuthCtx = auditAuthContext(c, {
+      includePrivate: targetGetsPrivateAuth(ownerTarget, user.id),
+    });
     const base = {
       actorId: user.id,
       actorName: user.username,
@@ -573,12 +585,10 @@ app.delete("/consents/:client_id", requireAuth, async (c) => {
       userAgent: meta.userAgent,
       geo: meta.geo,
     };
-    const sharedMeta = {
-      ...authCtx,
+    const commonMeta = {
       client_id: clientId,
       app_id: appRow.id,
       scopes: priorScopes,
-      auto_authorize: priorConsent?.auto_authorize === 1,
       ...revokeCounts,
     };
     const auditEvents: AuditInput[] = [
@@ -587,22 +597,21 @@ app.delete("/consents/:client_id", requireAuth, async (c) => {
         scope: "user",
         scopeId: user.id,
         action: "oauth.revoke",
-        metadata: sharedMeta,
+        metadata: {
+          ...userAuthCtx,
+          ...commonMeta,
+          auto_authorize: priorConsent?.auto_authorize === 1,
+        },
       },
       {
         ...base,
-        ...appOwnerAuditTarget(appRow),
+        ...ownerTarget,
         action: "app.revoked",
-        metadata: { ...sharedMeta, user_id: user.id },
+        metadata: { ...ownerAuthCtx, ...commonMeta, user_id: user.id },
       },
     ];
     c.executionCtx.waitUntil(recordAudit(c.env, c.executionCtx, auditEvents));
-  } else if (
-    revokeCounts.consent_revoked ||
-    revokeCounts.tokens_revoked > 0 ||
-    revokeCounts.codes_revoked > 0 ||
-    revokeCounts.device_codes_revoked > 0
-  ) {
+  } else if (didRevoke) {
     auditRequestAction(
       c,
       {
@@ -1108,7 +1117,7 @@ app.post("/authorize", requireAuth, async (c) => {
           app_id: oauthApp.id,
           requested_scopes: parseScopeParam(body.scope),
           used_par: !!body.request_uri,
-          redirect_uri: body.redirect_uri,
+          redirect_uri: sanitizeAuditUrl(body.redirect_uri),
         },
       },
       [{ scope: "user", scopeId: user.id }],
@@ -1192,6 +1201,31 @@ app.post("/authorize", requireAuth, async (c) => {
     }
 
     boundScopes = bindTeamScopes(scopes, body.team_id);
+
+    // Check max_age BEFORE inserting team_scope_grants or emitting
+    // team.oauth.scope_grant so a rejected login_required request leaves no
+    // dangling grant or false audit event.
+    const preSessionRow = await c.env.DB.prepare(
+      "SELECT created_at FROM sessions WHERE id = ?",
+    )
+      .bind(c.get("sessionId"))
+      .first<{ created_at: number }>();
+    const preMaxAge = body.request_uri ? pushedMaxAge : body.max_age;
+    const preNow = Math.floor(Date.now() / 1000);
+    if (
+      typeof preMaxAge === "number" &&
+      preMaxAge >= 0 &&
+      preSessionRow?.created_at != null &&
+      preNow - preSessionRow.created_at > preMaxAge
+    ) {
+      return c.json(
+        {
+          error: "login_required",
+          error_description: "re-authentication required (max_age exceeded)",
+        },
+        400,
+      );
+    }
 
     // Audit log
     const grantedPerms = unboundTeamPermissions(scopes);
@@ -1380,8 +1414,14 @@ app.post("/authorize", requireAuth, async (c) => {
   if (learnedRedirectUri) {
     const learnActor = c.get("user");
     const learnMeta = auditRequestMeta(c);
-    const learnAuthCtx = auditAuthContext(c);
     const learnTarget = appOwnerAuditTarget(oauthApp);
+    const learnAuthCtx = auditAuthContext(c, {
+      includePrivate: targetGetsPrivateAuth(
+        learnTarget,
+        learnActor?.id ?? null,
+      ),
+    });
+    const safeLearnedUri = sanitizeAuditUrl(body.redirect_uri);
     c.executionCtx.waitUntil(
       c.env.DB.prepare(
         "UPDATE oauth_apps SET redirect_uris = ?, updated_at = ? WHERE id = ? AND (redirect_uris IS NULL OR redirect_uris = '[]' OR redirect_uris = '')",
@@ -1409,7 +1449,7 @@ app.post("/authorize", requireAuth, async (c) => {
                 ...learnAuthCtx,
                 client_id: oauthApp.client_id,
                 fields: ["redirect_uris"],
-                learned_redirect_uri: body.redirect_uri,
+                learned_redirect_uri: safeLearnedUri,
               },
             });
           }
@@ -1449,12 +1489,24 @@ app.post("/authorize", requireAuth, async (c) => {
 
   // Notice and audit trail. isAutoAuthorized is derived on the server from
   // DB consent records and request state, preventing client-side spoofing.
+  const appVisibleAuthDetails = {
+    used_par: !!body.request_uri,
+    pkce_method: body.code_challenge
+      ? (body.code_challenge_method ?? "S256")
+      : null,
+    resources: requestResources,
+    redirect_uri: sanitizeAuditUrl(body.redirect_uri),
+    redirect_uri_learned: learnedRedirectUri,
+    is_first_party: oauthApp.is_first_party === 1,
+    ...(body.team_id ? { team_id: body.team_id } : {}),
+  };
   await recordAppAuthorization(c, {
     user,
     app: oauthApp,
     scopes: boundScopes,
     auto: !!isAutoAuthorized,
     details: {
+      ...appVisibleAuthDetails,
       authorization_mode: body.authorization_mode ?? null,
       auto_authorize_enabled:
         autoAuthorizeFlag === 1
@@ -1462,20 +1514,12 @@ app.post("/authorize", requireAuth, async (c) => {
           : autoAuthorizeFlag === 0
             ? false
             : priorConsentRow?.auto_authorize === 1,
-      used_par: !!body.request_uri,
-      pkce_method: body.code_challenge
-        ? (body.code_challenge_method ?? "S256")
-        : null,
-      resources: requestResources,
-      redirect_uri: body.redirect_uri,
-      redirect_uri_learned: learnedRedirectUri,
       revoke_existing_tokens: shouldRevokeOldTokens,
       ...(shouldRevokeOldTokens
         ? { revoked_existing_tokens: revokedOldTokensCount }
         : {}),
-      is_first_party: oauthApp.is_first_party === 1,
-      ...(body.team_id ? { team_id: body.team_id } : {}),
     },
+    appOwnerDetails: appVisibleAuthDetails,
   });
 
   return c.json({ redirect: url.toString() });
@@ -1708,8 +1752,8 @@ app.post("/token", rejectRepeatedParams, async (c) => {
       pkce_method: codeRow.code_challenge
         ? (codeRow.code_challenge_method ?? "S256")
         : null,
-      amr: codeRow.amr ? (JSON.parse(codeRow.amr) as string[]) : null,
-      extra: { redirect_uri: codeRow.redirect_uri },
+      amr: safeJsonParse<string[] | null>(codeRow.amr, null),
+      extra: { redirect_uri: sanitizeAuditUrl(codeRow.redirect_uri) },
     });
     return c.json(response);
   }
@@ -1885,7 +1929,7 @@ app.post("/token", rejectRepeatedParams, async (c) => {
       issued_refresh_token: true,
       issued_id_token: false,
       jwt_access_token: !!oauthApp.use_jwt_tokens,
-      amr: tokenRow.amr ? (JSON.parse(tokenRow.amr) as string[]) : null,
+      amr: safeJsonParse<string[] | null>(tokenRow.amr, null),
       extra: { rotated_refresh_token: true },
     });
 
@@ -2254,6 +2298,7 @@ app.post("/token", rejectRepeatedParams, async (c) => {
       issued_refresh_token: false,
       issued_id_token: false,
       jwt_access_token: !!oauthApp.use_jwt_tokens && !carriedSubject,
+      pseudonymousSubject: carriedSubject,
       extra: {
         subject_client_id: subject.clientId,
         cross_app: subject.clientId !== clientId,
@@ -2407,7 +2452,8 @@ app.post("/token", rejectRepeatedParams, async (c) => {
       issued_refresh_token: false,
       issued_id_token: false,
       jwt_access_token: false,
-      amr: grant.amr ? (JSON.parse(grant.amr) as string[]) : null,
+      pseudonymousSubject: grant.subject,
+      amr: safeJsonParse<string[] | null>(grant.amr, null),
       extra: { assertion_id: assertionId },
     });
 
@@ -2523,7 +2569,7 @@ app.post("/par", rejectRepeatedParams, async (c) => {
       metadata: {
         client_id: oauthApp.client_id,
         client_auth_method: auth.method,
-        redirect_uri: redirectUri,
+        redirect_uri: sanitizeAuditUrl(redirectUri),
         scopes: parseScopeParam(params.scope),
         resources,
         pkce_method: params.code_challenge
@@ -2758,7 +2804,7 @@ app.post("/device/decision", requireAuth, async (c) => {
             flow: "device",
             client_id: oauthApp.client_id,
             app_id: oauthApp.id,
-            requested_scopes: JSON.parse(dc.scopes) as string[],
+            requested_scopes: safeJsonParse<string[]>(dc.scopes, []),
           },
         },
         [{ scope: "user", scopeId: user.id }],
@@ -3073,7 +3119,7 @@ app.post("/revoke", rejectRepeatedParams, async (c) => {
     // accept and no-op.
     if (tokenLookup) {
       const matched = await c.env.DB.prepare(
-        `SELECT id, user_id, scopes, refresh_expires_at, dpop_jkt
+        `SELECT id, user_id, subject, scopes, refresh_expires_at, dpop_jkt
            FROM oauth_tokens
           WHERE client_id = ?
             AND (access_token = ? OR access_token = ?
@@ -3092,6 +3138,7 @@ app.post("/revoke", rejectRepeatedParams, async (c) => {
         .all<{
           id: string;
           user_id: string;
+          subject: string | null;
           scopes: string;
           refresh_expires_at: number | null;
           dpop_jkt: string | null;
@@ -3123,11 +3170,26 @@ app.post("/revoke", rejectRepeatedParams, async (c) => {
           } catch {
             parsedScopes = [];
           }
+          const ownerTarget = appOwnerAuditTarget(caller);
           const targets = dedupeAuditTargets([
             { scope: "user", scopeId: row.user_id },
-            appOwnerAuditTarget(caller),
+            ownerTarget,
           ]);
+          const baseMeta = {
+            revoked_by: "client",
+            client_id: caller.client_id,
+            app_id: caller.id,
+            client_auth_method: auth.method,
+            token_id: row.id,
+            scopes: parsedScopes,
+            is_persistent: row.refresh_expires_at !== null,
+            dpop_bound: !!row.dpop_jkt,
+          };
           for (const t of targets) {
+            const isOwnerScope =
+              t.scope === ownerTarget.scope &&
+              t.scopeId === ownerTarget.scopeId &&
+              !(t.scope === "user" && t.scopeId === row.user_id);
             events.push({
               ...t,
               action: "oauth.token.revoke",
@@ -3139,17 +3201,10 @@ app.post("/revoke", rejectRepeatedParams, async (c) => {
               ip: meta.ip,
               userAgent: meta.userAgent,
               geo: meta.geo,
-              metadata: {
-                revoked_by: "client",
-                client_id: caller.client_id,
-                app_id: caller.id,
-                user_id: row.user_id,
-                client_auth_method: auth.method,
-                token_id: row.id,
-                scopes: parsedScopes,
-                is_persistent: row.refresh_expires_at !== null,
-                dpop_bound: !!row.dpop_jkt,
-              },
+              metadata:
+                isOwnerScope && row.subject
+                  ? { ...baseMeta, subject: row.subject }
+                  : { ...baseMeta, user_id: row.user_id },
             });
           }
         }
@@ -3291,7 +3346,9 @@ async function handleEndSession(c: Context<AppEnv>): Promise<Response> {
     trigger: "oidc_end_session",
     client_id: hintClientId ?? clientIdHint ?? null,
     verified_id_token_hint: fromThisSession,
-    post_logout_redirect_uri: targetAppId ? postLogoutRedirectUri : null,
+    post_logout_redirect_uri: targetAppId
+      ? sanitizeAuditUrl(postLogoutRedirectUri)
+      : null,
   });
   return c.redirect(next === target ? next : `${c.env.APP_URL}${next}`, 302);
 }
@@ -3392,20 +3449,20 @@ function auditTokenIssue(
     jwt_access_token: boolean;
     pkce_method?: string | null;
     amr?: string[] | null;
+    pseudonymousSubject?: string | null;
     extra?: Record<string, unknown>;
   },
 ): void {
   const meta = auditRequestMeta(c);
+  const ownerTarget = appOwnerAuditTarget(oauthApp);
   const targets = dedupeAuditTargets([
     { scope: "user", scopeId: user.id },
-    appOwnerAuditTarget(oauthApp),
+    ownerTarget,
   ]);
-  const payload = {
+  const basePayload = {
     grant_type: details.grant_type,
     client_id: oauthApp.client_id,
     app_id: oauthApp.id,
-    user_id: user.id,
-    username: user.username,
     jti: details.jti,
     scopes: details.scopes,
     resources: details.resources,
@@ -3426,19 +3483,36 @@ function auditTokenIssue(
     recordAudit(
       c.env,
       c.executionCtx,
-      targets.map((t) => ({
-        ...t,
-        action: "oauth.token.issue",
-        actorId: oauthApp.id,
-        actorName: oauthApp.client_id,
-        resourceType: "app",
-        resourceId: oauthApp.id,
-        resourceName: oauthApp.name,
-        ip: meta.ip,
-        userAgent: meta.userAgent,
-        geo: meta.geo,
-        metadata: payload,
-      })),
+      targets.map((t) => {
+        const isOwnerScope =
+          t.scope === ownerTarget.scope &&
+          t.scopeId === ownerTarget.scopeId &&
+          !(t.scope === "user" && t.scopeId === user.id);
+        const metadata =
+          isOwnerScope && details.pseudonymousSubject
+            ? { ...basePayload, subject: details.pseudonymousSubject }
+            : {
+                ...basePayload,
+                user_id: user.id,
+                username: user.username,
+                ...(details.pseudonymousSubject
+                  ? { subject: details.pseudonymousSubject }
+                  : {}),
+              };
+        return {
+          ...t,
+          action: "oauth.token.issue",
+          actorId: oauthApp.id,
+          actorName: oauthApp.client_id,
+          resourceType: "app",
+          resourceId: oauthApp.id,
+          resourceName: oauthApp.name,
+          ip: meta.ip,
+          userAgent: meta.userAgent,
+          geo: meta.geo,
+          metadata,
+        };
+      }),
     ),
   );
 }

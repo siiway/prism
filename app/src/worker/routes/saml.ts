@@ -42,15 +42,14 @@ import {
 import { randomBase64url, randomId, sha256Hex } from "../lib/crypto";
 import { computeIsVerified } from "../lib/domainVerify";
 import {
-  appOwnerAuditTarget,
   buildConsentAppSummary,
   recordAppAuthorization,
 } from "../lib/oauthClients";
 import {
   auditRequestAction,
   auditRequestMeta,
-  dedupeAuditTargets,
   recordAudit,
+  sanitizeAuditUrl,
 } from "../lib/audit";
 import {
   resolveRequestedScopes,
@@ -833,20 +832,18 @@ samlApiRoutes.post("/requests/:token", async (c) => {
     relay_state: pending.relay_state,
   });
   if (!approved) {
-    const meta = auditRequestMeta(c);
-    const targets = dedupeAuditTargets([
-      ...(user ? [{ scope: "user" as const, scopeId: user.id }] : []),
-      appOwnerAuditTarget(app),
-    ]);
-    c.executionCtx.waitUntil(
-      recordAudit(
-        c.env,
-        c.executionCtx,
-        targets.map((t) => ({
-          ...t,
+    // Only record declines/denies in the user's own scope — writing to the SP
+    // owner's scope would let an IsPassive AuthnRequest silently deanonymize
+    // signed-in visitors who never consented to the app.
+    if (user) {
+      const meta = auditRequestMeta(c);
+      c.executionCtx.waitUntil(
+        recordAudit(c.env, c.executionCtx, {
+          scope: "user",
+          scopeId: user.id,
           action: "saml.authorize.deny",
-          actorId: user?.id ?? null,
-          actorName: user?.username ?? null,
+          actorId: user.id,
+          actorName: user.username,
           resourceType: "app",
           resourceId: app.id,
           resourceName: app.name,
@@ -859,14 +856,14 @@ samlApiRoutes.post("/requests/:token", async (c) => {
             reason: ev.error ?? null,
             client_id: app.client_id,
             sp_entity_id: sp.entity_id,
-            acs_url: pending.acs_url,
+            acs_url: sanitizeAuditUrl(pending.acs_url),
             in_response_to: pending.request_id,
             force_authn: pending.force_authn === 1,
             is_passive: pending.is_passive === 1,
           },
-        })),
-      ),
-    );
+        }),
+      );
+    }
     return reply;
   }
 
@@ -888,18 +885,26 @@ samlApiRoutes.post("/requests/:token", async (c) => {
     ]);
 
     // The same notice and audit trail as an OAuth authorization.
+    const spSafeDetails = {
+      sp_entity_id: sp.entity_id,
+      acs_url: sanitizeAuditUrl(pending.acs_url),
+      assertion_id: assertionId,
+      in_response_to: pending.request_id,
+      name_id_format: sp.name_id_format,
+      force_authn: pending.force_authn === 1,
+      is_passive: pending.is_passive === 1,
+      assertion_grant_issued: !!grant,
+      sign_mode: sp.sign,
+    };
     await recordAppAuthorization(c, {
       user: approved,
       app,
       scopes: ev.scopes,
       auto: ev.next !== "consent",
       protocol: "saml",
+      subject: profile?.name_id ?? null,
       details: {
-        sp_entity_id: sp.entity_id,
-        acs_url: pending.acs_url,
-        assertion_id: assertionId,
-        in_response_to: pending.request_id,
-        name_id_format: sp.name_id_format,
+        ...spSafeDetails,
         profile_id: profile?.id ?? null,
         profile_kind: profile?.app_id ? "per_app" : "shared",
         profile_name: profile?.name ?? null,
@@ -909,12 +914,9 @@ samlApiRoutes.post("/requests/:token", async (c) => {
               ? "always"
               : "once"
             : null,
-        force_authn: pending.force_authn === 1,
-        is_passive: pending.is_passive === 1,
-        assertion_grant_issued: !!grant,
-        sign_mode: sp.sign,
         amr: ev.session?.amr ?? [],
       },
+      appOwnerDetails: spSafeDetails,
     });
   } catch (err) {
     console.error("[saml] recording a sign-in failed:", err);

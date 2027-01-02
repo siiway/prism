@@ -34,7 +34,7 @@ import { getIp } from "../lib/clientIp";
 import { rateLimitIp } from "../middleware/rateLimit";
 import { verifyCaptcha } from "../middleware/captcha";
 import { proxyImageUrl } from "../lib/proxyImage";
-import { recordAudit, auditRequestMeta } from "../lib/audit";
+import { recordAudit, auditRequestMeta, inviteAuditId } from "../lib/audit";
 import {
   getSiteRequirementFloor,
   getUserSecurityState,
@@ -361,9 +361,10 @@ app.post("/auth/register-with-invite", async (c) => {
   )
     .bind(invite.token, now)
     .run();
+  const inviteId = await inviteAuditId(invite.token);
   if (!claim.meta.changes) {
     auditInviteRegisterFailure("invite_used_up", {
-      invite_id: `invite:${invite.token.slice(0, 8)}`,
+      invite_id: inviteId,
       captcha: captcha.audit,
     });
     return c.json({ error: "invite_used_up" }, 403);
@@ -415,7 +416,7 @@ app.post("/auth/register-with-invite", async (c) => {
     const msg = err instanceof Error ? err.message : "";
     if (msg.includes("UNIQUE")) {
       auditInviteRegisterFailure("email_or_username_taken", {
-        invite_id: `invite:${invite.token.slice(0, 8)}`,
+        invite_id: inviteId,
         email: collectsEmail ? email : null,
         captcha: captcha.audit,
       });
@@ -431,7 +432,7 @@ app.post("/auth/register-with-invite", async (c) => {
     display_name: displayName.name ?? body.username,
     team_id: team.id,
     team_name: team.name,
-    invite_id: `invite:${invite.token.slice(0, 8)}`,
+    invite_id: inviteId,
     invite_role: invite.role,
     invite_email: invite.email,
     invite_uses: invite.uses + 1,

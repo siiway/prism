@@ -23,6 +23,7 @@ import {
   type InviteRow,
 } from "../lib/inviteManagement";
 import { hasRole, teamAuthority, auditTeam } from "../lib/teams";
+import { diffFields, inviteAuditId } from "../lib/audit";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
 const app = new Hono<AppEnv>();
@@ -282,7 +283,7 @@ app.post("/:id/invites", async (c) => {
 
   auditTeam(c, id, "team.invite.create", {
     resourceType: "team_invite",
-    resourceId: `invite:${token.slice(0, 8)}`,
+    resourceId: await inviteAuditId(storedToken),
     resourceName: body.email ?? role,
     metadata: {
       role,
@@ -410,15 +411,16 @@ app.patch("/:id/invites/:token", async (c) => {
     .run();
   if (!updated.meta.changes)
     return c.json({ error: "invite_usage_changed" }, 409);
-  const diff: Record<string, { from: unknown; to: unknown }> = {};
-  if ("email" in changes && invite.email !== email)
-    diff.email = { from: invite.email, to: email };
-  if ("max_uses" in changes && invite.max_uses !== maxUses)
-    diff.max_uses = { from: invite.max_uses, to: maxUses };
-  if ("expires_at" in changes && invite.expires_at !== expiresAt)
-    diff.expires_at = { from: invite.expires_at, to: expiresAt };
-  if ("enabled" in changes && isInviteEnabled(invite.enabled) !== enabled)
-    diff.enabled = { from: isInviteEnabled(invite.enabled), to: enabled };
+  const inviteDiff = diffFields(
+    {
+      email: invite.email,
+      max_uses: invite.max_uses,
+      expires_at: invite.expires_at,
+      enabled: isInviteEnabled(invite.enabled),
+    },
+    { email, max_uses: maxUses, expires_at: expiresAt, enabled },
+    ["email", "max_uses", "expires_at", "enabled"],
+  );
   auditTeam(
     c,
     id,
@@ -429,11 +431,11 @@ app.patch("/:id/invites/:token", async (c) => {
         : "team.invite.disable",
     {
       resourceType: "team_invite",
-      resourceId: `invite:${token.slice(0, 8)}`,
+      resourceId: await inviteAuditId(invite.token),
       resourceName: email ?? invite.role,
       metadata: {
-        fields: changes,
-        changes: diff,
+        fields: inviteDiff.fields,
+        changes: inviteDiff.changes,
         role: invite.role,
         uses: invite.uses,
         allows_registration: invite.allows_registration === 1,
@@ -478,10 +480,9 @@ app.delete("/:id/invites/:token", async (c) => {
     .run();
 
   if (result.meta.changes) {
-    const safePrefix = (invite?.token ?? token).slice(0, 8);
     auditTeam(c, id, "team.invite.revoke", {
       resourceType: "team_invite",
-      resourceId: `invite:${safePrefix}`,
+      resourceId: await inviteAuditId(invite?.token ?? token),
       resourceName: invite ? (invite.email ?? invite.role) : null,
       metadata: invite
         ? {

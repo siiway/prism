@@ -2933,7 +2933,7 @@
     },
     "discordUrl": "Webhook URL",
     "tgBotToken": "Bot Token",
-    "tgChatId": "Chat ID (optional)",
+    "tgChatId": "Chat ID",
     "tgThreadId": "Thread ID (optional)",
     "generalUrl": "URL",
     "generalMethod": "Method",

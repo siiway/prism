@@ -207,46 +207,50 @@ app.delete("/tokens/:id", async (c) => {
 
   if (!row) return c.json({ error: "token_not_found" }, 404);
 
-  await c.env.DB.prepare("DELETE FROM personal_access_tokens WHERE id = ?")
+  const del = await c.env.DB.prepare(
+    "DELETE FROM personal_access_tokens WHERE id = ?",
+  )
     .bind(id)
     .run();
 
-  let parsedScopes: string[] = [];
-  try {
-    parsedScopes = JSON.parse(row.scopes) as string[];
-  } catch {
-    /* ignore */
-  }
-  auditRequestAction(
-    c,
-    {
-      action: "user.token.revoke",
-      resourceType: "personal_access_token",
-      resourceId: row.id,
-      resourceName: row.name,
-      metadata: {
-        token_id: row.id,
-        name: row.name,
-        scopes: parsedScopes,
-        expires_at: row.expires_at,
-        last_used_at: row.last_used_at,
-      },
-    },
-    [{ scope: "user", scopeId: user.id }],
-  );
-
-  c.executionCtx.waitUntil(
-    deliverUserEmailNotifications(
-      c.env,
-      user.id,
-      "token.revoked",
+  if ((del.meta.changes ?? 0) > 0) {
+    let parsedScopes: string[] = [];
+    try {
+      parsedScopes = JSON.parse(row.scopes) as string[];
+    } catch {
+      /* ignore */
+    }
+    auditRequestAction(
+      c,
       {
-        name: row.name,
-        ...notificationActorMetaFromHeaders(c.req.raw.headers),
+        action: "user.token.revoke",
+        resourceType: "personal_access_token",
+        resourceId: row.id,
+        resourceName: row.name,
+        metadata: {
+          token_id: row.id,
+          name: row.name,
+          scopes: parsedScopes,
+          expires_at: row.expires_at,
+          last_used_at: row.last_used_at,
+        },
       },
-      c.env.APP_URL,
-    ).catch(() => {}),
-  );
+      [{ scope: "user", scopeId: user.id }],
+    );
+
+    c.executionCtx.waitUntil(
+      deliverUserEmailNotifications(
+        c.env,
+        user.id,
+        "token.revoked",
+        {
+          name: row.name,
+          ...notificationActorMetaFromHeaders(c.req.raw.headers),
+        },
+        c.env.APP_URL,
+      ).catch(() => {}),
+    );
+  }
 
   return c.json({ ok: true });
 });

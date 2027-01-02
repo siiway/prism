@@ -26,7 +26,11 @@ import {
 } from "../lib/redirectUri";
 import { isAllowedScope } from "../lib/scopes";
 import { checkAppScopeOwnerRules } from "../lib/appScopeRules";
-import { getEffectiveMember, wantsNormalView } from "../lib/teams";
+import {
+  actedAsSiteAdmin,
+  getEffectiveMember,
+  wantsNormalView,
+} from "../lib/teams";
 import { canManageApp } from "../lib/appAccess";
 import { APP_EVENT_TYPES } from "../lib/app-events";
 import {
@@ -34,7 +38,11 @@ import {
   auditRequestMeta,
   diffFields,
   recordAudit,
+  safeJsonParse,
+  sanitizeAuditUrl,
+  targetGetsPrivateAuth,
   type AuditInput,
+  type AuditTarget,
 } from "../lib/audit";
 import {
   deliverUserEmailNotifications,
@@ -163,6 +171,24 @@ async function canAccess(
   return row.owner_id === userId;
 }
 
+async function recordTeamElevation(
+  c: Context<AppEnv>,
+  row: OAuthAppRow,
+  user: { id: string; role: string },
+  write: boolean,
+): Promise<void> {
+  if (
+    row.team_id &&
+    user.role === "admin" &&
+    c.get("patAuth") !== true &&
+    !(await canAccess(c.env.DB, row, user.id, "user", write))
+  ) {
+    const map = c.get("teamElevation") ?? new Map<string, boolean>();
+    map.set(row.team_id, true);
+    c.set("teamElevation", map);
+  }
+}
+
 /** The app `id` if the signed-in user may read it (or, with `write`, manage
  *  it); otherwise the 404/403 response to return. */
 async function loadApp(
@@ -177,6 +203,7 @@ async function loadApp(
   const user = c.get("user");
   if (!(await canAccess(c.env.DB, row, user.id, user.role, write)))
     return c.json({ error: "forbidden" }, 403);
+  await recordTeamElevation(c, row, user, write);
   return row;
 }
 
@@ -968,6 +995,7 @@ app.post("/:id/webhooks", async (c) => {
     .bind(whId, id, body.url, storedSecret, JSON.stringify(events), now, now)
     .run();
 
+  const safeHookUrl = sanitizeAuditUrl(body.url);
   auditAppLifecycle(
     c,
     "app.webhook.create",
@@ -975,13 +1003,13 @@ app.post("/:id/webhooks", async (c) => {
     {
       resourceType: "app_webhook",
       resourceId: whId,
-      resourceName: body.url,
+      resourceName: safeHookUrl ?? undefined,
       metadata: {
         app_id: id,
         app_name: row.name,
         client_id: row.client_id,
         webhook_id: whId,
-        url: body.url,
+        url: safeHookUrl,
         events,
         custom_secret: !!body.secret?.trim(),
       },
@@ -1058,15 +1086,18 @@ app.patch("/:id/webhooks/:wid", async (c) => {
     )
     .run();
 
+  const priorEvents = safeJsonParse<string[]>(wh.events, []);
+  const nextEvents = safeJsonParse<string[]>(updated.events, []);
+  const safeUpdatedUrl = sanitizeAuditUrl(updated.url);
   const whDiff = diffFields(
     {
-      url: wh.url,
-      events: JSON.parse(wh.events) as string[],
+      url: sanitizeAuditUrl(wh.url),
+      events: priorEvents,
       is_active: wh.is_active === 1,
     },
     {
-      url: updated.url,
-      events: JSON.parse(updated.events) as string[],
+      url: safeUpdatedUrl,
+      events: nextEvents,
       is_active: updated.is_active === 1,
     },
     ["url", "events", "is_active"],
@@ -1078,7 +1109,7 @@ app.patch("/:id/webhooks/:wid", async (c) => {
     {
       resourceType: "app_webhook",
       resourceId: wid,
-      resourceName: updated.url,
+      resourceName: safeUpdatedUrl ?? undefined,
       metadata: {
         app_id: id,
         app_name: row.name,
@@ -1095,7 +1126,7 @@ app.patch("/:id/webhooks/:wid", async (c) => {
     id: wid,
     app_id: id,
     url: updated.url,
-    events: JSON.parse(updated.events) as string[],
+    events: nextEvents,
     is_active: updated.is_active === 1,
     created_at: wh.created_at,
     updated_at: now,
@@ -1159,35 +1190,38 @@ app.delete("/:id/webhooks/:wid", async (c) => {
       .run();
   }
 
-  await c.env.DB.prepare("DELETE FROM app_webhooks WHERE id = ?")
+  const delWh = await c.env.DB.prepare("DELETE FROM app_webhooks WHERE id = ?")
     .bind(wid)
     .run();
-  auditAppLifecycle(
-    c,
-    "app.webhook.delete",
-    { id, name: row.name, owner_id: row.owner_id, team_id: row.team_id },
-    {
-      resourceType: "app_webhook",
-      resourceId: wid,
-      resourceName: wh.url,
-      metadata: {
-        app_id: id,
-        app_name: row.name,
-        client_id: row.client_id,
-        webhook_id: wid,
-        url: wh.url,
-        events: JSON.parse(wh.events) as string[],
-        was_active: wh.is_active === 1,
-        farewell_sent: farewellOutcome !== null,
-        ...(farewellOutcome
-          ? {
-              farewell_success: farewellOutcome.success,
-              farewell_status: farewellOutcome.status,
-            }
-          : {}),
+  if ((delWh.meta.changes ?? 0) > 0) {
+    const safeDeletedUrl = sanitizeAuditUrl(wh.url);
+    auditAppLifecycle(
+      c,
+      "app.webhook.delete",
+      { id, name: row.name, owner_id: row.owner_id, team_id: row.team_id },
+      {
+        resourceType: "app_webhook",
+        resourceId: wid,
+        resourceName: safeDeletedUrl ?? undefined,
+        metadata: {
+          app_id: id,
+          app_name: row.name,
+          client_id: row.client_id,
+          webhook_id: wid,
+          url: safeDeletedUrl,
+          events: safeJsonParse<string[]>(wh.events, []),
+          was_active: wh.is_active === 1,
+          farewell_sent: farewellOutcome !== null,
+          ...(farewellOutcome
+            ? {
+                farewell_success: farewellOutcome.success,
+                farewell_status: farewellOutcome.status,
+              }
+            : {}),
+        },
       },
-    },
-  );
+    );
+  }
   return c.json({ ok: true });
 });
 
@@ -1237,6 +1271,7 @@ app.post("/:id/webhooks/:wid/test", async (c) => {
     )
     .run();
 
+  const safeTestUrl = sanitizeAuditUrl(wh.url);
   auditAppLifecycle(
     c,
     "app.webhook.test",
@@ -1244,13 +1279,13 @@ app.post("/:id/webhooks/:wid/test", async (c) => {
     {
       resourceType: "app_webhook",
       resourceId: wid,
-      resourceName: wh.url,
+      resourceName: safeTestUrl ?? undefined,
       metadata: {
         app_id: id,
         app_name: row.name,
         client_id: row.client_id,
         webhook_id: wid,
-        url: wh.url,
+        url: safeTestUrl,
         delivery_id: deliveryId,
         success: result.success,
         status: result.status,
@@ -1484,6 +1519,7 @@ async function authorizeScopeDefsAccess(
   if (!user) return c.json({ error: "unauthorized" }, 401);
   if (!(await canAccess(c.env.DB, row, user.id, user.role, write)))
     return c.json({ error: "forbidden" }, 403);
+  await recordTeamElevation(c, row, user, write);
   return null;
 }
 
@@ -2209,17 +2245,31 @@ function auditAppLifecycle(
     resourceId?: string;
     resourceName?: string;
     metadata?: Record<string, unknown>;
+    elevated?: boolean;
   } = {},
 ): void {
   const actor = c.get("user") as
     { id: string; username: string; role?: string } | undefined;
   const appSelf = c.get("appSelfAuth");
+  const actorId = actor?.id ?? appSelf?.appId ?? null;
   const meta = auditRequestMeta(c);
-  const authCtx = auditAuthContext(c);
-  const elevated = actor?.role === "admin" && c.get("patAuth") !== true;
+  const elevated =
+    opts.elevated ??
+    (actor?.role === "admin" && c.get("patAuth") !== true
+      ? app.team_id
+        ? actedAsSiteAdmin(c, app.team_id)
+        : actor.id !== app.owner_id
+      : false);
+  const privateAuthCtx = auditAuthContext(c, { includePrivate: true });
+  const publicAuthCtx = auditAuthContext(c, { includePrivate: false });
+  const sharedMeta = {
+    name: app.name,
+    ...(opts.metadata ?? {}),
+    ...(elevated ? { site_admin: true } : {}),
+  };
   const base = {
     action,
-    actorId: actor?.id ?? appSelf?.appId ?? null,
+    actorId,
     actorName: actor?.username ?? appSelf?.clientId ?? null,
     resourceType: opts.resourceType ?? "app",
     resourceId: opts.resourceId ?? app.id,
@@ -2227,21 +2277,21 @@ function auditAppLifecycle(
     ip: meta.ip,
     userAgent: meta.userAgent,
     geo: meta.geo,
-    metadata: {
-      ...authCtx,
-      name: app.name,
-      ...(opts.metadata ?? {}),
-      ...(elevated ? { site_admin: true } : {}),
-    },
   };
-  const events: AuditInput[] = [
+  const targets: AuditTarget[] = [
     app.team_id
-      ? { ...base, scope: "team", scopeId: app.team_id }
-      : { ...base, scope: "user", scopeId: app.owner_id },
+      ? { scope: "team", scopeId: app.team_id }
+      : { scope: "user", scopeId: app.owner_id },
+    ...(elevated ? [{ scope: "platform" as const, scopeId: null }] : []),
   ];
-  if (elevated) {
-    events.push({ ...base, scope: "platform", scopeId: null });
-  }
+  const events: AuditInput[] = targets.map((t) => ({
+    ...base,
+    ...t,
+    metadata: {
+      ...(targetGetsPrivateAuth(t, actorId) ? privateAuthCtx : publicAuthCtx),
+      ...sharedMeta,
+    },
+  }));
   c.executionCtx.waitUntil(recordAudit(c.env, c.executionCtx, events));
 }
 

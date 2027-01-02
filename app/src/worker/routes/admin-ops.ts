@@ -771,11 +771,11 @@ app.post("/users/bulk", async (c) => {
 
   const placeholders = body.user_ids.map(() => "?").join(", ");
   const { results: targets } = await c.env.DB.prepare(
-    `SELECT id, username FROM users
+    `SELECT id, username, origin_team_id FROM users
       WHERE id IN (${placeholders}) AND kind = 'user'`,
   )
     .bind(...(body.user_ids as never[]))
-    .all<{ id: string; username: string }>();
+    .all<{ id: string; username: string; origin_team_id: string | null }>();
 
   const skipped: Array<{ id: string; username: string; reason: string }> = [];
   const actionable = targets.filter((t) => {
@@ -807,6 +807,9 @@ app.post("/users/bulk", async (c) => {
           actorId: admin.id,
           actorName: admin.username,
           cause: "admin",
+          extraTeamIds: target.origin_team_id
+            ? [target.origin_team_id]
+            : undefined,
           ...auditRequestMeta(c),
         },
       );

@@ -37,6 +37,7 @@ import {
   auditRequestMeta,
   dedupeAuditTargets,
   recordAudit,
+  sanitizeAuditUrl,
 } from "../lib/audit";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
@@ -192,7 +193,7 @@ app.post("/2fa/challenges", async (c) => {
         challenge_id: id,
         client_id: clientId,
         client_auth_method: auth.method,
-        redirect_uri,
+        redirect_uri: sanitizeAuditUrl(redirect_uri),
         action: action ?? null,
         has_nonce: !!nonce,
         pkce_method: code_challenge ? (code_challenge_method ?? "S256") : null,
@@ -436,6 +437,8 @@ app.post("/2fa/authorize", requireAuth, async (c) => {
   }
 
   if (body.decision === "deny") {
+    // Only write deny events to the user's own scope — never deanonymize a
+    // user who declined an unconsented step-up challenge into the app owner's log.
     auditRequestAction(
       c,
       {
@@ -450,10 +453,7 @@ app.post("/2fa/authorize", requireAuth, async (c) => {
           action: challenge.action,
         },
       },
-      [
-        { scope: "user", scopeId: user.id },
-        ...(oauthApp ? [appOwnerAuditTarget(oauthApp)] : []),
-      ],
+      [{ scope: "user", scopeId: user.id }],
     );
     const url = new URL(challenge.redirect_uri);
     url.searchParams.set("error", "access_denied");
@@ -600,6 +600,14 @@ app.post("/2fa/authorize", requireAuth, async (c) => {
     )
     .run();
 
+  const ownerTarget2fa = appOwnerAuditTarget(oauthApp);
+  const shared2faMeta = {
+    challenge_id: challenge.id,
+    client_id: challenge.client_id,
+    app_id: oauthApp.id,
+    action: challenge.action,
+    method,
+  };
   auditRequestAction(
     c,
     {
@@ -608,19 +616,28 @@ app.post("/2fa/authorize", requireAuth, async (c) => {
       resourceId: oauthApp.id,
       resourceName: oauthApp.name,
       metadata: {
-        challenge_id: challenge.id,
-        client_id: challenge.client_id,
-        app_id: oauthApp.id,
-        action: challenge.action,
-        method,
+        ...shared2faMeta,
         used_sudo: method === "sudo",
         sudo_granted: sudoGranted,
         sudo_ttl_minutes: sudoGranted ? sudoTtlMinutes : null,
         ...(captchaAudit ? { captcha: captchaAudit } : {}),
       },
     },
-    [{ scope: "user", scopeId: user.id }, appOwnerAuditTarget(oauthApp)],
+    [{ scope: "user", scopeId: user.id }],
   );
+  if (ownerTarget2fa.scope !== "user" || ownerTarget2fa.scopeId !== user.id) {
+    auditRequestAction(
+      c,
+      {
+        action: "oauth.2fa.authorize",
+        resourceType: "app",
+        resourceId: oauthApp.id,
+        resourceName: oauthApp.name,
+        metadata: shared2faMeta,
+      },
+      [ownerTarget2fa],
+    );
+  }
 
   const url = new URL(challenge.redirect_uri);
   url.searchParams.set("code", code);

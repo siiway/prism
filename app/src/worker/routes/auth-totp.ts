@@ -257,7 +257,7 @@ app.delete("/totp/:id", requireAuth, async (c) => {
     }
   }
 
-  await c.env.DB.prepare(
+  const del = await c.env.DB.prepare(
     "DELETE FROM totp_authenticators WHERE id = ? AND user_id = ?",
   )
     .bind(id, user.id)
@@ -278,36 +278,38 @@ app.delete("/totp/:id", requireAuth, async (c) => {
       .run();
   }
 
-  c.executionCtx.waitUntil(
-    deliverUserEmailNotifications(
-      c.env,
-      user.id,
-      "security.totp_disabled",
-      {
-        name: auth.name,
-        ...notificationActorMetaFromHeaders(c.req.raw.headers),
-      },
-      c.env.APP_URL,
-    ).catch(() => {}),
-  );
+  if ((del.meta.changes ?? 0) > 0) {
+    c.executionCtx.waitUntil(
+      deliverUserEmailNotifications(
+        c.env,
+        user.id,
+        "security.totp_disabled",
+        {
+          name: auth.name,
+          ...notificationActorMetaFromHeaders(c.req.raw.headers),
+        },
+        c.env.APP_URL,
+      ).catch(() => {}),
+    );
 
-  auditRequestAction(
-    c,
-    {
-      action: "user.totp.remove",
-      resourceType: "totp",
-      resourceId: auth.id,
-      resourceName: auth.name,
-      metadata: {
-        authenticator_id: auth.id,
-        name: auth.name,
-        remaining_totp_count: remaining?.n ?? 0,
-        backup_codes_cleared: (remaining?.n ?? 0) === 0,
-        has_2fa_remaining: has2faAfter,
+    auditRequestAction(
+      c,
+      {
+        action: "user.totp.remove",
+        resourceType: "totp",
+        resourceId: auth.id,
+        resourceName: auth.name,
+        metadata: {
+          authenticator_id: auth.id,
+          name: auth.name,
+          remaining_totp_count: remaining?.n ?? 0,
+          backup_codes_cleared: (remaining?.n ?? 0) === 0,
+          has_2fa_remaining: has2faAfter,
+        },
       },
-    },
-    [{ scope: "user", scopeId: user.id }],
-  );
+      [{ scope: "user", scopeId: user.id }],
+    );
+  }
 
   return c.json({ ok: true });
 });

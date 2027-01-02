@@ -324,6 +324,38 @@ function splitStatements(script: string): string[] {
 
 // ─── Audit ────────────────────────────────────────────────────────────────────
 
+const SENSITIVE_DB_KEY_COLUMNS: Readonly<Record<string, ReadonlySet<string>>> =
+  {
+    team_invites: new Set(["token"]),
+    oauth_codes: new Set(["code"]),
+    oauth_2fa_codes: new Set(["code"]),
+  };
+
+function sanitizeDbKey(
+  table: string,
+  key: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (!key || typeof key !== "object") return key;
+  const sensitiveCols = SENSITIVE_DB_KEY_COLUMNS[table];
+  if (!sensitiveCols) return key;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(key)) {
+    out[k] = sensitiveCols.has(k) && v != null ? "[redacted]" : v;
+  }
+  return out;
+}
+
+const SQL_IPV4_RE = /\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/g;
+const SQL_IPV6_RE =
+  /\b(?:[0-9a-f]{1,4}:){2,7}[0-9a-f]{0,4}\b|::(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4}\b/gi;
+
+function sanitizeAuditSql(sql: string): string {
+  return sql
+    .replace(SQL_IPV4_RE, "$1.$2.*")
+    .replace(SQL_IPV6_RE, "[redacted-ip]")
+    .slice(0, 4000);
+}
+
 function auditDb(
   c: import("hono").Context<AppEnv>,
   action: string,
@@ -586,7 +618,7 @@ app.patch("/tables/:table/rows", async (c) => {
     "admin.db.row.update",
     {
       table,
-      key: body.key,
+      key: sanitizeDbKey(table, body.key),
       columns: sets.map(([k]) => k),
       rows_written: result.meta?.changes ?? null,
     },
@@ -641,7 +673,11 @@ app.delete("/tables/:table/rows", async (c) => {
   auditDb(
     c,
     "admin.db.row.delete",
-    { table, key: body.key, rows_written: result.meta?.changes ?? null },
+    {
+      table,
+      key: sanitizeDbKey(table, body.key),
+      rows_written: result.meta?.changes ?? null,
+    },
     table,
   );
   return c.json({ meta: result.meta });
@@ -676,7 +712,7 @@ app.post("/query", async (c) => {
     const table = touchesAppendOnly(statement);
     if (table) {
       auditDb(c, "admin.db.query.error", {
-        sql: script.slice(0, 4000),
+        sql: sanitizeAuditSql(script),
         error: "table_append_only",
         params: { table },
         write: true,
@@ -691,7 +727,7 @@ app.post("/query", async (c) => {
     const refusal = refuseIfReadOnly(c);
     if (refusal) {
       auditDb(c, "admin.db.query.error", {
-        sql: script.slice(0, 4000),
+        sql: sanitizeAuditSql(script),
         error: "read_only",
         write: true,
       });
@@ -736,7 +772,7 @@ app.post("/query", async (c) => {
     });
 
     auditDb(c, writes.length ? "admin.db.query.write" : "admin.db.query.read", {
-      sql: script.slice(0, 4000),
+      sql: sanitizeAuditSql(script),
       statements: statements.length,
       rows_written: payload.reduce((n, r) => n + (r.rows_written ?? 0), 0),
       rows_read: payload.reduce((n, r) => n + r.row_count, 0),
@@ -748,7 +784,7 @@ app.post("/query", async (c) => {
     // A failed write is worth recording too — a rejected `DROP TABLE users`
     // is exactly the kind of thing an operator wants to find afterwards.
     auditDb(c, "admin.db.query.error", {
-      sql: script.slice(0, 4000),
+      sql: sanitizeAuditSql(script),
       error: message,
       write: writes.length > 0,
     });
