@@ -1239,7 +1239,7 @@ app.delete("/users/:id/sessions/:sessionId", async (c) => {
   auditOps(
     c,
     "admin.session.revoke",
-    { session_id: row.id, ip: redactIp(row.ip_address) },
+    { revoked_session_id: row.id, ip: redactIp(row.ip_address) },
     { type: "user", id: user.id, name: user.username },
     [{ scope: "user", scopeId: user.id }],
   );

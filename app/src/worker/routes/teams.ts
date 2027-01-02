@@ -71,7 +71,12 @@ import {
   createTeamStatements,
   auditTeam,
 } from "../lib/teams";
-import { auditRequestAction, diffFields, inviteAuditId } from "../lib/audit";
+import {
+  auditRequestAction,
+  diffFields,
+  inviteAuditId,
+  sanitizeAuditUrl,
+} from "../lib/audit";
 import teamDomainRoutes from "./teams-domains";
 import teamGroupRoutes from "./teams-groups";
 import teamInviteRoutes from "./teams-invites";
@@ -1165,6 +1170,18 @@ app.patch("/:id", async (c) => {
       "restrict_member_list_for_members",
     ],
   );
+  if ("avatar_url" in changes && changes.avatar_url) {
+    changes.avatar_url = {
+      from:
+        typeof changes.avatar_url.from === "string"
+          ? sanitizeAuditUrl(changes.avatar_url.from)
+          : changes.avatar_url.from,
+      to:
+        typeof changes.avatar_url.to === "string"
+          ? sanitizeAuditUrl(changes.avatar_url.to)
+          : changes.avatar_url.to,
+    };
+  }
   const reparented = "parent_team_id" in changes;
   auditTeam(c, id, "team.update", {
     resourceName: updated?.name ?? team.name,
@@ -1182,6 +1199,8 @@ app.patch("/:id", async (c) => {
         resourceType: "team",
         resourceId: id,
         resourceName: updated?.name ?? team.name,
+        elevated: eff.elevated,
+        mirrorToPlatform: false,
         metadata: {
           sub_team_id: id,
           sub_team_name: updated?.name ?? team.name,
@@ -1194,6 +1213,8 @@ app.patch("/:id", async (c) => {
         resourceType: "team",
         resourceId: id,
         resourceName: updated.name,
+        elevated: eff.elevated,
+        mirrorToPlatform: false,
         metadata: {
           sub_team_id: id,
           sub_team_name: updated.name,
@@ -1262,6 +1283,7 @@ app.delete("/:id", async (c) => {
       resourceId: id,
       resourceName: teamRow.name,
       elevated: actedAsSiteAdmin(c, id),
+      mirrorToPlatform: false,
       metadata: {
         sub_team_id: id,
         name: teamRow.name,
@@ -1275,6 +1297,7 @@ app.delete("/:id", async (c) => {
       resourceId: sub.id,
       resourceName: sub.name,
       elevated: actedAsSiteAdmin(c, id),
+      mirrorToPlatform: false,
       metadata: {
         name: sub.name,
         parent_team_id: sub.parent_team_id,
@@ -1299,6 +1322,7 @@ app.delete("/:id", async (c) => {
           client_id: appInfo.client_id,
           from_team_id: appInfo.from_team_id,
           to_owner_id: appInfo.to_owner_id,
+          ...(eff.elevated ? { site_admin: true } : {}),
         },
       },
       [{ scope: "user", scopeId: appInfo.to_owner_id }],
@@ -2272,8 +2296,11 @@ app.post("/:id/apps", async (c) => {
       client_id: clientId,
       is_public: !!body.is_public,
       allowed_scopes: allowedScopes,
-      redirect_uris: redirectUris,
-      website_url: body.website_url ?? null,
+      redirect_uris: redirectUris.map((r) => ({
+        ...r,
+        value: sanitizeAuditUrl(r.value) ?? r.value,
+      })),
+      website_url: body.website_url ? sanitizeAuditUrl(body.website_url) : null,
       team_id: id,
       owner_id: appOwnerId,
       ...(eff.inherited_from ? { inherited_from: eff.inherited_from } : {}),

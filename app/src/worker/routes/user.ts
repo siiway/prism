@@ -384,6 +384,7 @@ app.patch("/me", async (c) => {
   const row = await c.env.DB.prepare("SELECT * FROM users WHERE id = ?")
     .bind(user.id)
     .first<UserRow>();
+  if (!row) return c.json({ error: "user_not_found" }, 404);
   // Collect human-readable changes for the notification
   const changedFields: Record<string, string> = {};
   // The values as stored, not as sent.
@@ -539,7 +540,6 @@ app.patch("/me", async (c) => {
       c.env.APP_URL,
     ).catch(() => {}),
   );
-  if (!row) return c.json({ error: "user_not_found" }, 404);
   return c.json({ user: await selfUser(c.env.APP_URL, c.env.DB, row) });
 });
 
@@ -928,7 +928,10 @@ app.delete("/me", async (c) => {
         actorName: row.username,
         cause: "self",
         teamIds: memberships.map((m) => m.team_id),
-        extraTeamIds: row.origin_team_id ? [row.origin_team_id] : undefined,
+        extraTeamIds:
+          row.origin_team_id && isPendingJoin(row)
+            ? [row.origin_team_id]
+            : undefined,
         ...auditRequestMeta(c),
         metadata: {
           email: row.email,

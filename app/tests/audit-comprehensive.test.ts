@@ -1787,4 +1787,318 @@ describe("audit security and privacy regressions", () => {
     expect(kvDel[0].metadata).not.toContain("secret_token_999");
     expect(kvDel[0].resource_id).toBe("social:pending:[redacted]");
   });
+
+  test("round-2 regressions: ML-DSA seed protection, KV prefix redaction, invalid 2FA decision, SAML anonymity, converted ex-member delete, notice null unpublish, elevated reparent/dissolve, app URL sanitization, admin session revoke key", async () => {
+    const { cookie: adminCookie, sessionId: adminSessionId } = await seedUser({
+      id: "r2_admin",
+      username: "r2admin",
+      email: "r2admin@example.com",
+      role: "admin",
+    });
+    const { cookie: userCookie } = await seedUser({
+      id: "r2_user",
+      username: "r2user",
+      email: "r2user@example.com",
+    });
+    const { cookie: ownerCookie } = await seedUser({
+      id: "r2_owner",
+      username: "r2owner",
+      email: "r2owner@example.com",
+    });
+    const consoleEnv = { D1_CONSOLE: "full", KV_CONSOLE: "full" };
+
+    // 1. ML-DSA signing seed is protected in KV browser and purge prefix is redacted
+    await kvSessions.put("system:ml_dsa65_v1_seed", "SUPER_SECRET_SEED");
+    const getSeed = await req(
+      "/api/admin/kv/sessions/keys/system%3Aml_dsa65_v1_seed",
+      { method: "GET", cookie: adminCookie },
+      consoleEnv,
+    );
+    expect(getSeed.status).toBe(200);
+    const seedBody = (await getSeed.json()) as {
+      protected: boolean;
+      value: string | null;
+    };
+    expect(seedBody.protected).toBe(true);
+    expect(seedBody.value).toBeNull();
+
+    const putSeed = await req(
+      "/api/admin/kv/sessions/keys/system%3Aml_dsa65_v1_seed",
+      {
+        method: "PUT",
+        cookie: adminCookie,
+        body: JSON.stringify({ value: "overwritten" }),
+      },
+      consoleEnv,
+    );
+    expect(putSeed.status).toBe(403);
+
+    await kvCache.put("2fa-sudo:r2_user:sess-secret-1:cid_x", "1");
+    const purgeRes = await req(
+      "/api/admin/kv/cache/purge?prefix=2fa-sudo%3Ar2_user%3Asess-secret-1%3Acid_x",
+      { method: "POST", cookie: adminCookie },
+      consoleEnv,
+    );
+    expect(purgeRes.status).toBe(200);
+
+    // 2. Invalid decision on POST /api/oauth/2fa/authorize returns 400 (no captcha bypass)
+    await setConfigValues(env.DB, {
+      captcha_providers: ["turnstile"],
+      turnstile_site_key: "sk",
+      turnstile_secret_key: "sec",
+      require_captcha_for_2fa: true,
+    });
+    sqlite
+      .prepare(
+        `INSERT INTO oauth_apps (id, owner_id, name, client_id, client_secret, redirect_uris, allowed_scopes, is_public, is_active, created_at, updated_at)
+         VALUES ('r2_app', 'r2_owner', 'R2 App', 'cid_r2', 'csec_r2', '[{"type":"equals","value":"https://r2.example/cb"}]', '["openid"]', 0, 1, 1000, 1000)`,
+      )
+      .run();
+    const chRes = await req("/api/oauth/2fa/challenges", {
+      method: "POST",
+      body: JSON.stringify({
+        client_id: "cid_r2",
+        client_secret: "csec_r2",
+        redirect_uri: "https://r2.example/cb",
+        action: "Approve payment",
+        require_captcha: true,
+      }),
+    });
+    expect(chRes.status).toBe(200);
+    const { challenge_id: chId } = (await chRes.json()) as {
+      challenge_id: string;
+    };
+    const badDecision = await req("/api/oauth/2fa/authorize", {
+      method: "POST",
+      cookie: userCookie,
+      body: JSON.stringify({ challenge_id: chId, decision: "yes" }),
+    });
+    expect(badDecision.status).toBe(400);
+
+    // 3. SAML token revoke and consent revoke keep user_id/username out of SP owner scope
+    sqlite
+      .prepare(
+        `INSERT INTO saml_profiles (id, user_id, name_id, app_id, name, created_at, updated_at)
+         VALUES ('sp_prof_1', 'r2_user', 'pseudo_nid_999', 'r2_app', NULL, 1000, 1000)`,
+      )
+      .run();
+    sqlite
+      .prepare(
+        `INSERT INTO saml_profile_apps (app_id, user_id, profile_id, created_at)
+         VALUES ('r2_app', 'r2_user', 'sp_prof_1', 1000)`,
+      )
+      .run();
+    sqlite
+      .prepare(
+        `INSERT INTO oauth_tokens (id, access_token, client_id, user_id, scopes, subject, expires_at, created_at)
+         VALUES ('tok_saml_1', 'at_saml_hash_1', 'cid_r2', 'r2_user', '["openid"]', 'pseudo_nid_999', 9999999999, 1000)`,
+      )
+      .run();
+    sqlite
+      .prepare(
+        `INSERT INTO oauth_consents (id, user_id, client_id, scopes, granted_at, auto_authorize)
+         VALUES ('cons_saml_1', 'r2_user', 'cid_r2', '["openid"]', 1000, 0)`,
+      )
+      .run();
+    const tokDel = await req("/api/oauth/me/tokens/tok_saml_1", {
+      method: "DELETE",
+      cookie: userCookie,
+    });
+    expect(tokDel.status).toBe(200);
+    const consDel = await req("/api/oauth/consents/cid_r2", {
+      method: "DELETE",
+      cookie: userCookie,
+    });
+    expect(consDel.status).toBe(200);
+
+    // 4. Converted ex-member self-deletion does NOT notify former origin_team_id
+    sqlite
+      .prepare(
+        `INSERT INTO teams (id, name, created_at, updated_at) VALUES ('t_origin_old', 'Old Origin', 1000, 1000)`,
+      )
+      .run();
+    const { cookie: exCookie } = await seedUser({
+      id: "r2_ex",
+      username: "r2ex",
+      email: "r2ex@example.com",
+    });
+    sqlite
+      .prepare(
+        `UPDATE users SET origin_team_id = 't_origin_old', origin_join_completed = 1 WHERE id = 'r2_ex'`,
+      )
+      .run();
+    const delEx = await req("/api/user/me", {
+      method: "DELETE",
+      cookie: exCookie,
+      body: JSON.stringify({ confirm: "DELETE" }),
+    });
+    expect(delEx.status).toBe(200);
+
+    // 5. PATCH /api/admin/notices/:id with is_published: null logs unpublish and hides draft title from team scope
+    sqlite
+      .prepare(
+        `INSERT INTO notices (id, title, body, level, audience, team_id, is_published, is_dismissible, pinned, created_by, created_at, updated_at)
+         VALUES ('n_r2_pub', 'Published Notice', 'body', 'info', 'team', 't_origin_old', 1, 1, 0, 'r2_admin', 1000, 1000)`,
+      )
+      .run();
+    const unpubRes = await req("/api/admin/notices/n_r2_pub", {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        is_published: null,
+        title: "SECRET UNPUBLISHED TITLE",
+      }),
+    });
+    expect(unpubRes.status).toBe(200);
+
+    // 6. Elevated team reparent stamps site_admin: true on both parents & emits single platform event;
+    //    elevated dissolve stamps site_admin: true on app.transfer & emits single platform team.delete
+    sqlite
+      .prepare(
+        `INSERT INTO teams (id, name, parent_team_id, created_at, updated_at) VALUES
+           ('t_r2_p1', 'R2 Parent 1', NULL, 1000, 1000),
+           ('t_r2_p2', 'R2 Parent 2', NULL, 1000, 1000),
+           ('t_r2_child', 'R2 Child', 't_r2_p1', 1000, 1000)`,
+      )
+      .run();
+    sqlite
+      .prepare(
+        `INSERT INTO team_members (team_id, user_id, role, joined_at) VALUES
+           ('t_r2_p1', 'r2_owner', 'owner', 1000),
+           ('t_r2_p2', 'r2_owner', 'owner', 1000),
+           ('t_r2_child', 'r2_owner', 'owner', 1000)`,
+      )
+      .run();
+    sqlite
+      .prepare(
+        `INSERT INTO oauth_apps (id, owner_id, team_id, name, client_id, client_secret, redirect_uris, allowed_scopes, is_public, is_active, created_at, updated_at)
+         VALUES ('r2_tapp', 'r2_owner', 't_r2_child', 'Team App R2', 'cid_r2_tapp', 'csec_r2_tapp', '[{"type":"equals","value":"https://tapp.example/cb"}]', '["openid"]', 0, 1, 1000, 1000)`,
+      )
+      .run();
+    const repRes = await req("/api/teams/t_r2_child", {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: JSON.stringify({ parent_team_id: "t_r2_p2" }),
+    });
+    expect(repRes.status).toBe(200);
+    const delTeamRes = await req("/api/teams/t_r2_child", {
+      method: "DELETE",
+      cookie: adminCookie,
+    });
+    expect(delTeamRes.status).toBe(200);
+
+    // 7. PATCH /api/apps/:id strips query secrets from backchannel_logout_uri / jwks_uri
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (new URL(url).hostname === "cloudflare-dns.com") {
+        return new Response(
+          JSON.stringify({
+            Status: 0,
+            Answer: [{ type: 1, data: "93.184.216.34" }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("ok", { status: 200 });
+    }) as unknown as typeof fetch;
+    const appPatchRes = await req("/api/apps/r2_app", {
+      method: "PATCH",
+      cookie: ownerCookie,
+      body: JSON.stringify({
+        backchannel_logout_uri: "https://rp.example/logout?secret=BC_SECRET_1",
+        jwks_uri: "https://rp.example/jwks.json?token=JWKS_SECRET_1",
+      }),
+    });
+    expect(appPatchRes.status).toBe(200);
+
+    // 8. DELETE /api/admin/users/:id/sessions/:sessionId keeps actor session_id intact
+    sqlite
+      .prepare(
+        `INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at)
+         VALUES ('target_sess_r2', 'r2_user', 'tok_target_r2', 9999999999, 1000)`,
+      )
+      .run();
+    const revSessRes = await req(
+      "/api/admin/users/r2_user/sessions/target_sess_r2",
+      { method: "DELETE", cookie: adminCookie },
+    );
+    expect(revSessRes.status).toBe(200);
+    await waitAudit();
+
+    // Verify all assertions
+    const kvPurge = queryAudit("admin.kv.purge");
+    expect(kvPurge).toHaveLength(1);
+    expect(kvPurge[0].metadata).not.toContain("sess-secret-1");
+    expect(kvPurge[0].resource_id).toBe("2fa-sudo:[redacted]");
+
+    const ownerTokRev = queryAudit("oauth.token.revoke").filter(
+      (r) => r.scope === "user" && r.scope_id === "r2_owner",
+    );
+    expect(ownerTokRev).toHaveLength(1);
+    expect(ownerTokRev[0].actor_id).toBe("pseudo_nid_999");
+    expect(ownerTokRev[0].actor_name).toBeNull();
+    expect(ownerTokRev[0].metadata).not.toContain("r2_user");
+    expect(ownerTokRev[0].metadata).not.toContain("r2user");
+
+    const ownerConsRev = queryAudit("app.revoked").filter(
+      (r) => r.scope === "user" && r.scope_id === "r2_owner",
+    );
+    expect(ownerConsRev).toHaveLength(1);
+    expect(ownerConsRev[0].actor_id).toBe("pseudo_nid_999");
+    expect(ownerConsRev[0].actor_name).toBeNull();
+    expect(ownerConsRev[0].metadata).not.toContain("r2_user");
+    expect(ownerConsRev[0].metadata).not.toContain("r2user");
+
+    expect(
+      queryAudit("team.member.account_deleted").filter(
+        (r) => r.scope === "team" && r.scope_id === "t_origin_old",
+      ),
+    ).toHaveLength(0);
+
+    const unpubEvents = queryAudit("admin.notice.unpublish");
+    expect(unpubEvents.length).toBeGreaterThanOrEqual(1);
+    const teamNotice = unpubEvents.filter(
+      (r) => r.scope === "team" && r.scope_id === "t_origin_old",
+    );
+    expect(teamNotice).toHaveLength(1);
+    expect(teamNotice[0].metadata).not.toContain("SECRET UNPUBLISHED TITLE");
+
+    const r2P1 = queryAudit("team.update").filter(
+      (r) => r.scope === "team" && r.scope_id === "t_r2_p1",
+    );
+    const r2P2 = queryAudit("team.update").filter(
+      (r) => r.scope === "team" && r.scope_id === "t_r2_p2",
+    );
+    const r2PlatUpd = queryAudit("team.update").filter(
+      (r) => r.scope === "platform" && r.resource_id === "t_r2_child",
+    );
+    expect(JSON.parse(r2P1[0].metadata).site_admin).toBe(true);
+    expect(JSON.parse(r2P2[0].metadata).site_admin).toBe(true);
+    expect(r2PlatUpd).toHaveLength(1);
+
+    const r2PlatDel = queryAudit("team.delete").filter(
+      (r) => r.scope === "platform" && r.resource_id === "t_r2_child",
+    );
+    expect(r2PlatDel).toHaveLength(1);
+    const r2AppTransfer = queryAudit("app.transfer").filter(
+      (r) => r.scope === "user" && r.scope_id === "r2_owner",
+    );
+    expect(r2AppTransfer).toHaveLength(1);
+    expect(JSON.parse(r2AppTransfer[0].metadata).site_admin).toBe(true);
+
+    const r2AppUpd = queryAudit("app.update").filter(
+      (r) => r.resource_id === "r2_app",
+    );
+    expect(r2AppUpd).toHaveLength(1);
+    expect(r2AppUpd[0].metadata).not.toContain("BC_SECRET_1");
+    expect(r2AppUpd[0].metadata).not.toContain("JWKS_SECRET_1");
+
+    const revSess = queryAudit("admin.session.revoke").filter(
+      (r) => r.scope === "platform",
+    );
+    expect(revSess).toHaveLength(1);
+    const revSessMeta = JSON.parse(revSess[0].metadata);
+    expect(revSessMeta.session_id).toBe(adminSessionId);
+    expect(revSessMeta.revoked_session_id).toBe("target_sess_r2");
+  });
 });

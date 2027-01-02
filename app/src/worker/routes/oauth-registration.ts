@@ -36,7 +36,15 @@ import {
   diffFields,
   recordAudit,
   safeJsonParse,
+  sanitizeAuditUrl,
 } from "../lib/audit";
+
+const sanitizeAuditUrls = (urls: unknown): string[] =>
+  Array.isArray(urls)
+    ? urls
+        .filter((u): u is string => typeof u === "string")
+        .map((u) => sanitizeAuditUrl(u) ?? u)
+    : [];
 
 type AppEnv = { Bindings: Env; Variables: Variables };
 const app = new Hono<AppEnv>();
@@ -236,9 +244,11 @@ app.post(
     const capErr = await guardCapability(c.env.DB, user.id, "app:create");
     if (capErr) return c.json({ error: capErr }, 403);
 
-    const body = await c.req
-      .json<DcrMetadata>()
-      .catch(() => ({}) as DcrMetadata);
+    const rawBody = await c.req.json().catch(() => null);
+    const body: DcrMetadata =
+      rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+        ? (rawBody as DcrMetadata)
+        : {};
 
     const norm = normaliseDcrMetadata(body);
     if ("description" in norm)
@@ -312,12 +322,19 @@ app.post(
           token_endpoint_auth_method: norm.authMethod,
           is_public: norm.isPublic === 1,
           allowed_scopes: norm.scopes,
-          redirect_uris: norm.redirectUris.map((r) => r.value),
-          post_logout_redirect_uris: norm.postLogout,
-          jwks_uri: norm.jwksUri,
+          redirect_uris: sanitizeAuditUrls(
+            norm.redirectUris.map((r) => r.value),
+          ),
+          post_logout_redirect_uris: sanitizeAuditUrls(norm.postLogout),
+          jwks_uri: norm.jwksUri ? sanitizeAuditUrl(norm.jwksUri) : null,
           has_jwks: !!norm.jwks,
-          backchannel_logout_uri: norm.backchannelLogoutUri,
-          website_url: body.client_uri ?? null,
+          backchannel_logout_uri: norm.backchannelLogoutUri
+            ? sanitizeAuditUrl(norm.backchannelLogoutUri)
+            : null,
+          website_url: body.client_uri
+            ? sanitizeAuditUrl(body.client_uri)
+            : null,
+          icon_url: body.logo_uri ? sanitizeAuditUrl(body.logo_uri) : null,
         },
       },
       [{ scope: "user", scopeId: user.id }],
@@ -370,7 +387,11 @@ app.get("/register/:client_id", async (c) => {
 app.put("/register/:client_id", async (c) => {
   const app = await authRegistrationAccess(c, c.req.param("client_id"));
   if (!app) return c.json({ error: "invalid_token" }, 401);
-  const body = await c.req.json<DcrMetadata>().catch(() => ({}) as DcrMetadata);
+  const rawBody = await c.req.json().catch(() => null);
+  const body: DcrMetadata =
+    rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+      ? (rawBody as DcrMetadata)
+      : {};
   const norm = normaliseDcrMetadata(body);
   if ("description" in norm)
     return c.json(
@@ -423,32 +444,43 @@ app.put("/register/:client_id", async (c) => {
   if (!updated) return c.json({ error: "not_found" }, 404);
   const beforeSnap: Record<string, unknown> = {
     name: app.name,
-    website_url: app.website_url,
-    icon_url: app.icon_url,
-    redirect_uris: parseRedirectUris(app.redirect_uris).map((r) => r.value),
+    website_url: app.website_url ? sanitizeAuditUrl(app.website_url) : null,
+    icon_url: app.icon_url ? sanitizeAuditUrl(app.icon_url) : null,
+    redirect_uris: sanitizeAuditUrls(
+      parseRedirectUris(app.redirect_uris).map((r) => r.value),
+    ),
     allowed_scopes: safeJsonParse(app.allowed_scopes, []),
     is_public: app.is_public === 1,
-    post_logout_redirect_uris: safeJsonParse(app.post_logout_redirect_uris, []),
+    post_logout_redirect_uris: sanitizeAuditUrls(
+      safeJsonParse(app.post_logout_redirect_uris, []),
+    ),
     token_endpoint_auth_method: app.token_endpoint_auth_method,
-    jwks_uri: app.jwks_uri,
+    jwks_uri: app.jwks_uri ? sanitizeAuditUrl(app.jwks_uri) : null,
     has_jwks: !!app.jwks,
-    backchannel_logout_uri: app.backchannel_logout_uri,
+    backchannel_logout_uri: app.backchannel_logout_uri
+      ? sanitizeAuditUrl(app.backchannel_logout_uri)
+      : null,
   };
   const afterSnap: Record<string, unknown> = {
     name: updated.name,
-    website_url: updated.website_url,
-    icon_url: updated.icon_url,
-    redirect_uris: parseRedirectUris(updated.redirect_uris).map((r) => r.value),
+    website_url: updated.website_url
+      ? sanitizeAuditUrl(updated.website_url)
+      : null,
+    icon_url: updated.icon_url ? sanitizeAuditUrl(updated.icon_url) : null,
+    redirect_uris: sanitizeAuditUrls(
+      parseRedirectUris(updated.redirect_uris).map((r) => r.value),
+    ),
     allowed_scopes: safeJsonParse(updated.allowed_scopes, []),
     is_public: updated.is_public === 1,
-    post_logout_redirect_uris: safeJsonParse(
-      updated.post_logout_redirect_uris,
-      [],
+    post_logout_redirect_uris: sanitizeAuditUrls(
+      safeJsonParse(updated.post_logout_redirect_uris, []),
     ),
     token_endpoint_auth_method: updated.token_endpoint_auth_method,
-    jwks_uri: updated.jwks_uri,
+    jwks_uri: updated.jwks_uri ? sanitizeAuditUrl(updated.jwks_uri) : null,
     has_jwks: !!updated.jwks,
-    backchannel_logout_uri: updated.backchannel_logout_uri,
+    backchannel_logout_uri: updated.backchannel_logout_uri
+      ? sanitizeAuditUrl(updated.backchannel_logout_uri)
+      : null,
   };
   const diff = diffFields(beforeSnap, afterSnap, Object.keys(beforeSnap));
   const meta = auditRequestMeta(c);

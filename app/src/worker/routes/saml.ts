@@ -672,13 +672,15 @@ samlApiRoutes.get("/requests/:token", async (c) => {
 });
 
 samlApiRoutes.post("/requests/:token", async (c) => {
-  const body = await c.req
-    .json<{
-      action?: unknown;
-      authorization_mode?: unknown;
-      profile?: unknown;
-    }>()
-    .catch(() => ({}) as Record<string, unknown>);
+  const rawBody = await c.req.json().catch(() => null);
+  const body =
+    rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+      ? (rawBody as {
+          action?: unknown;
+          authorization_mode?: unknown;
+          profile?: unknown;
+        })
+      : ({} as Record<string, unknown>);
   const action = body.action;
   if (action !== "approve" && action !== "deny" && action !== "decline")
     return c.json({ error: "field_invalid", params: { field: "action" } }, 400);
@@ -938,9 +940,11 @@ samlApiRoutes.post("/logout", async (c) => {
   // otherwise confirm a sign-out the user never saw.
   if (!c.req.header("Content-Type")?.startsWith("application/json"))
     return c.json({ error: "forbidden" }, 403);
-  const body = await c.req
-    .json<{ token?: unknown; action?: unknown }>()
-    .catch(() => ({}) as Record<string, unknown>);
+  const rawBody = await c.req.json().catch(() => null);
+  const body =
+    rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+      ? (rawBody as { token?: unknown; action?: unknown })
+      : ({} as Record<string, unknown>);
   const bound = readSamlLogoutCookie(c);
   const token =
     typeof body.token === "string" && body.token ? body.token : (bound ?? "");

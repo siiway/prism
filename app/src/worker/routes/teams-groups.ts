@@ -360,25 +360,27 @@ app.delete("/:id/groups/:groupId", async (c) => {
 
   // Assignments go with it via ON DELETE CASCADE — downstream apps stop
   // seeing the label on their next token refresh.
-  await c.env.DB.prepare("DELETE FROM team_groups WHERE id = ?")
+  const del = await c.env.DB.prepare("DELETE FROM team_groups WHERE id = ?")
     .bind(groupId)
     .run();
 
-  const serializedGroup = serializeTeamGroup(group);
-  auditTeam(c, id, "team.group.delete", {
-    resourceType: "team_group",
-    resourceId: groupId,
-    resourceName: group.slug,
-    metadata: {
-      slug: group.slug,
-      name: group.name,
-      description: serializedGroup.description,
-      color: serializedGroup.color,
-      admin_assignable: serializedGroup.admin_assignable,
-      affected_member_count: memberCountRow?.n ?? 0,
-      affected_invite_count: inviteCountRow?.n ?? 0,
-    },
-  });
+  if ((del.meta.changes ?? 0) > 0) {
+    const serializedGroup = serializeTeamGroup(group);
+    auditTeam(c, id, "team.group.delete", {
+      resourceType: "team_group",
+      resourceId: groupId,
+      resourceName: group.slug,
+      metadata: {
+        slug: group.slug,
+        name: group.name,
+        description: serializedGroup.description,
+        color: serializedGroup.color,
+        admin_assignable: serializedGroup.admin_assignable,
+        affected_member_count: memberCountRow?.n ?? 0,
+        affected_invite_count: inviteCountRow?.n ?? 0,
+      },
+    });
+  }
 
   return c.json({ ok: true });
 });

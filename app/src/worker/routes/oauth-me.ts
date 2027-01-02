@@ -54,6 +54,7 @@ import {
   diffFields,
   recordAudit,
   safeJsonParse,
+  sanitizeAuditUrl,
   targetGetsPrivateAuth,
   type AuditInput,
   type AuditTarget,
@@ -1094,8 +1095,14 @@ app.post("/me/apps", async (c) => {
         client_id: clientId,
         is_public: !!body.is_public,
         allowed_scopes: allowedScopes,
-        redirect_uris: body.redirect_uris,
-        website_url: body.website_url ?? null,
+        redirect_uris: Array.isArray(body.redirect_uris)
+          ? body.redirect_uris.map((u) =>
+              typeof u === "string" ? (sanitizeAuditUrl(u) ?? u) : u,
+            )
+          : body.redirect_uris,
+        website_url: body.website_url
+          ? sanitizeAuditUrl(body.website_url)
+          : null,
       },
     },
     [{ scope: "user", scopeId: resolved.userId }],
@@ -1309,19 +1316,28 @@ app.patch("/me/apps/:id", async (c) => {
     .first<OAuthAppRow>();
 
   if (!updated) return c.json({ error: "app_not_found" }, 404);
+  const sanitizeRuleList = (raw: string) =>
+    parseRedirectUris(raw).map((r) => ({
+      ...r,
+      value: sanitizeAuditUrl(r.value) ?? r.value,
+    }));
   const beforeSnap: Record<string, unknown> = {
     name: access.app.name,
     description: access.app.description,
-    website_url: access.app.website_url,
-    redirect_uris: parseRedirectUris(access.app.redirect_uris),
+    website_url: access.app.website_url
+      ? sanitizeAuditUrl(access.app.website_url)
+      : null,
+    redirect_uris: sanitizeRuleList(access.app.redirect_uris),
     allowed_scopes: safeJsonParse(access.app.allowed_scopes, []),
     is_public: access.app.is_public === 1,
   };
   const afterSnap: Record<string, unknown> = {
     name: updated.name,
     description: updated.description,
-    website_url: updated.website_url,
-    redirect_uris: parseRedirectUris(updated.redirect_uris),
+    website_url: updated.website_url
+      ? sanitizeAuditUrl(updated.website_url)
+      : null,
+    redirect_uris: sanitizeRuleList(updated.redirect_uris),
     allowed_scopes: safeJsonParse(updated.allowed_scopes, []),
     is_public: updated.is_public === 1,
   };

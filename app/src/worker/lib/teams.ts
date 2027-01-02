@@ -582,6 +582,7 @@ export function auditTeam(
     resourceName?: string | null;
     metadata?: unknown;
     elevated?: boolean;
+    mirrorToPlatform?: boolean;
     extraTargets?: AuditTarget[];
   } = {},
 ): void {
@@ -619,9 +620,12 @@ export function auditTeam(
     userAgent: meta.userAgent,
     geo: meta.geo,
   };
+  const mirrorToPlatform = opts.mirrorToPlatform ?? true;
   const targets: AuditTarget[] = [
     { scope: "team", scopeId: teamId },
-    ...(elevated ? [{ scope: "platform" as const, scopeId: null }] : []),
+    ...(elevated && mirrorToPlatform
+      ? [{ scope: "platform" as const, scopeId: null }]
+      : []),
     ...(opts.extraTargets ?? []),
   ];
   const events: AuditInput[] = dedupeAuditTargets(targets).map((t) => ({

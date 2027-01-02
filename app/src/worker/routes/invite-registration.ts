@@ -618,7 +618,7 @@ app.post("/auth/invite-join/complete", requireAuth, async (c) => {
   )
     .bind(user.id, status.team.id)
     .all<{ group_id: string }>();
-  await c.env.DB.batch([
+  const batchResults = await c.env.DB.batch([
     c.env.DB.prepare(
       "INSERT OR IGNORE INTO team_members (team_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)",
     ).bind(status.team.id, user.id, now),
@@ -628,51 +628,54 @@ app.post("/auth/invite-join/complete", requireAuth, async (c) => {
       ).bind(status.team.id, user.id, row.group_id, now),
     ),
     c.env.DB.prepare(
-      "UPDATE users SET origin_join_completed = 1, updated_at = ? WHERE id = ?",
+      "UPDATE users SET origin_join_completed = 1, updated_at = ? WHERE id = ? AND origin_join_completed = 0",
     ).bind(now, user.id),
     c.env.DB.prepare(
       "DELETE FROM pending_invite_member_groups WHERE user_id = ?",
     ).bind(user.id),
   ]);
 
-  const joinMeta = auditRequestMeta(c);
-  const joinDetails = {
-    role: "member",
-    via: "invite_registration",
-    team_id: status.team.id,
-    team_name: status.team.name,
-    member_group_ids: groupRows.results.map((r) => r.group_id),
-    member_group_count: groupRows.results.length,
-    synthetic_email: user.email.endsWith("@users.invalid"),
-  };
-  c.executionCtx.waitUntil(
-    recordAudit(c.env, c.executionCtx, [
-      {
-        scope: "team",
-        scopeId: status.team.id,
-        action: "team.member.add",
-        actorId: user.id,
-        actorName: user.username,
-        resourceType: "user",
-        resourceId: user.id,
-        resourceName: `@${user.username}`,
-        metadata: joinDetails,
-        ...joinMeta,
-      },
-      {
-        scope: "user",
-        scopeId: user.id,
-        action: "user.team.join",
-        actorId: user.id,
-        actorName: user.username,
-        resourceType: "team",
-        resourceId: status.team.id,
-        resourceName: status.team.name,
-        metadata: joinDetails,
-        ...joinMeta,
-      },
-    ]),
-  );
+  const updateRes = batchResults[1 + groupRows.results.length];
+  if ((updateRes?.meta.changes ?? 0) > 0) {
+    const joinMeta = auditRequestMeta(c);
+    const joinDetails = {
+      role: "member",
+      via: "invite_registration",
+      team_id: status.team.id,
+      team_name: status.team.name,
+      member_group_ids: groupRows.results.map((r) => r.group_id),
+      member_group_count: groupRows.results.length,
+      synthetic_email: user.email.endsWith("@users.invalid"),
+    };
+    c.executionCtx.waitUntil(
+      recordAudit(c.env, c.executionCtx, [
+        {
+          scope: "team",
+          scopeId: status.team.id,
+          action: "team.member.add",
+          actorId: user.id,
+          actorName: user.username,
+          resourceType: "user",
+          resourceId: user.id,
+          resourceName: `@${user.username}`,
+          metadata: joinDetails,
+          ...joinMeta,
+        },
+        {
+          scope: "user",
+          scopeId: user.id,
+          action: "user.team.join",
+          actorId: user.id,
+          actorName: user.username,
+          resourceType: "team",
+          resourceId: status.team.id,
+          resourceName: status.team.name,
+          metadata: joinDetails,
+          ...joinMeta,
+        },
+      ]),
+    );
+  }
 
   return c.json({ team_id: status.team.id });
 });

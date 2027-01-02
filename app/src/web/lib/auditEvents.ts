@@ -255,7 +255,6 @@ export const AUDIT_EVENT_CATALOG: Record<
       "team_invite.revoke",
       "scope_grant.revoke",
       "user.converted",
-      "notice.create",
       "notice.update",
       "notice.publish",
       "notice.unpublish",
@@ -350,7 +349,6 @@ export const AUDIT_EVENT_CATALOG: Record<
       "delete",
       "member.add",
       "member.role_change",
-      "member.leave",
       "member.remove",
       "ownership.transfer",
       "group.create",
@@ -362,7 +360,6 @@ export const AUDIT_EVENT_CATALOG: Record<
       "invite.enable",
       "invite.disable",
       "invite.revoke",
-      "oauth.scope_grant",
     ],
     app: [
       "create",

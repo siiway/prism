@@ -426,7 +426,7 @@ app.delete("/me/tokens/:id", requireAuth, async (c) => {
   const user = c.get("user");
   const tokenId = c.req.param("id");
   const tokenRow = await c.env.DB.prepare(
-    `SELECT t.id, t.client_id, t.scopes, t.refresh_expires_at, t.dpop_jkt,
+    `SELECT t.id, t.client_id, t.scopes, t.refresh_expires_at, t.dpop_jkt, t.subject,
             a.id AS app_id, a.name AS app_name, a.owner_id AS app_owner_id, a.team_id AS app_team_id
      FROM oauth_tokens t
      LEFT JOIN oauth_apps a ON a.client_id = t.client_id
@@ -439,6 +439,7 @@ app.delete("/me/tokens/:id", requireAuth, async (c) => {
       scopes: string;
       refresh_expires_at: number | null;
       dpop_jkt: string | null;
+      subject: string | null;
       app_id: string | null;
       app_name: string | null;
       app_owner_id: string | null;
@@ -450,41 +451,74 @@ app.delete("/me/tokens/:id", requireAuth, async (c) => {
     .bind(tokenId, user.id)
     .run();
   if (del.meta.changes && tokenRow) {
-    let parsedScopes: string[];
-    try {
-      parsedScopes = JSON.parse(tokenRow.scopes) as string[];
-    } catch {
-      parsedScopes = [];
-    }
-    auditRequestAction(
-      c,
-      {
-        action: "oauth.token.revoke",
-        resourceType: "oauth_token",
-        resourceId: tokenId,
-        resourceName: tokenRow.app_name ?? tokenRow.client_id,
-        metadata: {
-          token_id: tokenId,
-          client_id: tokenRow.client_id,
-          app_id: tokenRow.app_id,
-          scopes: parsedScopes,
-          is_persistent: tokenRow.refresh_expires_at !== null,
-          dpop_bound: !!tokenRow.dpop_jkt,
-          revoked_by: "user",
+    const parsedScopes = safeJsonParse<string[]>(tokenRow.scopes, []);
+    const ownerTarget =
+      tokenRow.app_id && tokenRow.app_owner_id
+        ? appOwnerAuditTarget({
+            owner_id: tokenRow.app_owner_id,
+            team_id: tokenRow.app_team_id,
+          })
+        : null;
+    const ownerIsOtherScope =
+      ownerTarget !== null &&
+      (ownerTarget.scope !== "user" || ownerTarget.scopeId !== user.id);
+    const commonMeta = {
+      token_id: tokenId,
+      client_id: tokenRow.client_id,
+      app_id: tokenRow.app_id,
+      scopes: parsedScopes,
+      is_persistent: tokenRow.refresh_expires_at !== null,
+      dpop_bound: !!tokenRow.dpop_jkt,
+      revoked_by: "user",
+    };
+    if (tokenRow.subject && ownerIsOtherScope && ownerTarget) {
+      auditRequestAction(
+        c,
+        {
+          action: "oauth.token.revoke",
+          resourceType: "oauth_token",
+          resourceId: tokenId,
+          resourceName: tokenRow.app_name ?? tokenRow.client_id,
+          metadata: { ...commonMeta, subject: tokenRow.subject },
         },
-      },
-      [
-        { scope: "user", scopeId: user.id },
-        ...(tokenRow.app_id && tokenRow.app_owner_id
-          ? [
-              appOwnerAuditTarget({
-                owner_id: tokenRow.app_owner_id,
-                team_id: tokenRow.app_team_id,
-              }),
-            ]
-          : []),
-      ],
-    );
+        [{ scope: "user", scopeId: user.id }],
+      );
+      const reqMeta = auditRequestMeta(c);
+      c.executionCtx.waitUntil(
+        recordAudit(c.env, c.executionCtx, {
+          ...ownerTarget,
+          action: "oauth.token.revoke",
+          actorId: tokenRow.subject,
+          actorName: null,
+          resourceType: "oauth_token",
+          resourceId: tokenId,
+          resourceName: tokenRow.app_name ?? tokenRow.client_id,
+          ip: reqMeta.ip,
+          userAgent: reqMeta.userAgent,
+          geo: reqMeta.geo,
+          metadata: {
+            ...auditAuthContext(c, { includePrivate: false }),
+            ...commonMeta,
+            subject: tokenRow.subject,
+          },
+        }),
+      );
+    } else {
+      auditRequestAction(
+        c,
+        {
+          action: "oauth.token.revoke",
+          resourceType: "oauth_token",
+          resourceId: tokenId,
+          resourceName: tokenRow.app_name ?? tokenRow.client_id,
+          metadata: commonMeta,
+        },
+        [
+          { scope: "user", scopeId: user.id },
+          ...(ownerTarget ? [ownerTarget] : []),
+        ],
+      );
+    }
   }
   return c.json({ ok: true });
 });
@@ -494,8 +528,9 @@ app.delete("/consents/:client_id", requireAuth, async (c) => {
   const user = c.get("user");
   const clientId = c.req.param("client_id");
 
-  // Look up app and existing consent before deleting so we can notify and audit.
-  const [appRow, priorConsent] = await Promise.all([
+  // Look up app, existing consent, and non-pseudonymous tokens before deleting
+  // so we can notify and preserve SAML pseudonymity on the SP owner's audit log.
+  const [appRow, priorConsent, nonPseudoToken] = await Promise.all([
     c.env.DB.prepare(
       "SELECT id, name, owner_id, team_id FROM oauth_apps WHERE client_id = ?",
     )
@@ -511,7 +546,15 @@ app.delete("/consents/:client_id", requireAuth, async (c) => {
     )
       .bind(user.id, clientId)
       .first<{ scopes: string; auto_authorize: number }>(),
+    c.env.DB.prepare(
+      "SELECT 1 AS found FROM oauth_tokens WHERE user_id = ? AND client_id = ? AND subject IS NULL LIMIT 1",
+    )
+      .bind(user.id, clientId)
+      .first<{ found: number }>(),
   ]);
+  const samlProfile = appRow
+    ? await boundProfile(c.env.DB, appRow.id, user.id)
+    : null;
 
   const [consentRes, tokensRes, codesRes, deviceCodesRes] =
     await c.env.DB.batch([
@@ -591,6 +634,12 @@ app.delete("/consents/:client_id", requireAuth, async (c) => {
       scopes: priorScopes,
       ...revokeCounts,
     };
+    const isPseudonymousSamlGrant =
+      !!samlProfile &&
+      !nonPseudoToken &&
+      revokeCounts.codes_revoked === 0 &&
+      revokeCounts.device_codes_revoked === 0 &&
+      (ownerTarget.scope !== "user" || ownerTarget.scopeId !== user.id);
     const auditEvents: AuditInput[] = [
       {
         ...base,
@@ -601,14 +650,28 @@ app.delete("/consents/:client_id", requireAuth, async (c) => {
           ...userAuthCtx,
           ...commonMeta,
           auto_authorize: priorConsent?.auto_authorize === 1,
+          ...(isPseudonymousSamlGrant ? { subject: samlProfile.name_id } : {}),
         },
       },
-      {
-        ...base,
-        ...ownerTarget,
-        action: "app.revoked",
-        metadata: { ...ownerAuthCtx, ...commonMeta, user_id: user.id },
-      },
+      isPseudonymousSamlGrant
+        ? {
+            ...base,
+            ...ownerTarget,
+            actorId: samlProfile.name_id,
+            actorName: null,
+            action: "app.revoked",
+            metadata: {
+              ...ownerAuthCtx,
+              ...commonMeta,
+              subject: samlProfile.name_id,
+            },
+          }
+        : {
+            ...base,
+            ...ownerTarget,
+            action: "app.revoked",
+            metadata: { ...ownerAuthCtx, ...commonMeta, user_id: user.id },
+          },
     ];
     c.executionCtx.waitUntil(recordAudit(c.env, c.executionCtx, auditEvents));
   } else if (didRevoke) {
@@ -1161,6 +1224,34 @@ app.post("/authorize", requireAuth, async (c) => {
     oauthApp.client_id,
   );
 
+  // Capture the authenticating session's context once before any team grant
+  // mutation so the ID token minted at the token endpoint can emit auth_time /
+  // amr / acr (OIDC Core §2) and a max_age failure never leaves a dangling
+  // team_scope_grants row or phantom team.oauth.scope_grant audit event.
+  const now = Math.floor(Date.now() / 1000);
+  const sessionRow = await c.env.DB.prepare(
+    "SELECT created_at, amr FROM sessions WHERE id = ?",
+  )
+    .bind(c.get("sessionId"))
+    .first<{ created_at: number; amr: string | null }>();
+  const authTime = sessionRow?.created_at ?? null;
+  const sessionAmr = sessionRow?.amr ?? null;
+  const maxAge = body.request_uri ? pushedMaxAge : body.max_age;
+  if (
+    typeof maxAge === "number" &&
+    maxAge >= 0 &&
+    authTime != null &&
+    now - authTime > maxAge
+  ) {
+    return c.json(
+      {
+        error: "login_required",
+        error_description: "re-authentication required (max_age exceeded)",
+      },
+      400,
+    );
+  }
+
   // Team-scope gate: bind unbound team:* → team:<teamId>:* and validate membership
   let boundScopes = scopes;
   if (hasUnboundTeamScopes(scopes)) {
@@ -1202,34 +1293,8 @@ app.post("/authorize", requireAuth, async (c) => {
 
     boundScopes = bindTeamScopes(scopes, body.team_id);
 
-    // Check max_age BEFORE inserting team_scope_grants or emitting
-    // team.oauth.scope_grant so a rejected login_required request leaves no
-    // dangling grant or false audit event.
-    const preSessionRow = await c.env.DB.prepare(
-      "SELECT created_at FROM sessions WHERE id = ?",
-    )
-      .bind(c.get("sessionId"))
-      .first<{ created_at: number }>();
-    const preMaxAge = body.request_uri ? pushedMaxAge : body.max_age;
-    const preNow = Math.floor(Date.now() / 1000);
-    if (
-      typeof preMaxAge === "number" &&
-      preMaxAge >= 0 &&
-      preSessionRow?.created_at != null &&
-      preNow - preSessionRow.created_at > preMaxAge
-    ) {
-      return c.json(
-        {
-          error: "login_required",
-          error_description: "re-authentication required (max_age exceeded)",
-        },
-        400,
-      );
-    }
-
     // Audit log
     const grantedPerms = unboundTeamPermissions(scopes);
-    const grantNow = Math.floor(Date.now() / 1000);
     await c.env.DB.prepare(
       `INSERT INTO team_scope_grants (id, grantor_user_id, team_id, client_id, permissions, granted_at)
        VALUES (?, ?, ?, ?, ?, ?)`,
@@ -1240,7 +1305,7 @@ app.post("/authorize", requireAuth, async (c) => {
         body.team_id,
         body.client_id,
         JSON.stringify(grantedPerms),
-        grantNow,
+        now,
       )
       .run();
     auditRequestAction(
@@ -1310,35 +1375,7 @@ app.post("/authorize", requireAuth, async (c) => {
     shouldRevokeOldTokens = isExactConsentMatch;
   }
 
-  // Store consent
-  const now = Math.floor(Date.now() / 1000);
-
-  // Capture the authenticating session's context so the ID token minted at the
-  // token endpoint can emit auth_time / amr / acr (OIDC Core §2). max_age, when
-  // the request asked for it, forces a re-authentication that is fresh enough.
-  const sessionRow = await c.env.DB.prepare(
-    "SELECT created_at, amr FROM sessions WHERE id = ?",
-  )
-    .bind(c.get("sessionId"))
-    .first<{ created_at: number; amr: string | null }>();
-  const authTime = sessionRow?.created_at ?? null;
-  const sessionAmr = sessionRow?.amr ?? null;
-  const maxAge = body.request_uri ? pushedMaxAge : body.max_age;
-  if (
-    typeof maxAge === "number" &&
-    maxAge >= 0 &&
-    authTime != null &&
-    now - authTime > maxAge
-  ) {
-    return c.json(
-      {
-        error: "login_required",
-        error_description: "re-authentication required (max_age exceeded)",
-      },
-      400,
-    );
-  }
-
+  // Store consent (reuses `now`, `authTime`, and `sessionAmr` captured above)
   const autoAuthorizeFlag =
     body.authorization_mode === "always" &&
     !oauthApp.is_first_party &&

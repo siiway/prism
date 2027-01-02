@@ -327,6 +327,8 @@ function splitStatements(script: string): string[] {
 const SENSITIVE_DB_KEY_COLUMNS: Readonly<Record<string, ReadonlySet<string>>> =
   {
     team_invites: new Set(["token"]),
+    team_invite_groups: new Set(["invite_token"]),
+    social_oauth_states: new Set(["state"]),
     oauth_codes: new Set(["code"]),
     oauth_2fa_codes: new Set(["code"]),
   };

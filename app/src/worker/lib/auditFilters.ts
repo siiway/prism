@@ -147,7 +147,9 @@ export function auditSearchClause(q: string): {
   const parts = cols.map((col) => `LOWER(${col}) LIKE LOWER(?) ESCAPE '!'`);
   const args = cols.map(() => pattern);
 
-  parts.push("LOWER(metadata) LIKE LOWER(?) ESCAPE '!'");
+  parts.push(
+    "CASE WHEN json_valid(metadata) THEN LOWER(json_remove(metadata, '$.ip', '$.ip_address', '$.operator_ip')) ELSE '' END LIKE LOWER(?) ESCAPE '!'",
+  );
   args.push(isClampedIp ? `%${escapeLike(ipPrefix)}%` : pattern);
 
   if (ipPrefix) {

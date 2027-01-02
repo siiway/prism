@@ -31,11 +31,17 @@ function collectEmittedActions(): Set<string> {
     /auditKv\([^,]+,\s*"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)"/g,
     /auditNotice\([^,]+,\s*"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)"/g,
     /auditAppLifecycle\([^,]+,\s*"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)"/g,
-    /recordWebhookLifecycle\([^,]+,\s*[^,]+,\s*[^,]+,\s*"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)"/g,
+    /recordWebhookLifecycle\([^,]+,\s*[^,]+,\s*[^,]+,\s*[^,]+,\s*"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)"/g,
   ];
   const adminUserPattern =
     /auditUser\([^,]+,\s*[^,]+,\s*[^,]+,\s*"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)"/g;
-  const domainAuditPattern = /auditDomain\([^,]+,\s*"([a-z0-9_]+)"/g;
+  const domainEventPattern =
+    /recordDomainEvent\([^,]+,\s*"(added|verified|deleted)"/g;
+  const domainEventMap = {
+    added: "domain.add",
+    verified: "domain.verify",
+    deleted: "domain.delete",
+  } as const;
 
   for (const file of walkTs(WORKER_DIR)) {
     const src = fs.readFileSync(file, "utf8");
@@ -45,8 +51,8 @@ function collectEmittedActions(): Set<string> {
     }
     for (const m of src.matchAll(adminUserPattern))
       actions.add(`admin.${m[1]}`);
-    for (const m of src.matchAll(domainAuditPattern))
-      actions.add(`domain.${m[1]}`);
+    for (const m of src.matchAll(domainEventPattern))
+      actions.add(domainEventMap[m[1] as keyof typeof domainEventMap]);
   }
   return actions;
 }

@@ -285,12 +285,16 @@ app.delete("/:id", async (c) => {
   const row = await loadOwnDomain(c, c.req.param("id"));
   if (!row) return c.json({ error: "domain_not_found" }, 404);
 
-  await c.env.DB.prepare("DELETE FROM domains WHERE id = ?").bind(row.id).run();
-  recordDomainEvent(c, "deleted", row.id, row.domain, {
-    was_verified: row.verified === 1,
-    verification_method: row.verification_method ?? null,
-    ...(row.app_id ? { app_id: row.app_id } : {}),
-  });
+  const del = await c.env.DB.prepare("DELETE FROM domains WHERE id = ?")
+    .bind(row.id)
+    .run();
+  if ((del.meta.changes ?? 0) > 0) {
+    recordDomainEvent(c, "deleted", row.id, row.domain, {
+      was_verified: row.verified === 1,
+      verification_method: row.verification_method ?? null,
+      ...(row.app_id ? { app_id: row.app_id } : {}),
+    });
+  }
   return c.json({ ok: true });
 });
 

@@ -358,6 +358,9 @@ app.post("/2fa/authorize", requireAuth, async (c) => {
   if (!body.challenge_id) {
     return c.json({ error: "invalid_request" }, 400);
   }
+  if (body.decision !== "approve" && body.decision !== "deny") {
+    return c.json({ error: "invalid_request" }, 400);
+  }
   if (body.state && body.state.length > MAX_2FA_STATE_LEN) {
     return c.json({ error: "invalid_request" }, 400);
   }
@@ -655,12 +658,22 @@ app.post("/2fa/sudo/revoke", requireAuth, async (c) => {
   const sessionId = c.get("sessionId");
   if (!sessionId) return c.json({ revoked: false });
 
-  const body = await c.req
-    .json<{ client_id?: string }>()
-    .catch(() => ({}) as { client_id?: string });
-  if (!body.client_id) {
+  const rawBody = await c.req.json().catch(() => null);
+  const body =
+    rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+      ? (rawBody as { client_id?: unknown })
+      : null;
+  if (!body || typeof body.client_id !== "string" || !body.client_id) {
     return c.json({ error: "invalid_request" }, 400);
   }
+
+  const hadGrant = await isSudoActive(
+    c.env.KV_CACHE,
+    user.id,
+    sessionId,
+    body.client_id,
+  );
+  if (!hadGrant) return c.json({ revoked: false });
 
   await c.env.KV_CACHE.delete(sudoKvKey(user.id, sessionId, body.client_id));
   const appRow = await c.env.DB.prepare(

@@ -385,8 +385,13 @@ app.post("/", async (c) => {
         allowed_scopes: allowedScopes,
         optional_scopes: optionalScopes,
         oidc_fields: body.oidc_fields ?? [],
-        redirect_uris: redirectUris,
-        website_url: body.website_url ?? null,
+        redirect_uris: redirectUris.map((r) => ({
+          ...r,
+          value: sanitizeAuditUrl(r.value) ?? r.value,
+        })),
+        website_url: body.website_url
+          ? sanitizeAuditUrl(body.website_url)
+          : null,
       },
     },
   );
@@ -693,12 +698,23 @@ app.patch("/:id", async (c) => {
       return fallback;
     }
   };
+  const sanitizeRedirectList = (raw: string) =>
+    parseRedirectUris(raw).map((r) => ({
+      ...r,
+      value: sanitizeAuditUrl(r.value) ?? r.value,
+    }));
+  const sanitizeUrlList = (raw: unknown): string[] =>
+    Array.isArray(raw)
+      ? raw
+          .filter((u): u is string => typeof u === "string")
+          .map((u) => sanitizeAuditUrl(u) ?? u)
+      : [];
   const beforeAppSnapshot = {
     name: row.name,
     description: row.description,
-    icon_url: row.icon_url,
-    website_url: row.website_url,
-    redirect_uris: parseRedirectUris(row.redirect_uris),
+    icon_url: row.icon_url ? sanitizeAuditUrl(row.icon_url) : null,
+    website_url: row.website_url ? sanitizeAuditUrl(row.website_url) : null,
+    redirect_uris: sanitizeRedirectList(row.redirect_uris),
     allowed_scopes: safeParseJson(row.allowed_scopes, []),
     optional_scopes: safeParseJson(row.optional_scopes, []),
     oidc_fields: safeParseJson(row.oidc_fields, []),
@@ -707,20 +723,28 @@ app.patch("/:id", async (c) => {
     allow_self_manage_exported_permissions:
       row.allow_self_manage_exported_permissions === 1,
     access_whitelist_enabled: row.access_whitelist_enabled === 1,
-    post_logout_redirect_uris: safeParseJson(row.post_logout_redirect_uris, []),
-    backchannel_logout_uri:
-      (row as { backchannel_logout_uri?: string | null })
-        .backchannel_logout_uri ?? null,
+    post_logout_redirect_uris: sanitizeUrlList(
+      safeParseJson(row.post_logout_redirect_uris, []),
+    ),
+    backchannel_logout_uri: (row as { backchannel_logout_uri?: string | null })
+      .backchannel_logout_uri
+      ? sanitizeAuditUrl(
+          (row as { backchannel_logout_uri?: string | null })
+            .backchannel_logout_uri!,
+        )
+      : null,
     token_endpoint_auth_method: row.token_endpoint_auth_method ?? null,
     jwks: summarizeJwks(row.jwks),
-    jwks_uri: row.jwks_uri ?? null,
+    jwks_uri: row.jwks_uri ? sanitizeAuditUrl(row.jwks_uri) : null,
   };
   const afterAppSnapshot = {
     name: updated.name,
     description: updated.description,
-    icon_url: updated.icon_url,
-    website_url: updated.website_url,
-    redirect_uris: parseRedirectUris(updated.redirect_uris),
+    icon_url: updated.icon_url ? sanitizeAuditUrl(updated.icon_url) : null,
+    website_url: updated.website_url
+      ? sanitizeAuditUrl(updated.website_url)
+      : null,
+    redirect_uris: sanitizeRedirectList(updated.redirect_uris),
     allowed_scopes: safeParseJson(updated.allowed_scopes, []),
     optional_scopes: safeParseJson(updated.optional_scopes, []),
     oidc_fields: safeParseJson(updated.oidc_fields, []),
@@ -729,14 +753,15 @@ app.patch("/:id", async (c) => {
     allow_self_manage_exported_permissions:
       updated.allow_self_manage_exported_permissions === 1,
     access_whitelist_enabled: updated.access_whitelist_enabled === 1,
-    post_logout_redirect_uris: safeParseJson(
-      updated.post_logout_redirect_uris,
-      [],
+    post_logout_redirect_uris: sanitizeUrlList(
+      safeParseJson(updated.post_logout_redirect_uris, []),
     ),
-    backchannel_logout_uri: updated.backchannel_logout_uri,
+    backchannel_logout_uri: updated.backchannel_logout_uri
+      ? sanitizeAuditUrl(updated.backchannel_logout_uri)
+      : null,
     token_endpoint_auth_method: updated.token_endpoint_auth_method,
     jwks: summarizeJwks(updated.jwks),
-    jwks_uri: updated.jwks_uri,
+    jwks_uri: updated.jwks_uri ? sanitizeAuditUrl(updated.jwks_uri) : null,
   };
   const appDiff = diffFields(
     beforeAppSnapshot,
@@ -844,51 +869,53 @@ app.delete("/:id", async (c) => {
     c.env.DB.prepare("DELETE FROM oauth_apps WHERE id = ?").bind(id),
   ]);
 
-  // The deleted app's icon URL is no longer referenced anywhere — sweep
-  // the proxy mapping in the background so the URL stops being servable.
-  if (row.icon_url) {
+  if ((batchResults[5]?.meta.changes ?? 0) > 0) {
+    // The deleted app's icon URL is no longer referenced anywhere — sweep
+    // the proxy mapping in the background so the URL stops being servable.
+    if (row.icon_url) {
+      c.executionCtx.waitUntil(
+        sweepOrphanedImageProxyMappings(c.env.DB).catch(() => {}),
+      );
+    }
+
+    auditAppLifecycle(
+      c,
+      "app.delete",
+      {
+        id,
+        name: row.name,
+        owner_id: row.owner_id,
+        team_id: row.team_id,
+      },
+      {
+        metadata: {
+          name: row.name,
+          client_id: row.client_id,
+          team_id: row.team_id,
+          owner_id: row.owner_id,
+          is_public: row.is_public === 1,
+          is_official: row.is_official === 1,
+          is_first_party: row.is_first_party === 1,
+          tokens_revoked: batchResults[0]?.meta.changes ?? 0,
+          codes_revoked: batchResults[1]?.meta.changes ?? 0,
+          consents_revoked: batchResults[4]?.meta.changes ?? 0,
+        },
+      },
+    );
     c.executionCtx.waitUntil(
-      sweepOrphanedImageProxyMappings(c.env.DB).catch(() => {}),
+      deliverUserEmailNotifications(
+        c.env,
+        user.id,
+        "app.deleted",
+        {
+          app_id: id,
+          name: row.name,
+          ...notificationActorMetaFromHeaders(c.req.raw.headers),
+        },
+        c.env.APP_URL,
+      ).catch(() => {}),
     );
   }
-
-  auditAppLifecycle(
-    c,
-    "app.delete",
-    {
-      id,
-      name: row.name,
-      owner_id: row.owner_id,
-      team_id: row.team_id,
-    },
-    {
-      metadata: {
-        name: row.name,
-        client_id: row.client_id,
-        team_id: row.team_id,
-        owner_id: row.owner_id,
-        is_public: row.is_public === 1,
-        is_official: row.is_official === 1,
-        is_first_party: row.is_first_party === 1,
-        tokens_revoked: batchResults[0]?.meta.changes ?? 0,
-        codes_revoked: batchResults[1]?.meta.changes ?? 0,
-        consents_revoked: batchResults[4]?.meta.changes ?? 0,
-      },
-    },
-  );
-  c.executionCtx.waitUntil(
-    deliverUserEmailNotifications(
-      c.env,
-      user.id,
-      "app.deleted",
-      {
-        app_id: id,
-        name: row.name,
-        ...notificationActorMetaFromHeaders(c.req.raw.headers),
-      },
-      c.env.APP_URL,
-    ).catch(() => {}),
-  );
   return c.json({ ok: true });
 });
 
@@ -2138,23 +2165,25 @@ app.put("/:id/saml", async (c) => {
     throw err;
   }
 
+  const safeAcsList = (urls: string[]) =>
+    urls.map((u) => sanitizeAuditUrl(u) ?? u);
   const spDiff = priorSp
     ? diffFields(
         {
           entity_id: priorSp.entity_id,
-          acs_urls: parseAcsUrls(priorSp),
+          acs_urls: safeAcsList(parseAcsUrls(priorSp)),
           name_id_format: priorSp.name_id_format,
           sign: priorSp.sign,
-          slo_url: priorSp.slo_url,
+          slo_url: priorSp.slo_url ? sanitizeAuditUrl(priorSp.slo_url) : null,
           slo_binding: priorSp.slo_binding,
           has_signing_cert: !!priorSp.signing_cert,
         },
         {
           entity_id: s.entity_id,
-          acs_urls: s.acs_urls,
+          acs_urls: safeAcsList(s.acs_urls),
           name_id_format: s.name_id_format,
           sign: s.sign,
-          slo_url: s.slo_url,
+          slo_url: s.slo_url ? sanitizeAuditUrl(s.slo_url) : null,
           slo_binding: s.slo_binding,
           has_signing_cert: !!s.signing_cert,
         },
@@ -2184,10 +2213,10 @@ app.put("/:id/saml", async (c) => {
         client_id: row.client_id,
         created: !priorSp,
         entity_id: s.entity_id,
-        acs_urls: s.acs_urls,
+        acs_urls: safeAcsList(s.acs_urls),
         name_id_format: s.name_id_format,
         sign: s.sign,
-        slo_url: s.slo_url,
+        slo_url: s.slo_url ? sanitizeAuditUrl(s.slo_url) : null,
         slo_binding: s.slo_binding,
         has_signing_cert: !!s.signing_cert,
         ...(spDiff ? { fields: spDiff.fields, changes: spDiff.changes } : {}),
@@ -2224,8 +2253,10 @@ app.delete("/:id/saml", async (c) => {
         name: row.name,
         client_id: row.client_id,
         entity_id: priorSp?.entity_id ?? null,
-        acs_urls: priorSp ? parseAcsUrls(priorSp) : [],
-        slo_url: priorSp?.slo_url ?? null,
+        acs_urls: priorSp
+          ? parseAcsUrls(priorSp).map((u) => sanitizeAuditUrl(u) ?? u)
+          : [],
+        slo_url: priorSp?.slo_url ? sanitizeAuditUrl(priorSp.slo_url) : null,
       },
     },
   );

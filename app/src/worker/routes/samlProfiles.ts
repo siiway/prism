@@ -59,9 +59,11 @@ async function sharedLimit(c: Context<AppEnv>, userId: string) {
 async function readName(
   c: Context<AppEnv>,
 ): Promise<{ name: string } | { error: Response }> {
-  const body = await c.req
-    .json<{ name?: unknown }>()
-    .catch(() => ({}) as { name?: unknown });
+  const rawBody = await c.req.json().catch(() => null);
+  const body =
+    rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+      ? (rawBody as { name?: unknown })
+      : ({} as { name?: unknown });
   const name = typeof body.name === "string" ? body.name.trim() : "";
   if (!name)
     return {

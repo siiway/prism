@@ -219,18 +219,22 @@ app.delete(":id/domains/:domainId", async (c) => {
   const row = await loadTeamDomain(c, true);
   if (row instanceof Response) return row;
 
-  await c.env.DB.prepare("DELETE FROM domains WHERE id = ?").bind(row.id).run();
-  auditTeam(c, id, "domain.delete", {
-    resourceType: "domain",
-    resourceId: row.id,
-    resourceName: row.domain,
-    metadata: {
-      domain: row.domain,
-      was_verified: row.verified === 1,
-      verification_method: row.verification_method ?? null,
-      created_by: row.created_by ?? null,
-    },
-  });
+  const del = await c.env.DB.prepare("DELETE FROM domains WHERE id = ?")
+    .bind(row.id)
+    .run();
+  if ((del.meta.changes ?? 0) > 0) {
+    auditTeam(c, id, "domain.delete", {
+      resourceType: "domain",
+      resourceId: row.id,
+      resourceName: row.domain,
+      metadata: {
+        domain: row.domain,
+        was_verified: row.verified === 1,
+        verification_method: row.verification_method ?? null,
+        created_by: row.created_by ?? null,
+      },
+    });
+  }
   return c.json({ ok: true });
 });
 

@@ -410,6 +410,28 @@ describe("audit query filtering, sorting, paging, and export auditing", () => {
     };
     expect(oracleData.events.map((e) => e.id)).not.toContain("e_badjson");
 
+    // Valid-JSON legacy metadata with IP keys must not be oracle-probed either
+    insertEvent({
+      id: "e_legacy_meta_ip",
+      scope: "user",
+      scope_id: "u1",
+      action: "user.logout",
+      actor_id: "u1",
+      actor_name: "alice",
+      ip: "203.0.*",
+      metadata: { ip: "203.0.113.7", ip_address: "203.0.113.7" },
+      created_at: 40,
+    });
+    for (const probe of ['"ip":"203.0.113.7', "0.113", "113.7"]) {
+      const pRes = await req(
+        `/api/audit/me/events?q=${encodeURIComponent(probe)}`,
+        { cookie: userCookie },
+      );
+      expect(pRes.status).toBe(200);
+      const pData = (await pRes.json()) as { events: Array<{ id: string }> };
+      expect(pData.events.map((e) => e.id)).not.toContain("e_legacy_meta_ip");
+    }
+
     // Multi-value IN filter uses json_each (single bind per column)
     const inParam = encodeURIComponent(
       JSON.stringify([
@@ -817,5 +839,114 @@ describe("audit webhook test endpoint, diffing, and enriched payloads", () => {
     expect(csvText).toContain("'=cmd|' /C calc'!A0");
     expect(csvText).toContain("'+1-2");
     expect(csvText).toContain("'-1+1");
+
+    // 13. Non-string webhook name and non-object headers return 400 (never 500)
+    const numNameCreate = await req("/api/audit/platform/webhooks", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        name: 123,
+        kind: "discord",
+        config: { webhook_url: "https://discord.com/api/webhooks/1/secret" },
+      }),
+    });
+    expect(numNameCreate.status).toBe(400);
+
+    const nullNamePatch = await req(
+      `/api/audit/platform/webhooks/${discordHook.id}`,
+      {
+        method: "PATCH",
+        cookie: adminCookie,
+        body: JSON.stringify({ name: null }),
+      },
+    );
+    expect(nullNamePatch.status).toBe(400);
+
+    const badHeadersCreate = await req("/api/audit/platform/webhooks", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        name: "Bad Headers",
+        kind: "general",
+        config: {
+          url: "https://siem.example.com/ingest",
+          method: "POST",
+          headers: ["not-an-object"],
+        },
+      }),
+    });
+    expect(badHeadersCreate.status).toBe(400);
+
+    // 14. Prototype keys in placeholders stay literal and cross-scope webhook test omits session_id
+    sent.length = 0;
+    const createProto = await req("/api/audit/platform/webhooks", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        name: "Proto Check",
+        kind: "general",
+        is_active: false,
+        events: ["*"],
+        config: {
+          url: "https://siem.example.com/ingest",
+          method: "POST",
+          body: "c={constructor}|t={toString}|m={metadata}",
+        },
+      }),
+    });
+    expect(createProto.status).toBe(201);
+    const { webhook: protoHook } = (await createProto.json()) as {
+      webhook: { id: string };
+    };
+
+    sqlite
+      .prepare(
+        `INSERT INTO teams (id, name, created_at, updated_at) VALUES ('t_wh_priv', 'WH Team', 1000, 1000)`,
+      )
+      .run();
+    const createTeamHook = await req("/api/audit/team/t_wh_priv/webhooks", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        name: "Team Hook",
+        kind: "general",
+        is_active: false,
+        events: ["*"],
+        config: {
+          url: "https://siem.example.com/ingest",
+          method: "POST",
+          body: "c={constructor}|t={toString}|m={metadata}",
+        },
+      }),
+    });
+    expect(createTeamHook.status).toBe(201);
+    const { webhook: teamHook } = (await createTeamHook.json()) as {
+      webhook: { id: string };
+    };
+
+    const testTeamHook = await req(
+      `/api/audit/team/t_wh_priv/webhooks/${teamHook.id}/test`,
+      { method: "POST", cookie: adminCookie },
+    );
+    expect(testTeamHook.status).toBe(200);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.body).toContain("c={constructor}|t={toString}|m=");
+    expect(sent[0]!.body).not.toContain("sess-admin1");
+    expect(sent[0]!.body).not.toContain("native code");
+
+    // 15. audit.export clamps IP-shaped filters.q before storing metadata
+    const ipExport = await req("/api/audit/platform/export?q=203.0.113.7", {
+      cookie: adminCookie,
+    });
+    expect(ipExport.status).toBe(200);
+    await Bun.sleep(25);
+    const ipExpRow = sqlite
+      .query(
+        "SELECT metadata FROM audit_events WHERE action = 'audit.export' ORDER BY rowid DESC LIMIT 1",
+      )
+      .get() as { metadata: string };
+    expect(ipExpRow.metadata).not.toContain("203.0.113.7");
+    expect(JSON.parse(ipExpRow.metadata).filters.q).toBe("203.0.*");
+    void protoHook;
   });
 });

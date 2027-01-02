@@ -540,7 +540,7 @@ adminRoutes.patch("/:id", async (c) => {
     };
   }
   const wasPublished = existing.is_published === 1;
-  const nowPublished = body.is_published ?? wasPublished;
+  const nowPublished = updated ? updated.is_published === 1 : wasPublished;
   const noticeAction =
     !wasPublished && nowPublished
       ? "admin.notice.publish"

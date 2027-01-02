@@ -20,6 +20,7 @@ import {
   dedupeAuditTargets,
   diffFields,
   recordAudit,
+  safeJsonParse,
   targetGetsPrivateAuth,
   testAuditWebhook,
 } from "../lib/audit";
@@ -35,7 +36,7 @@ import {
   parseAuditFilters,
   type AuditFilter,
 } from "../lib/auditFilters";
-import { redactIp, redactMetadataJson } from "../../shared/ip";
+import { ipFilterPrefix, redactIp, redactMetadataJson } from "../../shared/ip";
 import type { Variables } from "../types";
 import type { CodedError } from "../lib/apiError";
 
@@ -382,6 +383,14 @@ function validateConfig(
         error: "field_one_of",
         params: { field: "method", values: "GET, POST" },
       };
+    if (
+      config.headers !== undefined &&
+      (config.headers === null ||
+        typeof config.headers !== "object" ||
+        Array.isArray(config.headers))
+    ) {
+      return { error: "field_invalid", params: { field: "headers" } };
+    }
     return null;
   }
   return { error: "field_invalid", params: { field: "kind" } };
@@ -405,7 +414,7 @@ function publicWebhook(row: AuditWebhookRow, config: Record<string, unknown>) {
     name: row.name,
     kind: row.kind,
     config: maskConfig(row.kind, config),
-    events: JSON.parse(row.events) as string[],
+    events: safeJsonParse<string[]>(row.events, ["*"]),
     is_active: row.is_active === 1,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -567,7 +576,7 @@ async function createWebhook(
   const kind = String(body.kind ?? "");
   if (!WEBHOOK_KINDS.has(kind))
     return { error: "field_invalid", params: { field: "kind" }, status: 400 };
-  if (!body.name?.trim())
+  if (typeof body.name !== "string" || !body.name.trim())
     return { error: "field_required", params: { field: "name" }, status: 400 };
   if (
     body.config !== undefined &&
@@ -671,7 +680,10 @@ async function updateWebhook(
 
   const now = Math.floor(Date.now() / 1000);
   const encrypted = await encryptSecret(env, JSON.stringify(config));
-  if (body.name !== undefined && !body.name.trim())
+  if (
+    body.name !== undefined &&
+    (typeof body.name !== "string" || !body.name.trim())
+  )
     return { error: "field_required", params: { field: "name" }, status: 400 };
   const name = body.name !== undefined ? body.name.trim() : row.name;
 
@@ -829,7 +841,9 @@ async function runTestWebhook(
       userAgent: meta.userAgent,
       geo: meta.geo,
       metadata: {
-        ...auditAuthContext(c),
+        ...auditAuthContext(c, {
+          includePrivate: targetGetsPrivateAuth({ scope, scopeId }, actor.id),
+        }),
         name: row.name,
         kind: row.kind,
         is_active: row.is_active === 1,
@@ -942,7 +956,11 @@ function registerScope(
     if (filters.resource) activeFilters.resource = filters.resource;
     if (filters.authVia) activeFilters.auth_via = filters.authVia;
     if (filters.siteAdmin) activeFilters.site_admin = true;
-    if (filters.q) activeFilters.q = filters.q;
+    if (filters.q) {
+      const qPrefix = ipFilterPrefix(filters.q);
+      activeFilters.q =
+        qPrefix && qPrefix !== filters.q.trim() ? `${qPrefix}*` : filters.q;
+    }
     if (filters.conditions.length > 0)
       activeFilters.filters_count = filters.conditions.length;
     if (filters.ascending) activeFilters.sort = "asc";

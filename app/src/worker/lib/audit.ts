@@ -745,7 +745,7 @@ function auditPlaceholders(event: DeliveredEvent): Record<string, string> {
 
 function interpolate(template: string, values: Record<string, string>): string {
   return template.replace(/\{(\w+)\}/g, (m, key: string) =>
-    key in values ? values[key] : m,
+    Object.hasOwn(values, key) ? values[key]! : m,
   );
 }
 
@@ -918,7 +918,12 @@ async function deliverGeneral(
     return { success: false, status: null, body: "invalid url" };
   const method = String(config.method ?? "POST").toUpperCase();
   const headers: Record<string, string> = {};
-  const rawHeaders = (config.headers ?? {}) as Record<string, unknown>;
+  const rawHeaders =
+    config.headers &&
+    typeof config.headers === "object" &&
+    !Array.isArray(config.headers)
+      ? (config.headers as Record<string, unknown>)
+      : {};
   for (const [k, v] of Object.entries(rawHeaders)) {
     if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(k)) continue;
     headers[k] = interpolate(String(v), values).replace(/[\r\n]+/g, " ");

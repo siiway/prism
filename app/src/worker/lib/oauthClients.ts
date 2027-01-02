@@ -95,9 +95,11 @@ export async function readOAuthBody(c: Context<AppEnv>): Promise<{
 }> {
   const ct = c.req.header("Content-Type") ?? "";
   if (ct.includes("application/json")) {
-    const json = await c.req
-      .json<Record<string, unknown>>()
-      .catch(() => ({}) as Record<string, unknown>);
+    const raw = await c.req.json().catch(() => null);
+    const json =
+      raw && typeof raw === "object" && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)
+        : {};
     const params: Record<string, string> = {};
     for (const [k, v] of Object.entries(json))
       if (typeof v === "string") params[k] = v;
