@@ -19,7 +19,7 @@ import {
   LockClosedRegular,
 } from "@fluentui/react-icons";
 import { startAuthentication } from "@simplewebauthn/browser";
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -92,6 +92,7 @@ export function Verify2FA() {
   });
 
   const [loading, setLoading] = useState(false);
+  const inFlight = useRef(false);
   const [totpCode, setTotpCode] = useState("");
   const [twoFaMode, setTwoFaMode] = useState<"totp" | "passkey">("totp");
   const [passkeyVerifyToken, setPasskeyVerifyToken] = useState("");
@@ -139,8 +140,9 @@ export function Verify2FA() {
       : totpCode.trim().length > 0);
 
   const handleDecision = async (decision: "approve" | "deny") => {
-    if (!data) return;
+    if (!data || loading || inFlight.current) return;
     setErrorMsg(null);
+    inFlight.current = true;
     setLoading(true);
     try {
       // Forward the whole captcha solution — `provider` names the widget that
@@ -211,9 +213,19 @@ export function Verify2FA() {
         setLoading(false);
       }
     } finally {
-      setLoading(false);
+      inFlight.current = false;
     }
   };
+
+  // If the user navigates back and the browser restores this page from
+  // bfcache, don't leave the action buttons permanently disabled.
+  useEffect(() => {
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted && !inFlight.current) setLoading(false);
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
 
   const handlePasskeyVerify = async () => {
     setErrorMsg(null);

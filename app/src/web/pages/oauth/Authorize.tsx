@@ -113,6 +113,7 @@ export function Authorize() {
   }, [error, navigate]);
 
   const [loading, setLoading] = useState(false);
+  const inFlight = useRef(false);
   const autoApproved = useRef(false);
 
   const [selectedTeamId, setSelectedTeamId] = useState<string>("");
@@ -146,8 +147,9 @@ export function Authorize() {
     action: "approve" | "deny",
     mode: "once" | "always" = "once",
   ) => {
-    if (!data) return;
+    if (!data || loading || inFlight.current) return;
     setTeamScopeError(null);
+    inFlight.current = true;
     setLoading(true);
     try {
       const approvedScopes = data.scopes.filter((s) => !declinedScopes.has(s));
@@ -217,9 +219,19 @@ export function Authorize() {
         window.location.href = url.toString();
       }
     } finally {
-      setLoading(false);
+      inFlight.current = false;
     }
   };
+
+  // If the user navigates back and the browser restores this page from
+  // bfcache, don't leave the action buttons permanently disabled.
+  useEffect(() => {
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted && !inFlight.current) setLoading(false);
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
 
   // A "reauth_done" marker on the URL means the user just re-authenticated for
   // this request (we set it on the return from /login), so a prompt=login /
