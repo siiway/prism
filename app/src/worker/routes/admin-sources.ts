@@ -7,7 +7,7 @@ import { configBag, getConfig } from "../lib/config";
 import { encryptSecret } from "../lib/secretCrypto";
 import { readPage, likePattern } from "../lib/pagination";
 import { randomId } from "../lib/crypto";
-import { auditAdmin, diffFields } from "../lib/audit";
+import { auditAdmin, diffFields, sanitizeAuditUrl } from "../lib/audit";
 import type { OAuthSourceRow, Variables } from "../types";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
@@ -313,10 +313,12 @@ app.post("/oauth-sources", async (c) => {
       name: body.name,
       trusted: body.trusted !== false,
       enabled: true,
-      auth_url: body.auth_url ?? null,
-      token_url: body.token_url ?? null,
-      userinfo_url: body.userinfo_url ?? null,
-      issuer_url: body.issuer_url ?? null,
+      auth_url: body.auth_url ? sanitizeAuditUrl(body.auth_url) : null,
+      token_url: body.token_url ? sanitizeAuditUrl(body.token_url) : null,
+      userinfo_url: body.userinfo_url
+        ? sanitizeAuditUrl(body.userinfo_url)
+        : null,
+      issuer_url: body.issuer_url ? sanitizeAuditUrl(body.issuer_url) : null,
       scopes: body.scopes ?? null,
     },
     body.slug,
@@ -450,10 +452,25 @@ app.patch("/oauth-sources/:id", async (c) => {
     "icon_only",
     "trusted",
   ] as const;
+  const sanitizeSourceSnap = (row: Record<string, unknown>) => {
+    const out = { ...row };
+    for (const k of [
+      "auth_url",
+      "token_url",
+      "userinfo_url",
+      "issuer_url",
+      "icon_url",
+    ]) {
+      if (typeof out[k] === "string") {
+        out[k] = sanitizeAuditUrl(out[k] as string);
+      }
+    }
+    return out;
+  };
   const diff = updated
     ? diffFields(
-        existing as unknown as Record<string, unknown>,
-        updated as unknown as Record<string, unknown>,
+        sanitizeSourceSnap(existing as unknown as Record<string, unknown>),
+        sanitizeSourceSnap(updated as unknown as Record<string, unknown>),
         keys,
       )
     : {

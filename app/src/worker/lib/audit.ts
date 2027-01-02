@@ -868,9 +868,9 @@ async function deliverTelegram(
   event: DeliveredEvent,
   siteName: string,
 ): Promise<DeliveryOutcome> {
-  const token = String(config.bot_token ?? "");
-  const chatId = String(config.chat_id ?? "");
-  const threadId = config.thread_id ? String(config.thread_id) : "";
+  const token = String(config.bot_token ?? "").trim();
+  const chatId = String(config.chat_id ?? "").trim();
+  const threadId = config.thread_id ? String(config.thread_id).trim() : "";
   if (!token || !chatId)
     return { success: false, status: null, body: "missing bot_token/chat_id" };
   if (!/^\d+:[A-Za-z0-9_-]+$/.test(token))

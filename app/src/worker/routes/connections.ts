@@ -1751,7 +1751,7 @@ app.post("/complete", async (c) => {
     if (!user) return c.json({ error: "user_create_failed" }, 500);
 
     const regMeta = auditRequestMeta(c);
-    const regDetails = {
+    const commonRegDetails = {
       method: "social",
       username: user.username,
       email: trustedEmail ?? null,
@@ -1764,15 +1764,6 @@ app.post("/complete", async (c) => {
       provider_user_id: state.providerUserId,
       trusted: completeSource?.trusted ?? false,
       invite_only: completeCfg.invite_only,
-      invite: usedInvite
-        ? {
-            id: usedInvite.id,
-            email: usedInvite.email,
-            note: usedInvite.note,
-            use_count: usedInvite.use_count + 1,
-            max_uses: usedInvite.max_uses,
-          }
-        : null,
     };
     const regBase = {
       action: "user.register",
@@ -1784,12 +1775,33 @@ app.post("/complete", async (c) => {
       ip: regMeta.ip ?? getIp(c),
       userAgent: regMeta.userAgent,
       geo: regMeta.geo,
-      metadata: regDetails,
     };
     c.executionCtx.waitUntil(
       recordAudit(c.env, c.executionCtx, [
-        { scope: "user", scopeId: user.id, ...regBase },
-        { scope: "platform", scopeId: null, ...regBase },
+        {
+          scope: "user",
+          scopeId: user.id,
+          ...regBase,
+          // Keep internal invite note, ID, and usage counts off the user's own log.
+          metadata: { ...commonRegDetails, used_invite: !!usedInvite },
+        },
+        {
+          scope: "platform",
+          scopeId: null,
+          ...regBase,
+          metadata: {
+            ...commonRegDetails,
+            invite: usedInvite
+              ? {
+                  id: usedInvite.id,
+                  email: usedInvite.email,
+                  note: usedInvite.note,
+                  use_count: usedInvite.use_count + 1,
+                  max_uses: usedInvite.max_uses,
+                }
+              : null,
+          },
+        },
         {
           scope: "user",
           scopeId: user.id,

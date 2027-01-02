@@ -220,6 +220,23 @@ describe("auditFilters unit tests", () => {
     expect(res.args[res.args.length - 2]).toBe("%203.0.%");
     expect(res.args[res.args.length - 1]).toBe("203.0.%");
     expect(res.args[res.args.length - 2]).not.toContain("113.7");
+
+    const v6 = auditSearchClause("2001:db8:abcd::1");
+    expect(v6.args[v6.args.length - 2]).toBe("%2001:db8:%");
+    expect(v6.args[v6.args.length - 1]).toBe("2001:db8:%");
+
+    // Non-IP strings with dots or colons must NOT be falsely clamped or append an ip LIKE clause
+    for (const nonIp of [
+      "app.example.com",
+      "user.profile.update",
+      "alice@mail.example.com",
+      "https://example.com:8443/cb",
+      "urn:oasis:names",
+    ]) {
+      const nonIpRes = auditSearchClause(nonIp);
+      expect(nonIpRes.args).toHaveLength(8);
+      expect(nonIpRes.args[nonIpRes.args.length - 1]).toBe(`%${nonIp}%`);
+    }
   });
 
   test("escapes LIKE metacharacters while translating * and ? globs", () => {
@@ -947,6 +964,51 @@ describe("audit webhook test endpoint, diffing, and enriched payloads", () => {
       .get() as { metadata: string };
     expect(ipExpRow.metadata).not.toContain("203.0.113.7");
     expect(JSON.parse(ipExpRow.metadata).filters.q).toBe("203.0.*");
+
+    // 16. audit.export preserves non-IP filters.q verbatim
+    const nonIpExport = await req(
+      "/api/audit/platform/export?q=user.profile.update",
+      { cookie: adminCookie },
+    );
+    expect(nonIpExport.status).toBe(200);
+    await Bun.sleep(25);
+    const nonIpExpRow = sqlite
+      .query(
+        "SELECT metadata FROM audit_events WHERE action = 'audit.export' ORDER BY rowid DESC LIMIT 1",
+      )
+      .get() as { metadata: string };
+    expect(JSON.parse(nonIpExpRow.metadata).filters.q).toBe(
+      "user.profile.update",
+    );
+
+    // 17. Telegram webhook trims padded bot_token/chat_id on save so deliveries succeed
+    sent.length = 0;
+    const createTgPadded = await req("/api/audit/platform/webhooks", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        name: "TG Padded",
+        kind: "telegram",
+        is_active: false,
+        events: ["*"],
+        config: {
+          bot_token: "  123456:valid_padded_tok  ",
+          chat_id: "  -100999  ",
+        },
+      }),
+    });
+    expect(createTgPadded.status).toBe(201);
+    const { webhook: paddedTg } = (await createTgPadded.json()) as {
+      webhook: { id: string };
+    };
+    const testTgPadded = await req(
+      `/api/audit/platform/webhooks/${paddedTg.id}/test`,
+      { method: "POST", cookie: adminCookie },
+    );
+    expect(testTgPadded.status).toBe(200);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.url).toContain("bot123456:valid_padded_tok/");
+    expect(JSON.parse(sent[0]!.body).chat_id).toBe("-100999");
     void protoHook;
   });
 });

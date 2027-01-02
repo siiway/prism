@@ -713,9 +713,17 @@ app.patch("/me/teams/:id", async (c) => {
     }>();
 
   if (beforeTeam && team) {
+    const sanitizeAvatarSnap = (row: {
+      name: string;
+      description: string | null;
+      avatar_url: string | null;
+    }) => ({
+      ...row,
+      avatar_url: row.avatar_url ? sanitizeAuditUrl(row.avatar_url) : null,
+    });
     const diff = diffFields(
-      beforeTeam as unknown as Record<string, unknown>,
-      team as unknown as Record<string, unknown>,
+      sanitizeAvatarSnap(beforeTeam),
+      sanitizeAvatarSnap(team),
       ["name", "description", "avatar_url"],
     );
     auditOAuthMe(
@@ -979,9 +987,16 @@ app.patch("/me/profile", async (c) => {
     }>();
 
   if (beforeProfile && user) {
+    const sanitizeProfileSnap = (row: {
+      display_name: string;
+      avatar_url: string | null;
+    }) => ({
+      ...row,
+      avatar_url: row.avatar_url ? sanitizeAuditUrl(row.avatar_url) : null,
+    });
     const diff = diffFields(
-      beforeProfile as unknown as Record<string, unknown>,
-      user as unknown as Record<string, unknown>,
+      sanitizeProfileSnap(beforeProfile),
+      sanitizeProfileSnap(user),
       ["display_name", "avatar_url"],
     );
     auditOAuthMe(
@@ -1789,9 +1804,17 @@ app.patch("/me/team/:teamId/info", async (c) => {
     }>();
 
   if (beforeTeam && team) {
+    const sanitizeTeamInfoSnap = (row: {
+      name: string;
+      description: string | null;
+      avatar_url: string | null;
+    }) => ({
+      ...row,
+      avatar_url: row.avatar_url ? sanitizeAuditUrl(row.avatar_url) : null,
+    });
     const diff = diffFields(
-      beforeTeam as unknown as Record<string, unknown>,
-      team as unknown as Record<string, unknown>,
+      sanitizeTeamInfoSnap(beforeTeam),
+      sanitizeTeamInfoSnap(team),
       ["name", "description", "avatar_url"],
     );
     auditOAuthMe(

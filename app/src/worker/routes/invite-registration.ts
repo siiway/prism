@@ -442,6 +442,18 @@ app.post("/auth/register-with-invite", async (c) => {
     exemptions,
     captcha: captcha.audit,
   };
+  const userInviteRegMeta = {
+    method: "team_invite",
+    username: normalizedUsername,
+    email: collectsEmail ? email : null,
+    synthetic_email: !collectsEmail,
+    display_name: displayName.name ?? body.username,
+    team_id: team.id,
+    team_name: team.name,
+    invite_role: invite.role,
+    pending: true,
+    captcha: captcha.audit,
+  };
   const inviteRegMeta = {
     ...inviteRegBaseMeta,
     email: collectsEmail ? email : null,
@@ -463,7 +475,7 @@ app.post("/auth/register-with-invite", async (c) => {
         scopeId: userId,
         action: "user.register",
         ...regEntryBase,
-        metadata: inviteRegMeta,
+        metadata: userInviteRegMeta,
       },
       {
         scope: "platform",

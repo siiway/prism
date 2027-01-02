@@ -36,7 +36,7 @@ import {
   parseAuditFilters,
   type AuditFilter,
 } from "../lib/auditFilters";
-import { ipFilterPrefix, redactIp, redactMetadataJson } from "../../shared/ip";
+import { ipQueryPrefix, redactIp, redactMetadataJson } from "../../shared/ip";
 import type { Variables } from "../types";
 import type { CodedError } from "../lib/apiError";
 
@@ -348,6 +348,41 @@ function mergeConfig(
 }
 
 /** Validate a webhook config for a kind. Returns an error string or null. */
+function normalizeConfig(
+  kind: string,
+  config: Record<string, unknown>,
+): Record<string, unknown> {
+  if (kind === "discord") {
+    return typeof config.webhook_url === "string"
+      ? { ...config, webhook_url: config.webhook_url.trim() }
+      : config;
+  }
+  if (kind === "telegram") {
+    return {
+      ...config,
+      ...(typeof config.bot_token === "string"
+        ? { bot_token: config.bot_token.trim() }
+        : {}),
+      ...(typeof config.chat_id === "string"
+        ? { chat_id: config.chat_id.trim() }
+        : {}),
+      ...(typeof config.thread_id === "string"
+        ? { thread_id: config.thread_id.trim() }
+        : {}),
+    };
+  }
+  if (kind === "general") {
+    return {
+      ...config,
+      ...(typeof config.url === "string" ? { url: config.url.trim() } : {}),
+      ...(typeof config.method === "string"
+        ? { method: config.method.trim().toUpperCase() }
+        : {}),
+    };
+  }
+  return config;
+}
+
 function validateConfig(
   kind: string,
   config: Record<string, unknown>,
@@ -586,7 +621,7 @@ async function createWebhook(
   ) {
     return { error: "invalid_request", status: 400 };
   }
-  const config = body.config ?? {};
+  const config = normalizeConfig(kind, body.config ?? {});
   const err = validateConfig(kind, config);
   if (err) return { ...err, status: 400 };
 
@@ -665,9 +700,10 @@ async function updateWebhook(
   }
   const kind = row.kind;
   const priorConfig = await decryptConfig(env, row);
-  const config = body.config
-    ? mergeConfig(kind, body.config, priorConfig)
-    : priorConfig;
+  const config = normalizeConfig(
+    kind,
+    body.config ? mergeConfig(kind, body.config, priorConfig) : priorConfig,
+  );
   const err = validateConfig(kind, config);
   if (err) return { ...err, status: 400 };
 
@@ -957,7 +993,7 @@ function registerScope(
     if (filters.authVia) activeFilters.auth_via = filters.authVia;
     if (filters.siteAdmin) activeFilters.site_admin = true;
     if (filters.q) {
-      const qPrefix = ipFilterPrefix(filters.q);
+      const qPrefix = ipQueryPrefix(filters.q);
       activeFilters.q =
         qPrefix && qPrefix !== filters.q.trim() ? `${qPrefix}*` : filters.q;
     }

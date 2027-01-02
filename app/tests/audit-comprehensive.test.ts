@@ -485,9 +485,12 @@ describe("registration and captcha audit logging", () => {
     await waitAudit();
 
     const regRows = queryAudit("user.register");
-    expect(regRows).toHaveLength(2);
-    const meta = JSON.parse(regRows[0].metadata);
-    expect(meta.captcha).toMatchObject({
+    expect(regRows.map((r) => r.scope).sort()).toEqual(["platform", "user"]);
+    const userReg = regRows.find((r) => r.scope === "user")!;
+    const platReg = regRows.find((r) => r.scope === "platform")!;
+    const userMeta = JSON.parse(userReg.metadata);
+    const platMeta = JSON.parse(platReg.metadata);
+    expect(platMeta.captcha).toMatchObject({
       enabled: true,
       provider: "geetest",
       passed: true,
@@ -496,16 +499,23 @@ describe("registration and captcha audit logging", () => {
       fail_open: true,
       failed_open: false,
     });
-    expect(meta.invite).toMatchObject({
+    expect(platMeta.invite).toMatchObject({
       id: "inv-1",
       email: "gt@example.com",
       note: "VIP batch",
       max_uses: 5,
       use_count: 1,
     });
+    // Internal invite note, ID, and usage counts stay off the registrant's own log
+    expect(userMeta.used_invite).toBe(true);
+    expect(userMeta.invite).toBeUndefined();
+    expect(userReg.metadata).not.toContain("VIP batch");
+    expect(userReg.metadata).not.toContain("inv-1");
     // Raw invite token and GeeTest key must never leak into audit logs
-    expect(regRows[0].metadata).not.toContain("secret-invite-token-xyz");
-    expect(regRows[0].metadata).not.toContain("gt-secret-key");
+    expect(platReg.metadata).not.toContain("secret-invite-token-xyz");
+    expect(platReg.metadata).not.toContain("gt-secret-key");
+    expect(userReg.metadata).not.toContain("secret-invite-token-xyz");
+    expect(userReg.metadata).not.toContain("gt-secret-key");
   });
 
   test("POST /api/auth/register-with-invite logs user, platform, and team audit entries with captcha details", async () => {
@@ -560,6 +570,12 @@ describe("registration and captcha audit logging", () => {
 
     const userRegs = queryAudit("user.register");
     expect(userRegs.map((r) => r.scope).sort()).toEqual(["platform", "user"]);
+    const userScopeReg = userRegs.find((r) => r.scope === "user")!;
+    const userScopeMeta = JSON.parse(userScopeReg.metadata);
+    expect(userScopeMeta.invite_id).toBeUndefined();
+    expect(userScopeMeta.invite_uses).toBeUndefined();
+    expect(userScopeMeta.invite_max_uses).toBeUndefined();
+    expect(userScopeMeta.invite_email).toBeUndefined();
     const teamRegs = queryAudit("team.member.invite_register");
     expect(teamRegs).toHaveLength(1);
     expect(teamRegs[0].scope).toBe("team");
@@ -1218,6 +1234,12 @@ describe("teams, apps, OAuth, SAML, and admin audit logging", () => {
 
     const userRegs = queryAudit("user.register");
     expect(userRegs.map((r) => r.scope).sort()).toEqual(["platform", "user"]);
+    const userScopeReg = userRegs.find((r) => r.scope === "user")!;
+    const userScopeMeta = JSON.parse(userScopeReg.metadata);
+    expect(userScopeMeta.invite_id).toBeUndefined();
+    expect(userScopeMeta.invite_uses).toBeUndefined();
+    expect(userScopeMeta.invite_max_uses).toBeUndefined();
+    expect(userScopeMeta.invite_email).toBeUndefined();
     for (const row of userRegs) {
       expect(JSON.parse(row.metadata).email).toBe(
         "private-registrant@example.com",
@@ -2100,5 +2122,136 @@ describe("audit security and privacy regressions", () => {
     const revSessMeta = JSON.parse(revSess[0].metadata);
     expect(revSessMeta.session_id).toBe(adminSessionId);
     expect(revSessMeta.revoked_session_id).toBe("target_sess_r2");
+  });
+
+  test("round-3 regressions: admin single/bulk delete origin_team_id gate, device_code DB redaction, avatar URL sanitization", async () => {
+    const { cookie: adminCookie } = await seedUser({
+      id: "r3_admin",
+      username: "r3admin",
+      email: "r3admin@example.com",
+      role: "admin",
+    });
+    sqlite
+      .prepare(
+        `INSERT INTO teams (id, name, created_at, updated_at) VALUES ('t_r3_old', 'Former Team', 1000, 1000)`,
+      )
+      .run();
+
+    // Seed two converted/completed ex-members who are NOT in team_members
+    await seedUser({
+      id: "r3_ex1",
+      username: "r3ex1",
+      email: "r3ex1@example.com",
+    });
+    await seedUser({
+      id: "r3_ex2",
+      username: "r3ex2",
+      email: "r3ex2@example.com",
+    });
+    sqlite
+      .prepare(
+        `UPDATE users SET origin_team_id = 't_r3_old', origin_join_completed = 1 WHERE id IN ('r3_ex1', 'r3_ex2')`,
+      )
+      .run();
+
+    // 1. Admin single delete and bulk delete must NOT notify former origin_team_id
+    const delSingle = await req("/api/admin/users/r3_ex1", {
+      method: "DELETE",
+      cookie: adminCookie,
+    });
+    expect(delSingle.status).toBe(200);
+
+    const delBulk = await req("/api/admin/users/bulk", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({ action: "delete", user_ids: ["r3_ex2"] }),
+    });
+    expect(delBulk.status).toBe(200);
+
+    // 2. D1 console redacts oauth_device_codes.device_code
+    sqlite
+      .prepare(
+        `INSERT INTO oauth_device_codes (device_code, user_code, client_id, scopes, expires_at, created_at)
+         VALUES ('dev_code_secret_999', 'ABCD-EFGH', 'cid_dev', '["openid"]', 9999999999, 1000)`,
+      )
+      .run();
+    const delDevCode = await req(
+      "/api/admin/db/tables/oauth_device_codes/rows",
+      {
+        method: "DELETE",
+        cookie: adminCookie,
+        body: JSON.stringify({ key: { device_code: "dev_code_secret_999" } }),
+      },
+      { D1_CONSOLE: "full" },
+    );
+    expect(delDevCode.status).toBe(200);
+
+    // 3. PATCH /api/user/me and PATCH /api/admin/users/:id strip query strings from avatar_url
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (new URL(url).hostname === "cloudflare-dns.com") {
+        return new Response(
+          JSON.stringify({
+            Status: 0,
+            Answer: [{ type: 1, data: "93.184.216.34" }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(new Uint8Array([137, 80, 78, 71]), {
+        status: 200,
+        headers: { "Content-Type": "image/png" },
+      });
+    }) as unknown as typeof fetch;
+    const { cookie: uCookie } = await seedUser({
+      id: "r3_user",
+      username: "r3user",
+      email: "r3user@example.com",
+    });
+    const uPatch = await req("/api/user/me", {
+      method: "PATCH",
+      cookie: uCookie,
+      body: JSON.stringify({
+        avatar_url: "https://cdn.example.com/u.png?sig=USER_AVATAR_SECRET",
+      }),
+    });
+    expect(uPatch.status).toBe(200);
+
+    const aPatch = await req("/api/admin/users/r3_user", {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        avatar_url: "https://cdn.example.com/a.png?sig=ADMIN_AVATAR_SECRET",
+      }),
+    });
+    expect(aPatch.status).toBe(200);
+    await waitAudit();
+
+    expect(
+      queryAudit("team.member.account_deleted").filter(
+        (r) => r.scope === "team" && r.scope_id === "t_r3_old",
+      ),
+    ).toHaveLength(0);
+
+    const dbDel = queryAudit("admin.db.row.delete").filter(
+      (r) => r.resource_name === "oauth_device_codes",
+    );
+    expect(dbDel).toHaveLength(1);
+    expect(dbDel[0].metadata).not.toContain("dev_code_secret_999");
+
+    const profUpd = queryAudit("user.profile.update").filter(
+      (r) => r.actor_id === "r3_user",
+    );
+    expect(profUpd).toHaveLength(1);
+    expect(profUpd[0].metadata).not.toContain("USER_AVATAR_SECRET");
+
+    const admUpd = queryAudit("admin.user.update").filter(
+      (r) => r.resource_id === "r3_user",
+    );
+    expect(admUpd.length).toBeGreaterThanOrEqual(1);
+    for (const row of admUpd) {
+      expect(row.metadata).not.toContain("USER_AVATAR_SECRET");
+      expect(row.metadata).not.toContain("ADMIN_AVATAR_SECRET");
+    }
   });
 });

@@ -58,6 +58,7 @@ import { isUserLocked, isTeamLocked } from "../lib/lockdown";
 import { isNoIndex } from "../lib/seo";
 import {
   hasLiveRestrictedAccounts,
+  isPendingJoin,
   parseInviteRegistrationExemptions,
 } from "../lib/userCapabilities";
 
@@ -467,8 +468,18 @@ app.patch("/users/:id", async (c) => {
     username: user.username,
     email: user.email,
     display_name: user.display_name,
-    avatar_url: user.avatar_url,
+    avatar_url: user.avatar_url ? sanitizeAuditUrl(user.avatar_url) : null,
   };
+  const safeApplied =
+    "avatar_url" in applied
+      ? {
+          ...applied,
+          avatar_url:
+            typeof applied.avatar_url === "string"
+              ? sanitizeAuditUrl(applied.avatar_url)
+              : applied.avatar_url,
+        }
+      : applied;
   const previous = Object.fromEntries(
     Object.keys(applied)
       .filter((k) => k in beforeMap)
@@ -479,7 +490,7 @@ app.patch("/users/:id", async (c) => {
     "admin.user.update",
     "user",
     id,
-    { ...applied, previous },
+    { ...safeApplied, previous },
     user.username,
     [{ scope: "user", scopeId: id }],
   );
@@ -493,7 +504,7 @@ app.delete("/users/:id", async (c) => {
   if (id === admin.id) return c.json({ error: "cannot_delete_self" }, 400);
 
   const user = await c.env.DB.prepare(
-    "SELECT id, username, email, role, origin_team_id FROM users WHERE id = ?",
+    "SELECT id, username, email, role, origin_team_id, origin_join_completed, converted_at FROM users WHERE id = ?",
   )
     .bind(id)
     .first<{
@@ -502,6 +513,8 @@ app.delete("/users/:id", async (c) => {
       email: string;
       role: string;
       origin_team_id: string | null;
+      origin_join_completed: number;
+      converted_at: number | null;
     }>();
   if (!user) return c.json({ error: "user_not_found" }, 404);
 
@@ -525,7 +538,10 @@ app.delete("/users/:id", async (c) => {
       actorId: admin.id,
       actorName: admin.username,
       cause: "admin",
-      extraTeamIds: user.origin_team_id ? [user.origin_team_id] : undefined,
+      extraTeamIds:
+        user.origin_team_id && isPendingJoin(user)
+          ? [user.origin_team_id]
+          : undefined,
       metadata: userMeta,
       ...auditRequestMeta(c),
     },
@@ -851,6 +867,10 @@ app.post("/test-email-receiving", async (c) => {
     toAddress = `verify-${testCode}@${emailHost}`;
     subject = `${config.site_name} — Email Receive Test`;
   }
+  const safeAuditTo =
+    config.email_receive_provider === "imap"
+      ? toAddress
+      : `verify-[redacted]@${config.email_receive_host || new URL(c.env.APP_URL).hostname}`;
 
   // Store in KV so the handler/poller can validate it
   await c.env.KV_CACHE.put(`email-receive-test:${testCode}`, "1", {
@@ -879,7 +899,7 @@ app.post("/test-email-receiving", async (c) => {
     );
 
     auditAdmin(c, "admin.test_email_receiving", "email", null, {
-      to: toAddress,
+      to: safeAuditTo,
       receive_provider: config.email_receive_provider,
       send_provider: config.email_provider,
       success: true,
@@ -890,7 +910,7 @@ app.post("/test-email-receiving", async (c) => {
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     auditAdmin(c, "admin.test_email_receiving", "email", null, {
-      to: toAddress,
+      to: safeAuditTo,
       receive_provider: config.email_receive_provider,
       send_provider: config.email_provider,
       success: false,

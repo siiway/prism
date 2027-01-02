@@ -28,6 +28,7 @@ import {
   recordAccountDeletion,
   auditRequestMeta,
   safeJsonParse,
+  sanitizeAuditUrl,
 } from "../lib/audit";
 import {
   deliverUserEmailNotifications,
@@ -411,7 +412,11 @@ app.patch("/me", async (c) => {
         row.display_name,
       );
     if (body.avatar_url !== undefined)
-      recordFieldChange("avatar_url", beforeRow.avatar_url, row.avatar_url);
+      recordFieldChange(
+        "avatar_url",
+        beforeRow.avatar_url ? sanitizeAuditUrl(beforeRow.avatar_url) : null,
+        row.avatar_url ? sanitizeAuditUrl(row.avatar_url) : null,
+      );
     if (body.alt_email_login !== undefined)
       recordFieldChange(
         "alt_email_login",

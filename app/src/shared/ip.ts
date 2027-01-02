@@ -148,6 +148,56 @@ export function ipFilterPrefix(query: string): string {
   return s;
 }
 
+const IPV4_QUERY_RE = /^\d{1,3}(?:\.\d{1,3}){0,3}\.?(?::\d*)?$/;
+
+function isIpShapedQuery(query: string): boolean {
+  let s = stripBracketsAndZone(query);
+  if (!s) return false;
+  s = s.replace(/\*+$/, "");
+  if (!s) return false;
+
+  if (IPV4_MAPPED_FILTER_RE.test(s)) {
+    const tail = s.match(IPV4_MAPPED_FILTER_RE)![1];
+    return tail.split(".").every((p) => p === "" || /^\d{1,3}$/.test(p));
+  }
+
+  if (s.includes(":")) {
+    // Allow optional trailing IPv4 tail on full IPv6 addresses
+    const lastColon = s.lastIndexOf(":");
+    const tail = s.slice(lastColon + 1);
+    const head = tail.includes(".") ? s.slice(0, lastColon + 1) : s;
+    if (tail.includes(".") && !IPV4_QUERY_RE.test(tail)) return false;
+    const parts = head.split(":");
+    // Must have at least 2 parts and every non-empty part must be 1-4 hex digits
+    if (parts.length < 2) return false;
+    return parts.every((p) => p === "" || HEX_GROUP_RE.test(p));
+  }
+
+  if (s.includes(".")) {
+    const parts = s.split(".");
+    if (parts.length < 2 || parts.length > 4) return false;
+    const lastIdx = parts.length - 1;
+    return parts.every((p, idx) => {
+      if (idx === lastIdx && p === "") return true;
+      if (!/^\d{1,3}$/.test(p)) return false;
+      return Number(p) <= 255;
+    });
+  }
+
+  return false;
+}
+
+/**
+ * Return the clamped IP prefix when `query` is genuinely IP-shaped (IPv4,
+ * IPv6, or IPv4-mapped IPv6 address/prefix), or `null` for normal free-text
+ * queries such as domains, emails, URLs, or dot-separated action names.
+ */
+export function ipQueryPrefix(query: string): string | null {
+  if (!isIpShapedQuery(query)) return null;
+  const prefix = ipFilterPrefix(query);
+  return prefix || null;
+}
+
 function hasIpMetadataKey(raw: string): boolean {
   return (
     raw.includes('"ip"') ||

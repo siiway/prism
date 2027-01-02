@@ -22,6 +22,7 @@ import {
   type AuditTarget,
 } from "../lib/audit";
 import { isUserLocked } from "../lib/lockdown";
+import { isPendingJoin } from "../lib/userCapabilities";
 import { readPage, likePattern } from "../lib/pagination";
 import { proxyImageUrl } from "../lib/proxyImage";
 import {
@@ -771,11 +772,17 @@ app.post("/users/bulk", async (c) => {
 
   const placeholders = body.user_ids.map(() => "?").join(", ");
   const { results: targets } = await c.env.DB.prepare(
-    `SELECT id, username, origin_team_id FROM users
+    `SELECT id, username, origin_team_id, origin_join_completed, converted_at FROM users
       WHERE id IN (${placeholders}) AND kind = 'user'`,
   )
     .bind(...(body.user_ids as never[]))
-    .all<{ id: string; username: string; origin_team_id: string | null }>();
+    .all<{
+      id: string;
+      username: string;
+      origin_team_id: string | null;
+      origin_join_completed: number;
+      converted_at: number | null;
+    }>();
 
   const skipped: Array<{ id: string; username: string; reason: string }> = [];
   const actionable = targets.filter((t) => {
@@ -807,9 +814,10 @@ app.post("/users/bulk", async (c) => {
           actorId: admin.id,
           actorName: admin.username,
           cause: "admin",
-          extraTeamIds: target.origin_team_id
-            ? [target.origin_team_id]
-            : undefined,
+          extraTeamIds:
+            target.origin_team_id && isPendingJoin(target)
+              ? [target.origin_team_id]
+              : undefined,
           ...auditRequestMeta(c),
         },
       );

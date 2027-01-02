@@ -6,7 +6,7 @@
 // `ipFilterPrefix` so legacy unredacted rows cannot be probed via suffix
 // matching.
 
-import { ipFilterPrefix } from "../../shared/ip";
+import { ipFilterPrefix, ipQueryPrefix } from "../../shared/ip";
 
 export type AuditFilterField =
   "actor" | "resource" | "action" | "resource_type" | "ip";
@@ -132,7 +132,7 @@ export function auditSearchClause(q: string): {
   args: string[];
 } {
   const pattern = `%${escapeLike(q)}%`;
-  const ipPrefix = ipFilterPrefix(q);
+  const ipPrefix = ipQueryPrefix(q);
   const trimmedQ = q.trim();
   const isClampedIp = !!ipPrefix && ipPrefix !== trimmedQ;
   const cols = [

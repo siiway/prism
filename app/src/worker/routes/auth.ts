@@ -269,7 +269,19 @@ app.post("/register", async (c) => {
     );
   }
 
-  const registerAuditBase = {
+  const commonRegisterMeta = {
+    method: "password",
+    username: normalizedUsername,
+    email: normalizedEmail,
+    display_name: resolvedDisplayName,
+    email_verified: !config.require_email_verification,
+    require_email_verification: config.require_email_verification,
+    verification_email_sent: verificationEmailSent,
+    email_provider: verificationEmailSent ? config.email_provider : null,
+    invite_only: config.invite_only,
+    captcha: captcha.audit,
+  };
+  const registerAuditEntry = {
     action: "user.register",
     actorId: userId,
     actorName: normalizedUsername,
@@ -279,32 +291,33 @@ app.post("/register", async (c) => {
     ip: reqMeta.ip ?? ip,
     userAgent: reqMeta.userAgent,
     geo: reqMeta.geo,
-    metadata: {
-      method: "password",
-      username: normalizedUsername,
-      email: normalizedEmail,
-      display_name: resolvedDisplayName,
-      email_verified: !config.require_email_verification,
-      require_email_verification: config.require_email_verification,
-      verification_email_sent: verificationEmailSent,
-      email_provider: verificationEmailSent ? config.email_provider : null,
-      invite_only: config.invite_only,
-      invite: usedInvite
-        ? {
-            id: usedInvite.id,
-            email: usedInvite.email,
-            note: usedInvite.note,
-            use_count: usedInvite.use_count + 1,
-            max_uses: usedInvite.max_uses,
-          }
-        : null,
-      captcha: captcha.audit,
-    },
   };
   c.executionCtx.waitUntil(
     recordAudit(c.env, c.executionCtx, [
-      { scope: "user", scopeId: userId, ...registerAuditBase },
-      { scope: "platform", scopeId: null, ...registerAuditBase },
+      {
+        scope: "user",
+        scopeId: userId,
+        ...registerAuditEntry,
+        // Keep internal invite note, ID, and usage counts off the user's own log.
+        metadata: { ...commonRegisterMeta, used_invite: !!usedInvite },
+      },
+      {
+        scope: "platform",
+        scopeId: null,
+        ...registerAuditEntry,
+        metadata: {
+          ...commonRegisterMeta,
+          invite: usedInvite
+            ? {
+                id: usedInvite.id,
+                email: usedInvite.email,
+                note: usedInvite.note,
+                use_count: usedInvite.use_count + 1,
+                max_uses: usedInvite.max_uses,
+              }
+            : null,
+        },
+      },
     ]),
   );
 
