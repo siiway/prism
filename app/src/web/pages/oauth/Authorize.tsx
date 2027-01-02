@@ -113,6 +113,7 @@ export function Authorize() {
   }, [error, navigate]);
 
   const [loading, setLoading] = useState(false);
+  const inFlight = useRef(false);
   const autoApproved = useRef(false);
 
   const [selectedTeamId, setSelectedTeamId] = useState<string>("");
@@ -146,8 +147,9 @@ export function Authorize() {
     action: "approve" | "deny",
     mode: "once" | "always" = "once",
   ) => {
-    if (!data || loading) return;
+    if (!data || loading || inFlight.current) return;
     setTeamScopeError(null);
+    inFlight.current = true;
     setLoading(true);
     try {
       const approvedScopes = data.scopes.filter((s) => !declinedScopes.has(s));
@@ -216,6 +218,8 @@ export function Authorize() {
         if (params.state) url.searchParams.set("state", params.state);
         window.location.href = url.toString();
       }
+    } finally {
+      inFlight.current = false;
     }
   };
 
@@ -223,7 +227,7 @@ export function Authorize() {
   // bfcache, don't leave the action buttons permanently disabled.
   useEffect(() => {
     const onPageShow = (e: PageTransitionEvent) => {
-      if (e.persisted) setLoading(false);
+      if (e.persisted && !inFlight.current) setLoading(false);
     };
     window.addEventListener("pageshow", onPageShow);
     return () => window.removeEventListener("pageshow", onPageShow);
