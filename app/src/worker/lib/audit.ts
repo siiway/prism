@@ -830,7 +830,9 @@ async function deliverTelegram(
     text: lines.join("\n"),
     parse_mode: "HTML",
   };
-  if (threadId) payload.message_thread_id = Number(threadId);
+  const parsedThread = Number(threadId);
+  if (threadId && Number.isInteger(parsedThread) && parsedThread > 0)
+    payload.message_thread_id = parsedThread;
   const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -854,7 +856,8 @@ async function deliverGeneral(
   const headers: Record<string, string> = {};
   const rawHeaders = (config.headers ?? {}) as Record<string, unknown>;
   for (const [k, v] of Object.entries(rawHeaders)) {
-    headers[k] = interpolate(String(v), values);
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(k)) continue;
+    headers[k] = interpolate(String(v), values).replace(/[\r\n]+/g, " ");
   }
   const init: RequestInit = {
     method,

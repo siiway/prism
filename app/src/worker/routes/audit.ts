@@ -80,10 +80,16 @@ function readFilters(c: {
   };
   const q = c.req.query("q")?.trim() || undefined;
   const action = c.req.query("action")?.trim() || undefined;
+  const actorId = c.req.query("actor_id") || undefined;
   const actor = c.req.query("actor")?.trim() || undefined;
+  const resourceType = c.req.query("resource_type") || undefined;
+  const resourceId = c.req.query("resource_id") || undefined;
   const resource = c.req.query("resource")?.trim() || undefined;
   const authVia = c.req.query("auth_via")?.trim() || undefined;
   if (q && q.length > MAX_AUDIT_VALUE_LENGTH) return null;
+  if (actorId && actorId.length > MAX_AUDIT_VALUE_LENGTH) return null;
+  if (resourceType && resourceType.length > MAX_AUDIT_VALUE_LENGTH) return null;
+  if (resourceId && resourceId.length > MAX_AUDIT_VALUE_LENGTH) return null;
   if (action && !isValidAuditPattern(action)) return null;
   if (actor && !isValidAuditPattern(actor)) return null;
   if (resource && !isValidAuditPattern(resource)) return null;
@@ -97,10 +103,10 @@ function readFilters(c: {
     from: num(c.req.query("from")),
     to: num(c.req.query("to")),
     action,
-    actorId: c.req.query("actor_id") || undefined,
+    actorId,
     actor,
-    resourceType: c.req.query("resource_type") || undefined,
-    resourceId: c.req.query("resource_id") || undefined,
+    resourceType,
+    resourceId,
     resource,
     authVia,
     siteAdmin,
@@ -630,7 +636,9 @@ async function updateWebhook(
 
   const now = Math.floor(Date.now() / 1000);
   const encrypted = await encryptSecret(env, JSON.stringify(config));
-  const name = body.name?.trim() ?? row.name;
+  if (body.name !== undefined && !body.name.trim())
+    return { error: "field_required", params: { field: "name" }, status: 400 };
+  const name = body.name !== undefined ? body.name.trim() : row.name;
 
   await env.DB.prepare(
     "UPDATE audit_webhooks SET name = ?, config = ?, events = ?, is_active = ?, updated_at = ? WHERE id = ?",
@@ -921,7 +929,10 @@ function registerScope(
     );
 
     const stamp = new Date().toISOString().slice(0, 10);
-    const name = `audit-${r.scope}${r.scopeId ? `-${r.scopeId}` : ""}-${stamp}`;
+    const safeScopeId = r.scopeId
+      ? r.scopeId.replace(/[^A-Za-z0-9._-]/g, "_")
+      : "";
+    const name = `audit-${r.scope}${safeScopeId ? `-${safeScopeId}` : ""}-${stamp}`;
 
     if (format === "csv") {
       return new Response(auditCsv(events), {

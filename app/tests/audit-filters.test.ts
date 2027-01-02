@@ -206,6 +206,24 @@ describe("auditFilters unit tests", () => {
     expect(res.clauses).toHaveLength(1);
     expect(res.args).toEqual(["user!_100!%.%"]);
   });
+
+  test("trims valid values and rejects raw values exceeding MAX_AUDIT_VALUE_LENGTH", () => {
+    const trimmed = parseAuditFilters(
+      JSON.stringify([
+        { field: "action", operator: "eq", values: ["  user.login  "] },
+      ]),
+    );
+    expect(trimmed).toEqual([
+      { field: "action", operator: "eq", values: ["user.login"] },
+    ]);
+
+    const padded = `${" ".repeat(120)}a${" ".repeat(120)}`;
+    expect(
+      parseAuditFilters(
+        JSON.stringify([{ field: "action", operator: "eq", values: [padded] }]),
+      ),
+    ).toBeNull();
+  });
 });
 
 describe("audit query filtering, sorting, paging, and export auditing", () => {
@@ -428,7 +446,11 @@ describe("audit webhook test endpoint, diffing, and enriched payloads", () => {
       role: "admin",
     });
 
-    const sent: Array<{ url: string; body: string }> = [];
+    const sent: Array<{
+      url: string;
+      body: string;
+      headers: Record<string, string>;
+    }> = [];
     globalThis.fetch = (async (
       input: RequestInfo | URL,
       init?: RequestInit,
@@ -448,9 +470,16 @@ describe("audit webhook test endpoint, diffing, and enriched payloads", () => {
           { status: 200, headers: { "Content-Type": "application/dns-json" } },
         );
       }
+      const hdrs: Record<string, string> = {};
+      if (init?.headers) {
+        new Headers(init.headers).forEach((v, k) => {
+          hdrs[k.toLowerCase()] = v;
+        });
+      }
       sent.push({
         url,
         body: typeof init?.body === "string" ? init.body : "",
+        headers: hdrs,
       });
       return new Response("ok", { status: 200 });
     }) as unknown as typeof fetch;
@@ -593,5 +622,90 @@ describe("audit webhook test endpoint, diffing, and enriched payloads", () => {
       }),
     });
     expect(badEvents.status).toBe(400);
+
+    // 6. Reject empty/whitespace name on PATCH
+    const emptyName = await req(
+      `/api/audit/platform/webhooks/${discordHook.id}`,
+      {
+        method: "PATCH",
+        cookie: adminCookie,
+        body: JSON.stringify({ name: "   " }),
+      },
+    );
+    expect(emptyName.status).toBe(400);
+
+    // 7. Export sanitizes unsafe characters in Content-Disposition filename
+    const unsafeExport = await req(
+      "/api/audit/user/u%22%3Bevil/export?format=json",
+      { cookie: adminCookie },
+    );
+    expect(unsafeExport.status).toBe(200);
+    const cd = unsafeExport.headers.get("Content-Disposition") ?? "";
+    expect(cd).toContain('filename="audit-user-u__evil-');
+    expect(cd).not.toContain('u";evil');
+
+    // 8. General webhook strips CRLF in header values and skips invalid header names
+    sent.length = 0;
+    const createCrlf = await req("/api/audit/platform/webhooks", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        name: "Header Sanitize Hook",
+        kind: "general",
+        is_active: false,
+        events: ["*"],
+        config: {
+          url: "https://siem.example.com/ingest",
+          method: "POST",
+          headers: {
+            "X-Good": "a\r\nb\nc",
+            "Bad Header": "ignored",
+          },
+          body: "{action}",
+        },
+      }),
+    });
+    expect(createCrlf.status).toBe(201);
+    const { webhook: crlfHook } = (await createCrlf.json()) as {
+      webhook: { id: string };
+    };
+    const testCrlf = await req(
+      `/api/audit/platform/webhooks/${crlfHook.id}/test`,
+      { method: "POST", cookie: adminCookie },
+    );
+    expect(testCrlf.status).toBe(200);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.headers["x-good"]).toBe("a b c");
+    expect(sent[0]!.headers["bad header"]).toBeUndefined();
+
+    // 9. Telegram webhook ignores non-numeric thread_id
+    sent.length = 0;
+    const createTgBadThread = await req("/api/audit/platform/webhooks", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        name: "TG Thread Check",
+        kind: "telegram",
+        is_active: false,
+        events: ["*"],
+        config: {
+          bot_token: "123456:valid_token_abc",
+          chat_id: "-100123",
+          thread_id: "not-a-number",
+        },
+      }),
+    });
+    expect(createTgBadThread.status).toBe(201);
+    const { webhook: tgHook } = (await createTgBadThread.json()) as {
+      webhook: { id: string };
+    };
+    const testTg = await req(`/api/audit/platform/webhooks/${tgHook.id}/test`, {
+      method: "POST",
+      cookie: adminCookie,
+    });
+    expect(testTg.status).toBe(200);
+    expect(sent).toHaveLength(1);
+    const tgPayload = JSON.parse(sent[0]!.body) as Record<string, unknown>;
+    expect(tgPayload.message_thread_id).toBeUndefined();
   });
 });

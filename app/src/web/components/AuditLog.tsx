@@ -519,7 +519,7 @@ export function AuditLog({ base }: { base: string }) {
     return () => window.clearTimeout(handle);
   }, [searchInput, filters.q]);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error } = useQuery({
     queryKey: ["audit-events", base, page, effectiveFilters],
     queryFn: () =>
       api.auditEvents(base, buildAuditQuery(effectiveFilters, page)),
@@ -789,6 +789,9 @@ export function AuditLog({ base }: { base: string }) {
             onOptionSelect={(_, d) => {
               if (d.optionValue === undefined) return;
               optionSelectedRef.current = true;
+              queueMicrotask(() => {
+                optionSelectedRef.current = false;
+              });
               const val =
                 d.optionValue === ALL_ACTIONS_VALUE ? "" : d.optionValue;
               setActionInput(val);
@@ -890,6 +893,11 @@ export function AuditLog({ base }: { base: string }) {
         </div>
       </div>
       {exportError && <MessageBar intent="error">{exportError}</MessageBar>}
+      {isError && (
+        <MessageBar intent="error">
+          {apiErrorText(error, t("audit.loadFailed"))}
+        </MessageBar>
+      )}
 
       <div className={styles.card}>
         <table className={styles.table}>
@@ -1272,6 +1280,11 @@ function InspectBody({
               {typeof parsedMeta?.actor_client_id === "string" && (
                 <span className={styles.inspectValue}>
                   {parsedMeta.actor_client_id}
+                </span>
+              )}
+              {typeof parsedMeta?.oauth_client_id === "string" && (
+                <span className={styles.inspectValue}>
+                  {parsedMeta.oauth_client_id}
                 </span>
               )}
             </div>

@@ -521,9 +521,9 @@ adminRoutes.patch("/:id", async (c) => {
       };
   if (diff.changes.body) {
     diff.changes.body = {
-      from_bytes: new TextEncoder().encode(existing.body).byteLength,
-      to_bytes: new TextEncoder().encode(updated!.body).byteLength,
-    } as unknown as { from: unknown; to: unknown };
+      from: { bytes: new TextEncoder().encode(existing.body).byteLength },
+      to: { bytes: new TextEncoder().encode(updated!.body).byteLength },
+    };
   }
   const wasPublished = existing.is_published === 1;
   const nowPublished = body.is_published ?? wasPublished;

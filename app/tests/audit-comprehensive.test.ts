@@ -1160,4 +1160,119 @@ describe("teams, apps, OAuth, SAML, and admin audit logging", () => {
     });
     expect(queryAudit("oauth.2fa.deny")).toHaveLength(1);
   });
+
+  test("register-with-invite keeps registrant email out of team-scoped audit events", async () => {
+    const { cookie: adminCookie } = await seedUser({
+      id: "admin_priv",
+      username: "admin_priv",
+      email: "admin_priv@example.com",
+      role: "admin",
+    });
+    await setConfigValues(env.DB, {
+      allow_registration: true,
+      captcha_providers: ["none"],
+    });
+    const teamRes = await req("/api/teams", {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({ name: "Privacy Team" }),
+    });
+    const { team } = (await teamRes.json()) as { team: { id: string } };
+    await req(`/api/admin/teams/${team.id}/invite-registration`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        granted: true,
+        exemptions: { email_verification: false },
+      }),
+    });
+    const invRes = await req(`/api/teams/${team.id}/invites`, {
+      method: "POST",
+      cookie: adminCookie,
+      body: JSON.stringify({
+        role: "member",
+        max_uses: 5,
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+        allows_registration: true,
+      }),
+    });
+    expect(invRes.status).toBe(201);
+    const { invite } = (await invRes.json()) as { invite: { token: string } };
+
+    const regRes = await req("/api/auth/register-with-invite", {
+      method: "POST",
+      body: JSON.stringify({
+        team_id: team.id,
+        invite_token: invite.token,
+        username: "privuser1",
+        email: "private-registrant@example.com",
+        password: "Password123!",
+      }),
+    });
+    expect(regRes.status).toBe(201);
+    await waitAudit();
+
+    const userRegs = queryAudit("user.register");
+    expect(userRegs.map((r) => r.scope).sort()).toEqual(["platform", "user"]);
+    for (const row of userRegs) {
+      expect(JSON.parse(row.metadata).email).toBe(
+        "private-registrant@example.com",
+      );
+    }
+
+    const teamRegs = queryAudit("team.member.invite_register");
+    expect(teamRegs).toHaveLength(1);
+    expect("email" in JSON.parse(teamRegs[0].metadata)).toBe(false);
+    expect(teamRegs[0].metadata).not.toContain(
+      "private-registrant@example.com",
+    );
+  });
+
+  test("DELETE /api/oauth/me/teams/:id/members/:userId emits team.member.leave on self-leave", async () => {
+    await setConfigValues(env.DB, { inherit_team_membership: true });
+    await seedUser({
+      id: "owner_sl",
+      username: "owner_sl",
+      email: "owner_sl@example.com",
+    });
+    await seedUser({
+      id: "member_sl",
+      username: "member_sl",
+      email: "member_sl@example.com",
+    });
+    sqlite
+      .prepare(
+        `INSERT INTO teams (id, name, parent_team_id, created_at, updated_at) VALUES
+           ('team_parent_sl', 'Parent Team', NULL, 1000, 1000),
+           ('team_sl', 'Leave Team', 'team_parent_sl', 1000, 1000)`,
+      )
+      .run();
+    sqlite
+      .prepare(
+        `INSERT INTO team_members (team_id, user_id, role, joined_at) VALUES
+           ('team_parent_sl', 'member_sl', 'owner', 1000),
+           ('team_sl', 'owner_sl', 'owner', 1000),
+           ('team_sl', 'member_sl', 'member', 1000)`,
+      )
+      .run();
+    const patRaw = "prism_pat_self_leave_test_token";
+    sqlite
+      .prepare(
+        `INSERT INTO personal_access_tokens (id, user_id, name, token, scopes, created_at)
+         VALUES ('pat_sl', 'member_sl', 'Leave PAT', ?, '["teams:write"]', 1000)`,
+      )
+      .run(patRaw);
+
+    const res = await req("/api/oauth/me/teams/team_sl/members/member_sl", {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${patRaw}` },
+    });
+    expect(res.status).toBe(200);
+    await waitAudit();
+
+    const leaves = queryAudit("team.member.leave");
+    expect(leaves.map((r) => r.scope).sort()).toEqual(["team", "user"]);
+    expect(queryAudit("team.member.remove")).toHaveLength(0);
+    expect(queryAudit("user.team.removed")).toHaveLength(0);
+  });
 });

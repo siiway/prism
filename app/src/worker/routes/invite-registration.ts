@@ -217,6 +217,10 @@ app.post("/auth/register-with-invite", async (c) => {
     reason: string,
     extra: Record<string, unknown> = {},
   ) => {
+    // Registrant-supplied email stays on platform scope only; never leak it
+    // to team owners/webhooks on failed registration attempts.
+    const teamExtra = { ...extra };
+    delete teamExtra.email;
     const base = {
       action: "user.register.failed",
       actorId: null,
@@ -227,19 +231,28 @@ app.post("/auth/register-with-invite", async (c) => {
       ip: reqMeta.ip ?? ip,
       userAgent: reqMeta.userAgent,
       geo: reqMeta.geo,
-      metadata: {
-        method: "team_invite",
-        reason,
-        team_id: team.id,
-        team_name: team.name,
-        username: normalizedUsername || null,
-        ...extra,
-      },
+    };
+    const sharedMeta = {
+      method: "team_invite",
+      reason,
+      team_id: team.id,
+      team_name: team.name,
+      username: normalizedUsername || null,
     };
     c.executionCtx.waitUntil(
       recordAudit(c.env, c.executionCtx, [
-        { scope: "platform", scopeId: null, ...base },
-        { scope: "team", scopeId: team.id, ...base },
+        {
+          scope: "platform",
+          scopeId: null,
+          ...base,
+          metadata: { ...sharedMeta, ...extra },
+        },
+        {
+          scope: "team",
+          scopeId: team.id,
+          ...base,
+          metadata: { ...sharedMeta, ...teamExtra },
+        },
       ]),
     );
   };
@@ -411,10 +424,9 @@ app.post("/auth/register-with-invite", async (c) => {
     throw err;
   }
 
-  const inviteRegMeta = {
+  const inviteRegBaseMeta = {
     method: "team_invite",
     username: normalizedUsername,
-    email: collectsEmail ? email : null,
     synthetic_email: !collectsEmail,
     display_name: displayName.name ?? body.username,
     team_id: team.id,
@@ -429,6 +441,10 @@ app.post("/auth/register-with-invite", async (c) => {
     exemptions,
     captcha: captcha.audit,
   };
+  const inviteRegMeta = {
+    ...inviteRegBaseMeta,
+    email: collectsEmail ? email : null,
+  };
   const regEntryBase = {
     actorId: userId,
     actorName: normalizedUsername,
@@ -438,7 +454,6 @@ app.post("/auth/register-with-invite", async (c) => {
     ip: reqMeta.ip ?? ip,
     userAgent: reqMeta.userAgent,
     geo: reqMeta.geo,
-    metadata: inviteRegMeta,
   };
   c.executionCtx.waitUntil(
     recordAudit(c.env, c.executionCtx, [
@@ -447,18 +462,22 @@ app.post("/auth/register-with-invite", async (c) => {
         scopeId: userId,
         action: "user.register",
         ...regEntryBase,
+        metadata: inviteRegMeta,
       },
       {
         scope: "platform",
         scopeId: null,
         action: "user.register",
         ...regEntryBase,
+        metadata: inviteRegMeta,
       },
       {
         scope: "team",
         scopeId: team.id,
         action: "team.member.invite_register",
         ...regEntryBase,
+        // Keep registrant's private email out of team-scoped logs/webhooks.
+        metadata: inviteRegBaseMeta,
       },
     ]),
   );

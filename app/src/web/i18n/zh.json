@@ -3015,7 +3015,8 @@
     "webhookTestError": "发送测试事件失败。",
     "searchEventsPlaceholder": "筛选事件…",
     "noMatchingEvents": "没有匹配的事件。",
-    "clearSelection": "清空"
+    "clearSelection": "清空",
+    "loadFailed": "加载审计事件失败。"
   },
   "join": {
     "intro": "创建账号以加入该团队。你的账号创建在 {{siteName}} 上 —— 这是该团队使用的身份提供方。",

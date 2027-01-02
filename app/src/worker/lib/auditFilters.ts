@@ -161,6 +161,7 @@ export function parseAuditFilters(raw?: string): AuditFilter[] | null {
   try {
     const data: unknown = JSON.parse(raw);
     if (!Array.isArray(data) || data.length > MAX_AUDIT_FILTERS) return null;
+    const out: AuditFilter[] = [];
     for (const item of data) {
       if (
         !item ||
@@ -176,34 +177,41 @@ export function parseAuditFilters(raw?: string): AuditFilter[] | null {
       }
       const { field, operator, values } = item as {
         field: AuditFilterField;
-        operator: string;
+        operator: AuditFilterOperator;
         values: unknown[];
       };
       if (field === "ip" && !IP_OPERATORS.has(operator)) return null;
       const unary = operator === "empty" || operator === "notEmpty";
       const multi = operator === "in" || operator === "notIn";
+      if (unary) {
+        if (values.length !== 0) return null;
+        out.push({ field, operator, values: [] });
+        continue;
+      }
       if (
-        unary
-          ? values.length !== 0
-          : !values.length ||
-            values.length > MAX_AUDIT_IN_VALUES ||
-            (!multi && values.length !== 1) ||
-            !values.every(
-              (v) =>
-                typeof v === "string" &&
-                v.trim().length > 0 &&
-                v.trim().length <= MAX_AUDIT_VALUE_LENGTH,
-            )
+        !values.length ||
+        values.length > MAX_AUDIT_IN_VALUES ||
+        (!multi && values.length !== 1)
       ) {
         return null;
       }
-      if (operator === "wildcard" && !isValidAuditPattern(values[0] as string))
+      const trimmedValues: string[] = [];
+      for (const v of values) {
+        if (typeof v !== "string" || v.length > MAX_AUDIT_VALUE_LENGTH)
+          return null;
+        const trimmed = v.trim();
+        if (!trimmed.length || trimmed.length > MAX_AUDIT_VALUE_LENGTH)
+          return null;
+        trimmedValues.push(trimmed);
+      }
+      if (operator === "wildcard" && !isValidAuditPattern(trimmedValues[0]!))
         return null;
       if (field === "ip" && operator === "prefix") {
-        if (!ipFilterPrefix(values[0] as string)) return null;
+        if (!ipFilterPrefix(trimmedValues[0]!)) return null;
       }
+      out.push({ field, operator, values: trimmedValues });
     }
-    return data as AuditFilter[];
+    return out;
   } catch {
     return null;
   }

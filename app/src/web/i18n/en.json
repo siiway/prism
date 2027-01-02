@@ -3016,7 +3016,8 @@
     "webhookTestError": "Failed to send test event.",
     "searchEventsPlaceholder": "Filter events…",
     "noMatchingEvents": "No events match that search.",
-    "clearSelection": "Clear"
+    "clearSelection": "Clear",
+    "loadFailed": "Failed to load audit events."
   },
   "join": {
     "intro": "Create an account to join this team. Your account is created on {{siteName}}, the identity provider this team uses.",

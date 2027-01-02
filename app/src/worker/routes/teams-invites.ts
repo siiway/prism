@@ -432,8 +432,8 @@ app.patch("/:id/invites/:token", async (c) => {
       resourceId: `invite:${token.slice(0, 8)}`,
       resourceName: email ?? invite.role,
       metadata: {
-        changes,
-        diff,
+        fields: changes,
+        changes: diff,
         role: invite.role,
         uses: invite.uses,
         allows_registration: invite.allows_registration === 1,

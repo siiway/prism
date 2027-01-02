@@ -1581,11 +1581,12 @@ app.delete("/me/teams/:id/members/:userId", async (c) => {
     .run();
   await reconcileUserTeamGrants(c.env.DB, targetUserId, teamId);
 
+  const isSelf = targetUserId === resolved.userId;
   auditOAuthMe(
     c,
     resolved,
     {
-      action: "team.member.remove",
+      action: isSelf ? "team.member.leave" : "team.member.remove",
       resourceType: "user",
       resourceId: targetUserId,
       resourceName: targetUser ? `@${targetUser.username}` : targetUserId,
@@ -1601,7 +1602,7 @@ app.delete("/me/teams/:id/members/:userId", async (c) => {
     c,
     resolved,
     {
-      action: "user.team.removed",
+      action: isSelf ? "team.member.leave" : "user.team.removed",
       resourceType: "team",
       resourceId: teamId,
       resourceName: teamRow?.name ?? teamId,
