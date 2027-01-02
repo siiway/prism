@@ -28,7 +28,23 @@ import { validateOutboundUrl } from "../lib/safeFetch";
 import {
   DEVICE_GRANT_TYPE,
   TOKEN_EXCHANGE_GRANT_TYPE,
+  appOwnerAuditTarget,
 } from "../lib/oauthClients";
+import {
+  auditRequestAction,
+  auditRequestMeta,
+  diffFields,
+  recordAudit,
+  safeJsonParse,
+  sanitizeAuditUrl,
+} from "../lib/audit";
+
+const sanitizeAuditUrls = (urls: unknown): string[] =>
+  Array.isArray(urls)
+    ? urls
+        .filter((u): u is string => typeof u === "string")
+        .map((u) => sanitizeAuditUrl(u) ?? u)
+    : [];
 
 type AppEnv = { Bindings: Env; Variables: Variables };
 const app = new Hono<AppEnv>();
@@ -228,9 +244,11 @@ app.post(
     const capErr = await guardCapability(c.env.DB, user.id, "app:create");
     if (capErr) return c.json({ error: capErr }, 403);
 
-    const body = await c.req
-      .json<DcrMetadata>()
-      .catch(() => ({}) as DcrMetadata);
+    const rawBody = await c.req.json().catch(() => null);
+    const body: DcrMetadata =
+      rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+        ? (rawBody as DcrMetadata)
+        : {};
 
     const norm = normaliseDcrMetadata(body);
     if ("description" in norm)
@@ -290,7 +308,38 @@ app.post(
     const app = await c.env.DB.prepare("SELECT * FROM oauth_apps WHERE id = ?")
       .bind(id)
       .first<OAuthAppRow>();
-    const doc = buildClientInfoDoc(c.env, app!, regToken);
+    if (!app) return c.json({ error: "server_error" }, 500);
+    auditRequestAction(
+      c,
+      {
+        action: "app.create",
+        resourceType: "app",
+        resourceId: id,
+        resourceName: app.name,
+        metadata: {
+          dcr: true,
+          client_id: clientId,
+          token_endpoint_auth_method: norm.authMethod,
+          is_public: norm.isPublic === 1,
+          allowed_scopes: norm.scopes,
+          redirect_uris: sanitizeAuditUrls(
+            norm.redirectUris.map((r) => r.value),
+          ),
+          post_logout_redirect_uris: sanitizeAuditUrls(norm.postLogout),
+          jwks_uri: norm.jwksUri ? sanitizeAuditUrl(norm.jwksUri) : null,
+          has_jwks: !!norm.jwks,
+          backchannel_logout_uri: norm.backchannelLogoutUri
+            ? sanitizeAuditUrl(norm.backchannelLogoutUri)
+            : null,
+          website_url: body.client_uri
+            ? sanitizeAuditUrl(body.client_uri)
+            : null,
+          icon_url: body.logo_uri ? sanitizeAuditUrl(body.logo_uri) : null,
+        },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
+    const doc = buildClientInfoDoc(c.env, app, regToken);
     // This creation response is the only time the generated client secret is
     // disclosed. Subsequent RFC 7592 GET/PUT responses contain metadata only.
     if (!norm.isPublic) {
@@ -338,7 +387,11 @@ app.get("/register/:client_id", async (c) => {
 app.put("/register/:client_id", async (c) => {
   const app = await authRegistrationAccess(c, c.req.param("client_id"));
   if (!app) return c.json({ error: "invalid_token" }, 401);
-  const body = await c.req.json<DcrMetadata>().catch(() => ({}) as DcrMetadata);
+  const rawBody = await c.req.json().catch(() => null);
+  const body: DcrMetadata =
+    rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+      ? (rawBody as DcrMetadata)
+      : {};
   const norm = normaliseDcrMetadata(body);
   if ("description" in norm)
     return c.json(
@@ -388,16 +441,103 @@ app.put("/register/:client_id", async (c) => {
   )
     .bind(app.id)
     .first<OAuthAppRow>();
-  return c.json(buildClientInfoDoc(c.env, updated!, null));
+  if (!updated) return c.json({ error: "not_found" }, 404);
+  const beforeSnap: Record<string, unknown> = {
+    name: app.name,
+    website_url: app.website_url ? sanitizeAuditUrl(app.website_url) : null,
+    icon_url: app.icon_url ? sanitizeAuditUrl(app.icon_url) : null,
+    redirect_uris: sanitizeAuditUrls(
+      parseRedirectUris(app.redirect_uris).map((r) => r.value),
+    ),
+    allowed_scopes: safeJsonParse(app.allowed_scopes, []),
+    is_public: app.is_public === 1,
+    post_logout_redirect_uris: sanitizeAuditUrls(
+      safeJsonParse(app.post_logout_redirect_uris, []),
+    ),
+    token_endpoint_auth_method: app.token_endpoint_auth_method,
+    jwks_uri: app.jwks_uri ? sanitizeAuditUrl(app.jwks_uri) : null,
+    has_jwks: !!app.jwks,
+    backchannel_logout_uri: app.backchannel_logout_uri
+      ? sanitizeAuditUrl(app.backchannel_logout_uri)
+      : null,
+  };
+  const afterSnap: Record<string, unknown> = {
+    name: updated.name,
+    website_url: updated.website_url
+      ? sanitizeAuditUrl(updated.website_url)
+      : null,
+    icon_url: updated.icon_url ? sanitizeAuditUrl(updated.icon_url) : null,
+    redirect_uris: sanitizeAuditUrls(
+      parseRedirectUris(updated.redirect_uris).map((r) => r.value),
+    ),
+    allowed_scopes: safeJsonParse(updated.allowed_scopes, []),
+    is_public: updated.is_public === 1,
+    post_logout_redirect_uris: sanitizeAuditUrls(
+      safeJsonParse(updated.post_logout_redirect_uris, []),
+    ),
+    token_endpoint_auth_method: updated.token_endpoint_auth_method,
+    jwks_uri: updated.jwks_uri ? sanitizeAuditUrl(updated.jwks_uri) : null,
+    has_jwks: !!updated.jwks,
+    backchannel_logout_uri: updated.backchannel_logout_uri
+      ? sanitizeAuditUrl(updated.backchannel_logout_uri)
+      : null,
+  };
+  const diff = diffFields(beforeSnap, afterSnap, Object.keys(beforeSnap));
+  const meta = auditRequestMeta(c);
+  c.executionCtx.waitUntil(
+    recordAudit(c.env, c.executionCtx, {
+      ...appOwnerAuditTarget(app),
+      action: "app.update",
+      actorId: app.id,
+      actorName: app.client_id,
+      resourceType: "app",
+      resourceId: app.id,
+      resourceName: updated.name,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      geo: meta.geo,
+      metadata: {
+        dcr: true,
+        auth_via: "registration_access_token",
+        client_id: app.client_id,
+        fields: diff.fields,
+        changes: diff.changes,
+      },
+    }),
+  );
+  return c.json(buildClientInfoDoc(c.env, updated, null));
 });
 
 // DELETE /api/oauth/register/:client_id — deregister the client (RFC 7592).
 app.delete("/register/:client_id", async (c) => {
   const app = await authRegistrationAccess(c, c.req.param("client_id"));
   if (!app) return c.json({ error: "invalid_token" }, 401);
-  await c.env.DB.prepare("DELETE FROM oauth_apps WHERE id = ?")
+  const delRes = await c.env.DB.prepare("DELETE FROM oauth_apps WHERE id = ?")
     .bind(app.id)
     .run();
+  if ((delRes.meta.changes ?? 0) > 0) {
+    const meta = auditRequestMeta(c);
+    c.executionCtx.waitUntil(
+      recordAudit(c.env, c.executionCtx, {
+        ...appOwnerAuditTarget(app),
+        action: "app.delete",
+        actorId: app.id,
+        actorName: app.client_id,
+        resourceType: "app",
+        resourceId: app.id,
+        resourceName: app.name,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        geo: meta.geo,
+        metadata: {
+          dcr: true,
+          auth_via: "registration_access_token",
+          client_id: app.client_id,
+          name: app.name,
+        },
+      }),
+    );
+  }
   return new Response(null, { status: 204 });
 });
 

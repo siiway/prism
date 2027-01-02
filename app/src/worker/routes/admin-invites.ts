@@ -11,7 +11,7 @@ import {
 } from "../lib/email";
 import { readPage, likePattern } from "../lib/pagination";
 import { randomBase64url, randomId } from "../lib/crypto";
-import { auditAdmin } from "../lib/audit";
+import { auditAdmin, diffFields } from "../lib/audit";
 import { inviteExpiryFromDays } from "../lib/inviteExpiry";
 import type { SiteInviteRow, Variables } from "../types";
 import {
@@ -86,6 +86,7 @@ app.post("/invites", async (c) => {
     return c.json({ error: expiry.error, params: expiry.params }, 400);
   const expiresAt = expiry.expiresAt;
 
+  const normalizedEmail = body.email?.toLowerCase().trim() ?? null;
   await c.env.DB.prepare(
     `INSERT INTO site_invites (id, token, email, note, max_uses, use_count, created_by, expires_at, created_at, enabled)
      VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, 1)`,
@@ -93,7 +94,7 @@ app.post("/invites", async (c) => {
     .bind(
       id,
       storedToken,
-      body.email?.toLowerCase().trim() ?? null,
+      normalizedEmail,
       body.note ?? null,
       body.max_uses ?? null,
       admin.id,
@@ -104,7 +105,12 @@ app.post("/invites", async (c) => {
 
   const inviteUrl = `${c.env.APP_URL}/register?invite=${token}`;
 
-  if (body.send_email && body.email && config.email_provider !== "none") {
+  const emailSent = !!(
+    body.send_email &&
+    body.email &&
+    config.email_provider !== "none"
+  );
+  if (emailSent && body.email) {
     const tmpl = inviteEmailTemplate(config.site_name, inviteUrl, body.note);
     await sendEmail(
       c.env,
@@ -122,8 +128,14 @@ app.post("/invites", async (c) => {
     "invite.create",
     "site_invite",
     id,
-    { email: body.email ?? null },
-    body.email ?? null,
+    {
+      email: normalizedEmail,
+      note: body.note ?? null,
+      max_uses: body.max_uses ?? null,
+      expires_at: expiresAt,
+      send_email: emailSent,
+    },
+    normalizedEmail ?? body.note ?? null,
   );
 
   return c.json(
@@ -224,6 +236,23 @@ app.patch("/invites/:id", async (c) => {
     .run();
   if (!updated.meta.changes)
     return c.json({ error: "invite_usage_changed" }, 409);
+  const diff = diffFields(
+    {
+      email: invite.email,
+      note: invite.note,
+      max_uses: invite.max_uses,
+      expires_at: invite.expires_at,
+      enabled: isInviteEnabled(invite.enabled),
+    },
+    {
+      email,
+      note,
+      max_uses: maxUses,
+      expires_at: expiresAt,
+      enabled,
+    },
+    ["email", "note", "max_uses", "expires_at", "enabled"],
+  );
   auditAdmin(
     c,
     enabled === isInviteEnabled(invite.enabled)
@@ -233,7 +262,8 @@ app.patch("/invites/:id", async (c) => {
         : "invite.disable",
     "site_invite",
     id,
-    { changes },
+    { fields: diff.fields, changes: diff.changes },
+    email ?? note ?? invite.email ?? invite.note ?? null,
   );
   return c.json({
     invite: {
@@ -252,17 +282,39 @@ app.delete("/invites/:id", async (c) => {
   const { id } = c.req.param();
 
   const invite = await c.env.DB.prepare(
-    "SELECT id FROM site_invites WHERE id = ?",
+    "SELECT id, email, note, use_count, max_uses, enabled, expires_at FROM site_invites WHERE id = ?",
   )
     .bind(id)
-    .first<{ id: string }>();
+    .first<{
+      id: string;
+      email: string | null;
+      note: string | null;
+      use_count: number;
+      max_uses: number | null;
+      enabled: number | null;
+      expires_at: number | null;
+    }>();
   if (!invite) return c.json({ error: "invite_not_found" }, 404);
 
   await c.env.DB.prepare("DELETE FROM site_invites WHERE id = ?")
     .bind(id)
     .run();
 
-  auditAdmin(c, "invite.revoke", "site_invite", id, {});
+  auditAdmin(
+    c,
+    "invite.revoke",
+    "site_invite",
+    id,
+    {
+      email: invite.email,
+      note: invite.note,
+      use_count: invite.use_count,
+      max_uses: invite.max_uses,
+      enabled: isInviteEnabled(invite.enabled),
+      expires_at: invite.expires_at,
+    },
+    invite.email ?? invite.note ?? null,
+  );
 
   return c.json({ ok: true });
 });

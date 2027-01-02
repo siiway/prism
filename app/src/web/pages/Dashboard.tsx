@@ -79,7 +79,7 @@ export function Dashboard() {
   });
   // Shares its cache entry with the first page of the audit log.
   const { data: auditData } = useQuery({
-    queryKey: ["audit-events", "me", 1, {}],
+    queryKey: ["audit-events", "me", 1, { from: "", to: "" }],
     queryFn: () => api.auditEvents("me", { page: 1 }),
   });
   // Same entries as the Security page and the first page of Access tokens.

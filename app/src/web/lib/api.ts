@@ -82,6 +82,7 @@ import type {
   AuditQuery,
   AuditWebhook,
   AuditWebhookInput,
+  AuditWebhookTestResponse,
   VerificationMethod,
   Domain,
   DomainAddResponse,
@@ -397,7 +398,11 @@ type ApiRequest = <T>(
   token?: string,
 ) => Promise<T>;
 
-const buildApi = (request: ApiRequest, getToken: () => string | undefined) => ({
+const buildApi = (
+  request: ApiRequest,
+  getToken: () => string | undefined,
+  translate?: ApiErrorTranslator,
+) => ({
   // ─── Init ────────────────────────────────────────────────────────────────
   initStatus: () => request<{ initialized: boolean }>("GET", "/init/status"),
   init: (body: {
@@ -1510,13 +1515,21 @@ const buildApi = (request: ApiRequest, getToken: () => string | undefined) => ({
   // `base` is one of: "me", "team/<id>", "platform".
   auditEvents: (base: string, params: AuditQuery = {}) => {
     const qs = new URLSearchParams();
+    if (params.q) qs.set("q", params.q);
+    if (params.filters) qs.set("filters", params.filters);
     if (params.from) qs.set("from", String(params.from));
     if (params.to) qs.set("to", String(params.to));
     if (params.action) qs.set("action", params.action);
     if (params.actor_id) qs.set("actor_id", params.actor_id);
+    if (params.actor) qs.set("actor", params.actor);
     if (params.resource_type) qs.set("resource_type", params.resource_type);
     if (params.resource_id) qs.set("resource_id", params.resource_id);
+    if (params.resource) qs.set("resource", params.resource);
+    if (params.auth_via) qs.set("auth_via", params.auth_via);
+    if (params.site_admin) qs.set("site_admin", "1");
     if (params.page) qs.set("page", String(params.page));
+    if (params.limit) qs.set("limit", String(params.limit));
+    if (params.sort) qs.set("sort", params.sort);
     const q = qs.toString();
     return request<AuditEventsResponse>(
       "GET",
@@ -1551,6 +1564,13 @@ const buildApi = (request: ApiRequest, getToken: () => string | undefined) => ({
       "DELETE",
       `/audit/${base}/webhooks/${id}`,
       undefined,
+      getToken(),
+    ),
+  testAuditWebhook: (base: string, id: string) =>
+    request<AuditWebhookTestResponse>(
+      "POST",
+      `/audit/${base}/webhooks/${id}/test`,
+      {},
       getToken(),
     ),
   migrateLegacyWebhooks: () =>
@@ -2456,12 +2476,40 @@ const buildApi = (request: ApiRequest, getToken: () => string | undefined) => ({
     params: AuditQuery = {},
   ): Promise<void> => {
     const qs = new URLSearchParams({ format });
-    for (const [k, v] of Object.entries(params))
-      if (v !== undefined && v !== "") qs.set(k, String(v));
+    for (const [k, v] of Object.entries(params)) {
+      if (v === undefined || v === "" || v === false) continue;
+      qs.set(k, v === true ? "1" : String(v));
+    }
+    const token = getToken();
     const res = await fetch(`${BASE}/audit/${base}/export?${qs}`, {
       credentials: "include",
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     });
-    if (!res.ok) throw new ApiError(res.status, "Export failed");
+    if (!res.ok) {
+      const contentType = res.headers.get("Content-Type") ?? "";
+      let data: unknown = null;
+      if (contentType.includes("application/json")) {
+        try {
+          data = await res.json();
+        } catch {
+          data = null;
+        }
+      }
+      const body =
+        typeof data === "object" && data !== null
+          ? (data as Record<string, unknown>)
+          : null;
+      const sent = typeof body?.error === "string" ? body.error : null;
+      const code = sent ?? "http_error";
+      const params =
+        sent && typeof body?.params === "object" && body.params !== null
+          ? (body.params as ApiErrorParams)
+          : sent
+            ? undefined
+            : { status: res.status };
+      const message = translate?.(code, params) ?? code;
+      throw new ApiError(res.status, message, data, code, params);
+    }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -2867,7 +2915,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
   const request: ApiRequest = (method, path, body, token) =>
     performRequest(options, method, path, body, token);
   const getToken = options.getToken ?? (() => undefined);
-  return buildApi(request, getToken);
+  return buildApi(request, getToken, options.translate);
 }
 
 export type ApiClient = ReturnType<typeof createApiClient>;

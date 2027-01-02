@@ -11,9 +11,32 @@ import { randomId } from "../lib/crypto";
 import { encryptSecret, decryptSecret } from "../lib/secretCrypto";
 import { validateOutboundUrl } from "../lib/safeFetch";
 import { getEffectiveMember } from "../lib/teams";
-import { recordAudit, auditRequestMeta } from "../lib/audit";
-import type { AuditScope, AuditEventRow } from "../lib/audit";
-import { redactIp, redactMetadataJson } from "../../shared/ip";
+import {
+  PLATFORM_AUDIT,
+  auditAdmin,
+  auditAuthContext,
+  auditRequestAction,
+  auditRequestMeta,
+  dedupeAuditTargets,
+  diffFields,
+  recordAudit,
+  safeJsonParse,
+  targetGetsPrivateAuth,
+  testAuditWebhook,
+} from "../lib/audit";
+import type { AuditScope, AuditEventRow, AuditTarget } from "../lib/audit";
+import {
+  MAX_AUDIT_SQL_ARGS,
+  MAX_AUDIT_VALUE_LENGTH,
+  auditFilterWhere,
+  auditSearchClause,
+  exactOrGlobClause,
+  isValidAuditPattern,
+  multiExactOrGlobClause,
+  parseAuditFilters,
+  type AuditFilter,
+} from "../lib/auditFilters";
+import { ipQueryPrefix, redactIp, redactMetadataJson } from "../../shared/ip";
 import type { Variables } from "../types";
 import type { CodedError } from "../lib/apiError";
 
@@ -26,34 +49,78 @@ app.use("*", requireAuth);
 const SECRET_MASK = "__prism_secret_unchanged__";
 const WEBHOOK_KINDS = new Set(["discord", "telegram", "general"]);
 const PAGE_SIZE = 50;
+const MAX_PAGE_SIZE = 100;
 
 // ─── Shared event querying ────────────────────────────────────────────────────
 
 interface EventFilters {
+  conditions: AuditFilter[];
+  q?: string;
   from?: number;
   to?: number;
   action?: string;
   actorId?: string;
+  actor?: string;
   resourceType?: string;
   resourceId?: string;
+  resource?: string;
+  authVia?: string;
+  siteAdmin?: boolean;
   page: number;
+  limit: number;
+  ascending: boolean;
 }
 
 function readFilters(c: {
   req: { query: (k: string) => string | undefined };
-}): EventFilters {
+}): EventFilters | null {
+  const conditions = parseAuditFilters(c.req.query("filters"));
+  if (!conditions) return null;
   const num = (v: string | undefined) => {
     const n = Number(v);
     return v && Number.isFinite(n) ? n : undefined;
   };
+  const q = c.req.query("q")?.trim() || undefined;
+  const action = c.req.query("action")?.trim() || undefined;
+  const actorId = c.req.query("actor_id") || undefined;
+  const actor = c.req.query("actor")?.trim() || undefined;
+  const resourceType = c.req.query("resource_type") || undefined;
+  const resourceId = c.req.query("resource_id") || undefined;
+  const resource = c.req.query("resource")?.trim() || undefined;
+  const authVia = c.req.query("auth_via")?.trim() || undefined;
+  if (q && q.length > MAX_AUDIT_VALUE_LENGTH) return null;
+  if (actorId && actorId.length > MAX_AUDIT_VALUE_LENGTH) return null;
+  if (resourceType && resourceType.length > MAX_AUDIT_VALUE_LENGTH) return null;
+  if (resourceId && resourceId.length > MAX_AUDIT_VALUE_LENGTH) return null;
+  if (action && !isValidAuditPattern(action)) return null;
+  if (actor && !isValidAuditPattern(actor)) return null;
+  if (resource && !isValidAuditPattern(resource)) return null;
+  if (authVia && authVia.length > 64) return null;
+  const siteAdminRaw = c.req.query("site_admin");
+  const siteAdmin =
+    siteAdminRaw === "1" || siteAdminRaw === "true" ? true : undefined;
   return {
+    conditions,
+    q,
     from: num(c.req.query("from")),
     to: num(c.req.query("to")),
-    action: c.req.query("action") || undefined,
-    actorId: c.req.query("actor_id") || undefined,
-    resourceType: c.req.query("resource_type") || undefined,
-    resourceId: c.req.query("resource_id") || undefined,
-    page: Math.max(1, num(c.req.query("page")) ?? 1),
+    action,
+    actorId,
+    actor,
+    resourceType,
+    resourceId,
+    resource,
+    authVia,
+    siteAdmin,
+    page: Math.min(
+      100_000,
+      Math.max(1, Math.floor(num(c.req.query("page")) ?? 1)),
+    ),
+    limit: Math.min(
+      MAX_PAGE_SIZE,
+      Math.max(1, Math.floor(num(c.req.query("limit")) ?? PAGE_SIZE)),
+    ),
+    ascending: c.req.query("sort") === "asc",
   };
 }
 
@@ -70,19 +137,55 @@ function eventWhere(
     where.push("scope_id = ?");
     args.push(scopeId);
   }
-  const filters: Array<[string, unknown]> = [
+  const exactFilters: Array<[string, unknown]> = [
     ["created_at >= ?", f.from],
     ["created_at <= ?", f.to],
-    ["action = ?", f.action],
     ["actor_id = ?", f.actorId],
     ["resource_type = ?", f.resourceType],
     ["resource_id = ?", f.resourceId],
   ];
-  for (const [cond, value] of filters) {
+  for (const [cond, value] of exactFilters) {
     if (value === undefined) continue;
     where.push(cond);
     args.push(value);
   }
+  if (f.action) {
+    const sub = exactOrGlobClause("action", f.action);
+    where.push(sub.clause);
+    args.push(...sub.args);
+  }
+  if (f.actor) {
+    const sub = multiExactOrGlobClause(["actor_id", "actor_name"], f.actor);
+    where.push(sub.clause);
+    args.push(...sub.args);
+  }
+  if (f.resource) {
+    const sub = multiExactOrGlobClause(
+      ["resource_id", "resource_name"],
+      f.resource,
+    );
+    where.push(sub.clause);
+    args.push(...sub.args);
+  }
+  if (f.authVia) {
+    where.push(
+      "CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.auth_via') END = ?",
+    );
+    args.push(f.authVia);
+  }
+  if (f.siteAdmin) {
+    where.push(
+      "CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.site_admin') END = 1",
+    );
+  }
+  if (f.q) {
+    const sub = auditSearchClause(f.q);
+    where.push(sub.clause);
+    args.push(...sub.args);
+  }
+  const extra = auditFilterWhere(f.conditions);
+  where.push(...extra.clauses);
+  args.push(...extra.args);
   return { clause: where.join(" AND "), args };
 }
 
@@ -101,13 +204,14 @@ async function queryEvents(
   f: EventFilters,
 ): Promise<{ events: AuditEventRow[]; total: number }> {
   const { clause, args } = eventWhere(scope, scopeId, f);
-  const offset = (f.page - 1) * PAGE_SIZE;
+  const offset = (f.page - 1) * f.limit;
+  const direction = f.ascending ? "ASC" : "DESC";
 
   const [{ results }, countRow] = await Promise.all([
     env.DB.prepare(
-      `SELECT * FROM audit_events WHERE ${clause} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+      `SELECT * FROM audit_events WHERE ${clause} ORDER BY created_at ${direction}, id ${direction} LIMIT ? OFFSET ?`,
     )
-      .bind(...args, PAGE_SIZE, offset)
+      .bind(...args, f.limit, offset)
       .all<AuditEventRow>(),
     env.DB.prepare(`SELECT COUNT(*) AS n FROM audit_events WHERE ${clause}`)
       .bind(...args)
@@ -134,10 +238,11 @@ async function exportEvents(
   f: EventFilters,
 ): Promise<AuditEventRow[]> {
   const { clause, args } = eventWhere(scope, scopeId, f);
+  const direction = f.ascending ? "ASC" : "DESC";
 
   const { results } = await env.DB.prepare(
     `SELECT * FROM audit_events WHERE ${clause}
-      ORDER BY created_at DESC, id DESC LIMIT ?`,
+      ORDER BY created_at ${direction}, id ${direction} LIMIT ?`,
   )
     .bind(...args, EXPORT_LIMIT)
     .all<AuditEventRow>();
@@ -150,7 +255,8 @@ async function exportEvents(
 function csvCell(value: unknown): string {
   if (value === null || value === undefined) return '""';
   const s = typeof value === "string" ? value : String(value);
-  return `"${s.replace(/"/g, '""')}"`;
+  const safe = /^[\t\r ]*[=+\-@]|^[\t\r]/.test(s) ? `'${s}` : s;
+  return `"${safe.replace(/"/g, '""')}"`;
 }
 
 const CSV_COLUMNS: Array<keyof AuditEventRow> = [
@@ -242,6 +348,41 @@ function mergeConfig(
 }
 
 /** Validate a webhook config for a kind. Returns an error string or null. */
+function normalizeConfig(
+  kind: string,
+  config: Record<string, unknown>,
+): Record<string, unknown> {
+  if (kind === "discord") {
+    return typeof config.webhook_url === "string"
+      ? { ...config, webhook_url: config.webhook_url.trim() }
+      : config;
+  }
+  if (kind === "telegram") {
+    return {
+      ...config,
+      ...(typeof config.bot_token === "string"
+        ? { bot_token: config.bot_token.trim() }
+        : {}),
+      ...(typeof config.chat_id === "string"
+        ? { chat_id: config.chat_id.trim() }
+        : {}),
+      ...(typeof config.thread_id === "string"
+        ? { thread_id: config.thread_id.trim() }
+        : {}),
+    };
+  }
+  if (kind === "general") {
+    return {
+      ...config,
+      ...(typeof config.url === "string" ? { url: config.url.trim() } : {}),
+      ...(typeof config.method === "string"
+        ? { method: config.method.trim().toUpperCase() }
+        : {}),
+    };
+  }
+  return config;
+}
+
 function validateConfig(
   kind: string,
   config: Record<string, unknown>,
@@ -250,13 +391,19 @@ function validateConfig(
     const url = String(config.webhook_url ?? "");
     if (!url)
       return { error: "field_required", params: { field: "webhook_url" } };
-    if (url !== SECRET_MASK && validateOutboundUrl(url) !== null)
+    if (validateOutboundUrl(url) !== null)
       return { error: "public_url_required", params: { field: "webhook_url" } };
     return null;
   }
   if (kind === "telegram") {
-    if (!config.bot_token)
+    const token = String(config.bot_token ?? "").trim();
+    if (!token)
       return { error: "field_required", params: { field: "bot_token" } };
+    if (!/^\d+:[A-Za-z0-9_-]+$/.test(token))
+      return { error: "field_invalid", params: { field: "bot_token" } };
+    const chatId = String(config.chat_id ?? "").trim();
+    if (!chatId)
+      return { error: "field_required", params: { field: "chat_id" } };
     return null;
   }
   if (kind === "general") {
@@ -271,6 +418,14 @@ function validateConfig(
         error: "field_one_of",
         params: { field: "method", values: "GET, POST" },
       };
+    if (
+      config.headers !== undefined &&
+      (config.headers === null ||
+        typeof config.headers !== "object" ||
+        Array.isArray(config.headers))
+    ) {
+      return { error: "field_invalid", params: { field: "headers" } };
+    }
     return null;
   }
   return { error: "field_invalid", params: { field: "kind" } };
@@ -294,7 +449,7 @@ function publicWebhook(row: AuditWebhookRow, config: Record<string, unknown>) {
     name: row.name,
     kind: row.kind,
     config: maskConfig(row.kind, config),
-    events: JSON.parse(row.events) as string[],
+    events: safeJsonParse<string[]>(row.events, ["*"]),
     is_active: row.is_active === 1,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -335,6 +490,46 @@ interface WebhookBody {
   is_active?: boolean;
 }
 
+const WEBHOOK_EVENT_PATTERN = /^[a-z0-9_.*?]+$/i;
+const MAX_WEBHOOK_EVENTS = 100;
+const MAX_WEBHOOK_EVENT_LEN = 128;
+
+function validateWebhookEvents(
+  raw: unknown,
+): { ok: true; events: string[] } | { ok: false; error: CodedError } {
+  if (!Array.isArray(raw))
+    return {
+      ok: false,
+      error: { error: "field_invalid", params: { field: "events" } },
+    };
+  if (raw.length === 0) return { ok: true, events: ["*"] };
+  if (raw.length > MAX_WEBHOOK_EVENTS)
+    return {
+      ok: false,
+      error: { error: "field_invalid", params: { field: "events" } },
+    };
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string")
+      return {
+        ok: false,
+        error: { error: "field_invalid", params: { field: "events" } },
+      };
+    const trimmed = item.trim();
+    if (
+      !trimmed ||
+      trimmed.length > MAX_WEBHOOK_EVENT_LEN ||
+      !WEBHOOK_EVENT_PATTERN.test(trimmed)
+    )
+      return {
+        ok: false,
+        error: { error: "field_invalid", params: { field: "events" } },
+      };
+    out.push(trimmed);
+  }
+  return { ok: true, events: out };
+}
+
 /**
  * Record a webhook lifecycle event (create / update / delete) in the same
  * scope as the webhook itself. The delivery is awaited so the affected hook
@@ -346,29 +541,61 @@ async function recordWebhookLifecycle(
   c: import("hono").Context<AppEnv>,
   scope: AuditScope,
   scopeId: string | null,
+  elevated: boolean,
   action: string,
-  wh: { id: string; name: string; kind: string },
+  wh: {
+    id: string;
+    name: string;
+    kind: string;
+    events?: string[];
+    is_active?: boolean;
+    extraMetadata?: Record<string, unknown>;
+  },
+  opts: { awaitDelivery?: boolean; skipWebhooks?: boolean } = {
+    awaitDelivery: true,
+  },
 ): Promise<void> {
   const actor = c.get("user");
   const meta = auditRequestMeta(c);
+  const targets: AuditTarget[] = dedupeAuditTargets([
+    { scope, scopeId },
+    ...(elevated && scope !== "platform" ? [PLATFORM_AUDIT] : []),
+  ]);
+  const sharedMeta = {
+    name: wh.name,
+    kind: wh.kind,
+    ...(wh.events ? { events: wh.events } : {}),
+    ...(wh.is_active !== undefined ? { is_active: wh.is_active } : {}),
+    ...(wh.extraMetadata ?? {}),
+    ...(elevated || scope === "platform" ? { site_admin: true } : {}),
+  };
+  const privateAuthCtx = auditAuthContext(c, { includePrivate: true });
+  const publicAuthCtx = auditAuthContext(c, { includePrivate: false });
+  const base = {
+    action,
+    actorId: actor.id,
+    actorName: actor.username,
+    resourceType: "webhook",
+    resourceId: wh.id,
+    resourceName: wh.name,
+    ip: meta.ip,
+    userAgent: meta.userAgent,
+    geo: meta.geo,
+  };
   await recordAudit(
     c.env,
     c.executionCtx,
-    {
-      scope,
-      scopeId,
-      action,
-      actorId: actor.id,
-      actorName: actor.username,
-      resourceType: "webhook",
-      resourceId: wh.id,
-      resourceName: wh.name,
-      ip: meta.ip,
-      userAgent: meta.userAgent,
-      geo: meta.geo,
-      metadata: { name: wh.name, kind: wh.kind },
-    },
-    { awaitDelivery: true },
+    targets.map((t) => ({
+      ...t,
+      ...base,
+      metadata: {
+        ...(targetGetsPrivateAuth(t, actor.id)
+          ? privateAuthCtx
+          : publicAuthCtx),
+        ...sharedMeta,
+      },
+    })),
+    opts,
   );
 }
 
@@ -376,6 +603,7 @@ async function createWebhook(
   c: import("hono").Context<AppEnv>,
   scope: AuditScope,
   scopeId: string | null,
+  elevated: boolean,
   createdBy: string,
   body: WebhookBody,
 ): Promise<Partial<CodedError> & { status?: number; webhook?: unknown }> {
@@ -383,21 +611,35 @@ async function createWebhook(
   const kind = String(body.kind ?? "");
   if (!WEBHOOK_KINDS.has(kind))
     return { error: "field_invalid", params: { field: "kind" }, status: 400 };
-  if (!body.name?.trim())
+  if (typeof body.name !== "string" || !body.name.trim())
     return { error: "field_required", params: { field: "name" }, status: 400 };
-  const config = body.config ?? {};
+  if (
+    body.config !== undefined &&
+    (body.config === null ||
+      typeof body.config !== "object" ||
+      Array.isArray(body.config))
+  ) {
+    return { error: "invalid_request", status: 400 };
+  }
+  const config = normalizeConfig(kind, body.config ?? {});
   const err = validateConfig(kind, config);
   if (err) return { ...err, status: 400 };
 
+  let events = ["*"];
+  if (body.events !== undefined) {
+    const ev = validateWebhookEvents(body.events);
+    if (!ev.ok) return { ...ev.error, status: 400 };
+    events = ev.events;
+  }
+
   const now = Math.floor(Date.now() / 1000);
   const id = randomId();
-  const events =
-    Array.isArray(body.events) && body.events.length ? body.events : ["*"];
+  const isActive = body.is_active !== false;
   const encrypted = await encryptSecret(env, JSON.stringify(config));
 
   await env.DB.prepare(
     `INSERT INTO audit_webhooks (id, scope, scope_id, name, kind, config, events, is_active, created_by, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -407,6 +649,7 @@ async function createWebhook(
       kind,
       encrypted,
       JSON.stringify(events),
+      isActive ? 1 : 0,
       createdBy,
       now,
       now,
@@ -414,22 +657,26 @@ async function createWebhook(
     .run();
 
   // Record after the row exists so the new hook receives its own event.
-  await recordWebhookLifecycle(c, scope, scopeId, "webhook.create", {
+  await recordWebhookLifecycle(c, scope, scopeId, elevated, "webhook.create", {
     id,
     name: body.name.trim(),
     kind,
+    events,
+    is_active: isActive,
   });
 
   const row = await env.DB.prepare("SELECT * FROM audit_webhooks WHERE id = ?")
     .bind(id)
     .first<AuditWebhookRow>();
-  return { webhook: publicWebhook(row!, await decryptConfig(env, row!)) };
+  if (!row) return { error: "not_found", status: 404 };
+  return { webhook: publicWebhook(row, await decryptConfig(env, row)) };
 }
 
 async function updateWebhook(
   c: import("hono").Context<AppEnv>,
   scope: AuditScope,
   scopeId: string | null,
+  elevated: boolean,
   id: string,
   body: WebhookBody,
 ): Promise<Partial<CodedError> & { status?: number; webhook?: unknown }> {
@@ -443,21 +690,38 @@ async function updateWebhook(
     .first<AuditWebhookRow>();
   if (!row) return { error: "not_found", status: 404 };
 
+  if (
+    body.config !== undefined &&
+    (body.config === null ||
+      typeof body.config !== "object" ||
+      Array.isArray(body.config))
+  ) {
+    return { error: "invalid_request", status: 400 };
+  }
   const kind = row.kind;
   const priorConfig = await decryptConfig(env, row);
-  const config = body.config
-    ? mergeConfig(kind, body.config, priorConfig)
-    : priorConfig;
+  const config = normalizeConfig(
+    kind,
+    body.config ? mergeConfig(kind, body.config, priorConfig) : priorConfig,
+  );
   const err = validateConfig(kind, config);
   if (err) return { ...err, status: 400 };
 
+  let events = row.events;
+  if (body.events !== undefined) {
+    const ev = validateWebhookEvents(body.events);
+    if (!ev.ok) return { ...ev.error, status: 400 };
+    events = JSON.stringify(ev.events);
+  }
+
   const now = Math.floor(Date.now() / 1000);
-  const events =
-    body.events !== undefined
-      ? JSON.stringify(body.events.length ? body.events : ["*"])
-      : row.events;
   const encrypted = await encryptSecret(env, JSON.stringify(config));
-  const name = body.name?.trim() ?? row.name;
+  if (
+    body.name !== undefined &&
+    (typeof body.name !== "string" || !body.name.trim())
+  )
+    return { error: "field_required", params: { field: "name" }, status: 400 };
+  const name = body.name !== undefined ? body.name.trim() : row.name;
 
   await env.DB.prepare(
     "UPDATE audit_webhooks SET name = ?, config = ?, events = ?, is_active = ?, updated_at = ? WHERE id = ?",
@@ -473,10 +737,45 @@ async function updateWebhook(
     .run();
 
   // Record after the update so the edited hook is tested with its new config.
-  await recordWebhookLifecycle(c, scope, scopeId, "webhook.update", {
+  const parseEv = (raw: string) => {
+    try {
+      return JSON.parse(raw) as string[];
+    } catch {
+      return ["*"];
+    }
+  };
+  const priorEvents = parseEv(row.events);
+  const parsedEvents = parseEv(events);
+  const nextActive =
+    body.is_active === undefined ? row.is_active === 1 : !!body.is_active;
+  const configChanged = JSON.stringify(config) !== JSON.stringify(priorConfig);
+  const diff = diffFields(
+    {
+      name: row.name,
+      events: priorEvents,
+      is_active: row.is_active === 1,
+    },
+    {
+      name,
+      events: parsedEvents,
+      is_active: nextActive,
+    },
+    ["name", "events", "is_active"],
+  );
+  const changedFields = configChanged
+    ? [...diff.fields, "config"]
+    : diff.fields;
+  await recordWebhookLifecycle(c, scope, scopeId, elevated, "webhook.update", {
     id,
     name,
     kind,
+    events: parsedEvents,
+    is_active: nextActive,
+    extraMetadata: {
+      changed_fields: changedFields,
+      changes: diff.changes,
+      config_changed: configChanged,
+    },
   });
 
   const updated = await env.DB.prepare(
@@ -484,8 +783,9 @@ async function updateWebhook(
   )
     .bind(id)
     .first<AuditWebhookRow>();
+  if (!updated) return { error: "not_found", status: 404 };
   return {
-    webhook: publicWebhook(updated!, await decryptConfig(env, updated!)),
+    webhook: publicWebhook(updated, await decryptConfig(env, updated)),
   };
 }
 
@@ -493,21 +793,40 @@ async function deleteWebhook(
   c: import("hono").Context<AppEnv>,
   scope: AuditScope,
   scopeId: string | null,
+  elevated: boolean,
   id: string,
 ): Promise<boolean> {
   const env = c.env;
   const row = await env.DB.prepare(
     scopeId === null
-      ? "SELECT id, name, kind FROM audit_webhooks WHERE id = ? AND scope = ? AND scope_id IS NULL"
-      : "SELECT id, name, kind FROM audit_webhooks WHERE id = ? AND scope = ? AND scope_id = ?",
+      ? "SELECT id, name, kind, events, is_active FROM audit_webhooks WHERE id = ? AND scope = ? AND scope_id IS NULL"
+      : "SELECT id, name, kind, events, is_active FROM audit_webhooks WHERE id = ? AND scope = ? AND scope_id = ?",
   )
     .bind(...(scopeId === null ? [id, scope] : [id, scope, scopeId]))
-    .first<{ id: string; name: string; kind: string }>();
+    .first<{
+      id: string;
+      name: string;
+      kind: string;
+      events: string;
+      is_active: number;
+    }>();
   if (!row) return false;
 
+  let parsedEvents: string[];
+  try {
+    parsedEvents = JSON.parse(row.events) as string[];
+  } catch {
+    parsedEvents = [];
+  }
   // Record (and deliver) *before* removing the row so the hook still exists
   // to receive its own farewell event.
-  await recordWebhookLifecycle(c, scope, scopeId, "webhook.delete", row);
+  await recordWebhookLifecycle(c, scope, scopeId, elevated, "webhook.delete", {
+    id: row.id,
+    name: row.name,
+    kind: row.kind,
+    events: parsedEvents,
+    is_active: row.is_active === 1,
+  });
 
   const res = await env.DB.prepare(
     scopeId === null
@@ -519,6 +838,91 @@ async function deleteWebhook(
   return (res.meta.changes ?? 0) > 0;
 }
 
+async function runTestWebhook(
+  c: import("hono").Context<AppEnv>,
+  scope: AuditScope,
+  scopeId: string | null,
+  elevated: boolean,
+  id: string,
+) {
+  const env = c.env;
+  const row = await env.DB.prepare(
+    scopeId === null
+      ? "SELECT * FROM audit_webhooks WHERE id = ? AND scope = ? AND scope_id IS NULL"
+      : "SELECT * FROM audit_webhooks WHERE id = ? AND scope = ? AND scope_id = ?",
+  )
+    .bind(...(scopeId === null ? [id, scope] : [id, scope, scopeId]))
+    .first<AuditWebhookRow>();
+  if (!row) return null;
+
+  const actor = c.get("user");
+  const meta = auditRequestMeta(c);
+  const delivery = await testAuditWebhook(
+    env,
+    {
+      id: row.id,
+      kind: row.kind as "discord" | "telegram" | "general",
+      config: row.config,
+    },
+    {
+      scope,
+      scopeId,
+      action: "webhook.test",
+      actorId: actor.id,
+      actorName: actor.username,
+      resourceType: "webhook",
+      resourceId: row.id,
+      resourceName: row.name,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      geo: meta.geo,
+      metadata: {
+        ...auditAuthContext(c, {
+          includePrivate: targetGetsPrivateAuth({ scope, scopeId }, actor.id),
+        }),
+        name: row.name,
+        kind: row.kind,
+        is_active: row.is_active === 1,
+        ...(elevated || scope === "platform" ? { site_admin: true } : {}),
+      },
+    },
+  );
+
+  // Record in audit_events without re-delivering to webhooks (this test call
+  // already delivered directly to the target hook).
+  await recordWebhookLifecycle(
+    c,
+    scope,
+    scopeId,
+    elevated,
+    "webhook.test",
+    {
+      id: row.id,
+      name: row.name,
+      kind: row.kind,
+      is_active: row.is_active === 1,
+      extraMetadata: {
+        delivery_success: delivery.success,
+        delivery_status: delivery.status,
+      },
+    },
+    { skipWebhooks: true },
+  );
+
+  const updated = await env.DB.prepare(
+    "SELECT * FROM audit_webhooks WHERE id = ?",
+  )
+    .bind(id)
+    .first<AuditWebhookRow>();
+  return {
+    webhook: publicWebhook(
+      updated ?? row,
+      await decryptConfig(env, updated ?? row),
+    ),
+    delivery,
+  };
+}
+
 // ─── Route registration ───────────────────────────────────────────────────────
 
 function registerScope(
@@ -526,13 +930,19 @@ function registerScope(
   resolveScope: (
     c: import("hono").Context<AppEnv>,
   ) => Promise<
-    { ok: true; scope: AuditScope; scopeId: string | null } | { ok: false }
+    | { ok: true; scope: AuditScope; scopeId: string | null; elevated: boolean }
+    | { ok: false }
   >,
 ) {
   app.get(`${base}/events`, async (c) => {
     const r = await resolveScope(c);
     if (!r.ok) return c.json({ error: "forbidden" }, 403);
     const filters = readFilters(c);
+    if (!filters) return c.json({ error: "invalid_request" }, 400);
+    if (
+      eventWhere(r.scope, r.scopeId, filters).args.length > MAX_AUDIT_SQL_ARGS
+    )
+      return c.json({ error: "invalid_request" }, 400);
     const { events, total } = await queryEvents(
       c.env,
       r.scope,
@@ -540,7 +950,13 @@ function registerScope(
       filters,
     );
     const actions = await distinctActions(c.env, r.scope, r.scopeId);
-    return c.json({ events, total, page: filters.page, actions });
+    return c.json({
+      events,
+      total,
+      page: filters.page,
+      page_size: filters.limit,
+      actions,
+    });
   });
 
   // Export, on every scope rather than just the platform one. A team asked to
@@ -551,16 +967,62 @@ function registerScope(
   app.get(`${base}/export`, async (c) => {
     const r = await resolveScope(c);
     if (!r.ok) return c.json({ error: "forbidden" }, 403);
+    const filters = readFilters(c);
+    if (!filters) return c.json({ error: "invalid_request" }, 400);
+    if (
+      eventWhere(r.scope, r.scopeId, filters).args.length > MAX_AUDIT_SQL_ARGS
+    )
+      return c.json({ error: "invalid_request" }, 400);
     const format = c.req.query("format") === "csv" ? "csv" : "json";
-    const events = await exportEvents(
-      c.env,
-      r.scope,
-      r.scopeId,
-      readFilters(c),
+    const events = await exportEvents(c.env, r.scope, r.scopeId, filters);
+
+    const targets: AuditTarget[] = dedupeAuditTargets([
+      { scope: r.scope, scopeId: r.scopeId },
+      ...(r.elevated && r.scope !== "platform" ? [PLATFORM_AUDIT] : []),
+    ]);
+    const activeFilters: Record<string, unknown> = {};
+    if (filters.from !== undefined) activeFilters.from = filters.from;
+    if (filters.to !== undefined) activeFilters.to = filters.to;
+    if (filters.action) activeFilters.action = filters.action;
+    if (filters.actorId) activeFilters.actor_id = filters.actorId;
+    if (filters.actor) activeFilters.actor = filters.actor;
+    if (filters.resourceType)
+      activeFilters.resource_type = filters.resourceType;
+    if (filters.resourceId) activeFilters.resource_id = filters.resourceId;
+    if (filters.resource) activeFilters.resource = filters.resource;
+    if (filters.authVia) activeFilters.auth_via = filters.authVia;
+    if (filters.siteAdmin) activeFilters.site_admin = true;
+    if (filters.q) {
+      const qPrefix = ipQueryPrefix(filters.q);
+      activeFilters.q =
+        qPrefix && qPrefix !== filters.q.trim() ? `${qPrefix}*` : filters.q;
+    }
+    if (filters.conditions.length > 0)
+      activeFilters.filters_count = filters.conditions.length;
+    if (filters.ascending) activeFilters.sort = "asc";
+    auditRequestAction(
+      c,
+      {
+        action: "audit.export",
+        resourceType: "audit_log",
+        resourceId: r.scopeId ?? "platform",
+        resourceName: r.scopeId ? `${r.scope}:${r.scopeId}` : "platform",
+        metadata: {
+          format,
+          count: events.length,
+          truncated: events.length >= EXPORT_LIMIT,
+          filters: activeFilters,
+          ...(r.elevated ? { site_admin: true } : {}),
+        },
+      },
+      targets,
     );
 
     const stamp = new Date().toISOString().slice(0, 10);
-    const name = `audit-${r.scope}${r.scopeId ? `-${r.scopeId}` : ""}-${stamp}`;
+    const safeScopeId = r.scopeId
+      ? r.scopeId.replace(/[^A-Za-z0-9._-]/g, "_")
+      : "";
+    const name = `audit-${r.scope}${safeScopeId ? `-${safeScopeId}` : ""}-${stamp}`;
 
     if (format === "csv") {
       return new Response(auditCsv(events), {
@@ -587,11 +1049,14 @@ function registerScope(
   app.post(`${base}/webhooks`, async (c) => {
     const r = await resolveScope(c);
     if (!r.ok) return c.json({ error: "forbidden" }, 403);
-    const body = await c.req.json<WebhookBody>();
+    const body = await c.req.json<WebhookBody>().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body))
+      return c.json({ error: "invalid_request" }, 400);
     const res = await createWebhook(
       c,
       r.scope,
       r.scopeId,
+      r.elevated,
       c.get("user").id,
       body,
     );
@@ -606,11 +1071,14 @@ function registerScope(
   app.patch(`${base}/webhooks/:id`, async (c) => {
     const r = await resolveScope(c);
     if (!r.ok) return c.json({ error: "forbidden" }, 403);
-    const body = await c.req.json<WebhookBody>();
+    const body = await c.req.json<WebhookBody>().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body))
+      return c.json({ error: "invalid_request" }, 400);
     const res = await updateWebhook(
       c,
       r.scope,
       r.scopeId,
+      r.elevated,
       c.req.param("id"),
       body,
     );
@@ -625,16 +1093,36 @@ function registerScope(
   app.delete(`${base}/webhooks/:id`, async (c) => {
     const r = await resolveScope(c);
     if (!r.ok) return c.json({ error: "forbidden" }, 403);
-    const ok = await deleteWebhook(c, r.scope, r.scopeId, c.req.param("id"));
+    const ok = await deleteWebhook(
+      c,
+      r.scope,
+      r.scopeId,
+      r.elevated,
+      c.req.param("id"),
+    );
     if (!ok) return c.json({ error: "not_found" }, 404);
     return c.json({ ok: true });
+  });
+
+  app.post(`${base}/webhooks/:id/test`, async (c) => {
+    const r = await resolveScope(c);
+    if (!r.ok) return c.json({ error: "forbidden" }, 403);
+    const res = await runTestWebhook(
+      c,
+      r.scope,
+      r.scopeId,
+      r.elevated,
+      c.req.param("id"),
+    );
+    if (!res) return c.json({ error: "not_found" }, 404);
+    return c.json(res);
   });
 }
 
 // user scope — always self
 registerScope("/me", async (c) => {
   const user = c.get("user");
-  return { ok: true, scope: "user", scopeId: user.id };
+  return { ok: true, scope: "user", scopeId: user.id, elevated: false };
 });
 
 // user scope by id — the account holder, or a site admin.
@@ -648,8 +1136,10 @@ registerScope("/user/:userId", async (c) => {
   const user = c.get("user");
   const userId = c.req.param("userId");
   if (!userId) return { ok: false };
-  if (userId === user.id || user.role === "admin")
-    return { ok: true, scope: "user", scopeId: userId };
+  if (userId === user.id)
+    return { ok: true, scope: "user", scopeId: userId, elevated: false };
+  if (user.role === "admin")
+    return { ok: true, scope: "user", scopeId: userId, elevated: true };
   return { ok: false };
 });
 
@@ -658,11 +1148,11 @@ registerScope("/team/:teamId", async (c) => {
   const user = c.get("user");
   const teamId = c.req.param("teamId");
   if (!teamId) return { ok: false };
-  if (user.role === "admin")
-    return { ok: true, scope: "team", scopeId: teamId };
   const member = await getEffectiveMember(c.env.DB, teamId, user.id);
   if (member && (member.role === "owner" || member.role === "co-owner"))
-    return { ok: true, scope: "team", scopeId: teamId };
+    return { ok: true, scope: "team", scopeId: teamId, elevated: false };
+  if (user.role === "admin")
+    return { ok: true, scope: "team", scopeId: teamId, elevated: true };
   return { ok: false };
 });
 
@@ -670,7 +1160,7 @@ registerScope("/team/:teamId", async (c) => {
 registerScope("/platform", async (c) => {
   const user = c.get("user");
   if (user.role !== "admin") return { ok: false };
-  return { ok: true, scope: "platform", scopeId: null };
+  return { ok: true, scope: "platform", scopeId: null, elevated: true };
 });
 
 // ─── Admin: migrate legacy webhooks into the new audit-webhook system ──────────
@@ -759,6 +1249,11 @@ app.post("/platform/migrate-legacy-webhooks", async (c) => {
       .run();
     migrated++;
   }
+
+  auditAdmin(c, "admin.audit.migrate_legacy_webhooks", "audit_webhooks", null, {
+    migrated,
+    total: results.length,
+  });
 
   return c.json({ migrated, total: results.length });
 });

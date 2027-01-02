@@ -20,7 +20,10 @@ import { verifyAccessToken } from "../lib/jwt";
 import { randomBase64url, randomId } from "../lib/crypto";
 import { addDomain, verifyDomain } from "../lib/domains";
 import { proxyImageUrl } from "../lib/proxyImage";
-import { validateRedirectUriForRegistration } from "../lib/redirectUri";
+import {
+  parseRedirectUris,
+  validateRedirectUriForRegistration,
+} from "../lib/redirectUri";
 import {
   guardCapability,
   hasLiveRestrictedAccounts,
@@ -45,9 +48,90 @@ import {
   reconcileUserTeamGrants,
 } from "../lib/scopeGrants";
 import { challengeStepUp, deriveAcr } from "../lib/stepUp";
+import {
+  auditRequestMeta,
+  dedupeAuditTargets,
+  diffFields,
+  recordAudit,
+  safeJsonParse,
+  sanitizeAuditUrl,
+  targetGetsPrivateAuth,
+  type AuditInput,
+  type AuditTarget,
+} from "../lib/audit";
+import { appOwnerAuditTarget } from "../lib/oauthClients";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
 const app = new Hono<AppEnv>();
+
+interface ResolvedBearerToken {
+  userId: string;
+  username: string;
+  scopes: string[];
+  clientId: string | null;
+  credentialType: "pat" | "oauth_jwt" | "oauth_opaque";
+  tokenId: string;
+  authScheme: "Bearer" | "DPoP";
+  patName?: string;
+}
+
+function bearerAuthMeta(
+  resolved: ResolvedBearerToken,
+  includePrivate: boolean,
+): Record<string, unknown> {
+  return {
+    auth_via: resolved.credentialType,
+    auth_scheme: resolved.authScheme,
+    ...(includePrivate ? { token_id: resolved.tokenId } : {}),
+    ...(resolved.clientId ? { oauth_client_id: resolved.clientId } : {}),
+    ...(includePrivate && resolved.patName
+      ? { pat_name: resolved.patName }
+      : {}),
+  };
+}
+
+function auditOAuthMe(
+  c: Context<AppEnv>,
+  resolved: ResolvedBearerToken,
+  entry: Pick<
+    AuditInput,
+    "action" | "resourceType" | "resourceId" | "resourceName" | "metadata"
+  >,
+  targets: AuditTarget[],
+): void {
+  const meta = auditRequestMeta(c);
+  const privateAuthCtx = bearerAuthMeta(resolved, true);
+  const publicAuthCtx = bearerAuthMeta(resolved, false);
+  const mergeMeta = (authCtx: Record<string, unknown>) =>
+    entry.metadata &&
+    typeof entry.metadata === "object" &&
+    !Array.isArray(entry.metadata)
+      ? { ...authCtx, ...(entry.metadata as Record<string, unknown>) }
+      : entry.metadata === undefined
+        ? authCtx
+        : { ...authCtx, value: entry.metadata };
+  const privateMeta = mergeMeta(privateAuthCtx);
+  const publicMeta = mergeMeta(publicAuthCtx);
+  const uniqueTargets = dedupeAuditTargets(targets);
+  c.executionCtx.waitUntil(
+    recordAudit(
+      c.env,
+      c.executionCtx,
+      uniqueTargets.map((t) => ({
+        ...t,
+        ...entry,
+        metadata: targetGetsPrivateAuth(t, resolved.userId)
+          ? privateMeta
+          : publicMeta,
+        actorId: resolved.userId,
+        actorName: resolved.username,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        geo: meta.geo,
+      })),
+    ),
+  );
+}
 
 // ─── Resource endpoints (OAuth-protected) ────────────────────────────────────
 
@@ -66,11 +150,7 @@ async function resolveBearerToken(
   // RFC 9470: when set, the token's acr must satisfy this (an "mfa" token
   // satisfies a "pwd" requirement); otherwise a step-up challenge is issued.
   requiredAcr?: string,
-): Promise<{
-  userId: string;
-  scopes: string[];
-  clientId: string | null;
-} | null> {
+): Promise<ResolvedBearerToken | null> {
   // Accept either the Bearer or the DPoP (RFC 9449) authentication scheme.
   const authz = c.req.header("Authorization") ?? "";
   let scheme: "Bearer" | "DPoP";
@@ -92,6 +172,9 @@ async function resolveBearerToken(
   // and act directly as the user. Set to oauth_apps.client_id for JWT or
   // opaque OAuth access tokens so callers can apply per-grant policy.
   let resolvedClientId: string | null = null;
+  let credentialType: "pat" | "oauth_jwt" | "oauth_opaque";
+  let tokenId: string;
+  let patName: string | undefined;
   // The DPoP key thumbprint the token is bound to, if any.
   let tokenJkt: string | null = null;
   // The token's authentication context class, for RFC 9470 step-up.
@@ -105,6 +188,9 @@ async function resolveBearerToken(
     touchPersonalAccessToken(c.env, c.executionCtx, pat.id, now);
     resolvedUserId = pat.user_id;
     resolvedScopes = pat.scopes;
+    credentialType = "pat";
+    tokenId = pat.id;
+    patName = pat.name;
   } else if (raw.split(".").length === 3) {
     // JWT access token
     let payload;
@@ -132,6 +218,8 @@ async function resolveBearerToken(
     resolvedUserId = tokenRow.user_id;
     resolvedScopes = scopes;
     resolvedClientId = tokenRow.client_id;
+    credentialType = "oauth_jwt";
+    tokenId = payload.jti;
     tokenJkt = payload.cnf?.jkt ?? tokenRow.dpop_jkt;
     tokenAcr = payload.acr ?? null;
   } else {
@@ -139,10 +227,11 @@ async function resolveBearerToken(
     const accessLookup = await hashLookupCandidate(c.env, raw);
     if (!accessLookup) return null;
     const tokenRow = await c.env.DB.prepare(
-      "SELECT user_id, scopes, expires_at, client_id, dpop_jkt, amr FROM oauth_tokens WHERE access_token = ? OR access_token = ?",
+      "SELECT id, user_id, scopes, expires_at, client_id, dpop_jkt, amr FROM oauth_tokens WHERE access_token = ? OR access_token = ?",
     )
       .bind(raw, accessLookup)
       .first<{
+        id: string;
         user_id: string;
         scopes: string;
         expires_at: number;
@@ -156,6 +245,8 @@ async function resolveBearerToken(
     resolvedUserId = tokenRow.user_id;
     resolvedScopes = scopes;
     resolvedClientId = tokenRow.client_id;
+    credentialType = "oauth_opaque";
+    tokenId = tokenRow.id;
     tokenJkt = tokenRow.dpop_jkt;
     tokenAcr = tokenRow.amr ? deriveAcr(JSON.parse(tokenRow.amr)) : null;
   }
@@ -192,16 +283,21 @@ async function resolveBearerToken(
   // synthetic team-user (kind='team') that should never act on behalf
   // of itself via a bearer credential.
   const userRow = await c.env.DB.prepare(
-    "SELECT id FROM users WHERE id = ? AND is_active = 1 AND kind = 'user'",
+    "SELECT id, username FROM users WHERE id = ? AND is_active = 1 AND kind = 'user'",
   )
     .bind(resolvedUserId)
-    .first<{ id: string }>();
+    .first<{ id: string; username: string }>();
   if (!userRow) return null;
 
   return {
     userId: resolvedUserId,
+    username: userRow.username,
     scopes: resolvedScopes,
     clientId: resolvedClientId,
+    credentialType,
+    tokenId,
+    authScheme: scheme,
+    patName,
   };
 }
 
@@ -340,6 +436,29 @@ app.post("/me/gpg-keys", async (c) => {
   );
   if (!result.ok) return c.json(result.body, result.status);
   const { keys, added, skipped } = result;
+  if (keys.length > 0) {
+    auditOAuthMe(
+      c,
+      resolved,
+      {
+        action: "user.gpg_key.add",
+        resourceType: "gpg_key",
+        resourceId: keys[0].id,
+        resourceName: keys[0].name || keys[0].key_id,
+        metadata: {
+          added,
+          skipped,
+          keys: keys.map((k) => ({
+            id: k.id,
+            fingerprint: k.fingerprint,
+            key_id: k.key_id,
+            name: k.name,
+          })),
+        },
+      },
+      [{ scope: "user", scopeId: resolved.userId }],
+    );
+  }
   // The first key stays at the top level for clients that expect one.
   return c.json({ ...keys[0], keys, added, skipped });
 });
@@ -349,12 +468,36 @@ app.delete("/me/gpg-keys/:id", async (c) => {
   const resolved = await resolveBearerToken(c, "gpg:write");
   if (!resolved) return c.json({ error: "insufficient_scope" }, 403);
 
+  const keyId = c.req.param("id");
+  const existing = await c.env.DB.prepare(
+    "SELECT id, fingerprint, key_id, name FROM user_gpg_keys WHERE id = ? AND user_id = ?",
+  )
+    .bind(keyId, resolved.userId)
+    .first<{ id: string; fingerprint: string; key_id: string; name: string }>();
+  if (!existing) return c.json({ error: "key_not_found" }, 404);
+
   const result = await c.env.DB.prepare(
     "DELETE FROM user_gpg_keys WHERE id = ? AND user_id = ?",
   )
-    .bind(c.req.param("id"), resolved.userId)
+    .bind(keyId, resolved.userId)
     .run();
   if (!result.meta.changes) return c.json({ error: "key_not_found" }, 404);
+  auditOAuthMe(
+    c,
+    resolved,
+    {
+      action: "user.gpg_key.delete",
+      resourceType: "gpg_key",
+      resourceId: existing.id,
+      resourceName: existing.name || existing.key_id,
+      metadata: {
+        fingerprint: existing.fingerprint,
+        key_id: existing.key_id,
+        name: existing.name,
+      },
+    },
+    [{ scope: "user", scopeId: resolved.userId }],
+  );
   return c.json({ ok: true });
 });
 
@@ -391,13 +534,36 @@ app.delete("/me/social-connections/:id", async (c) => {
   const resolved = await resolveBearerToken(c, "social:write");
   if (!resolved) return c.json({ error: "insufficient_scope" }, 403);
 
+  const connId = c.req.param("id");
+  const existing = await c.env.DB.prepare(
+    "SELECT id, provider, provider_user_id FROM social_connections WHERE id = ? AND user_id = ?",
+  )
+    .bind(connId, resolved.userId)
+    .first<{ id: string; provider: string; provider_user_id: string }>();
+  if (!existing) return c.json({ error: "connection_not_found" }, 404);
+
   const result = await c.env.DB.prepare(
     "DELETE FROM social_connections WHERE id = ? AND user_id = ?",
   )
-    .bind(c.req.param("id"), resolved.userId)
+    .bind(connId, resolved.userId)
     .run();
   if (!result.meta.changes)
     return c.json({ error: "connection_not_found" }, 404);
+  auditOAuthMe(
+    c,
+    resolved,
+    {
+      action: "user.connection.remove",
+      resourceType: "social_connection",
+      resourceId: existing.id,
+      resourceName: existing.provider,
+      metadata: {
+        provider_slug: existing.provider,
+        provider_user_id: existing.provider_user_id,
+      },
+    },
+    [{ scope: "user", scopeId: resolved.userId }],
+  );
   return c.json({ ok: true });
 });
 
@@ -454,6 +620,25 @@ app.post("/me/teams", async (c) => {
     .bind(id)
     .first();
 
+  auditOAuthMe(
+    c,
+    resolved,
+    {
+      action: "team.create",
+      resourceType: "team",
+      resourceId: id,
+      resourceName: body.name.trim(),
+      metadata: {
+        description: body.description ?? "",
+        has_avatar: !!body.avatar_url,
+      },
+    },
+    [
+      { scope: "team", scopeId: id },
+      { scope: "user", scopeId: resolved.userId },
+    ],
+  );
+
   return c.json({ team: { ...team, role: "owner" } }, 201);
 });
 
@@ -467,6 +652,16 @@ app.patch("/me/teams/:id", async (c) => {
 
   if (!effective || !["owner", "co-owner", "admin"].includes(effective.role))
     return c.json({ error: "forbidden" }, 403);
+
+  const beforeTeam = await c.env.DB.prepare(
+    "SELECT name, description, avatar_url FROM teams WHERE id = ?",
+  )
+    .bind(teamId)
+    .first<{
+      name: string;
+      description: string | null;
+      avatar_url: string | null;
+    }>();
 
   const body = await c.req.json<{
     name?: string;
@@ -510,7 +705,40 @@ app.patch("/me/teams/:id", async (c) => {
 
   const team = await c.env.DB.prepare("SELECT * FROM teams WHERE id = ?")
     .bind(teamId)
-    .first();
+    .first<{
+      id: string;
+      name: string;
+      description: string | null;
+      avatar_url: string | null;
+    }>();
+
+  if (beforeTeam && team) {
+    const sanitizeAvatarSnap = (row: {
+      name: string;
+      description: string | null;
+      avatar_url: string | null;
+    }) => ({
+      ...row,
+      avatar_url: row.avatar_url ? sanitizeAuditUrl(row.avatar_url) : null,
+    });
+    const diff = diffFields(
+      sanitizeAvatarSnap(beforeTeam),
+      sanitizeAvatarSnap(team),
+      ["name", "description", "avatar_url"],
+    );
+    auditOAuthMe(
+      c,
+      resolved,
+      {
+        action: "team.update",
+        resourceType: "team",
+        resourceId: teamId,
+        resourceName: team.name,
+        metadata: { fields: diff.fields, changes: diff.changes },
+      },
+      [{ scope: "team", scopeId: teamId }],
+    );
+  }
 
   return c.json({ team });
 });
@@ -539,8 +767,53 @@ app.delete("/me/teams/:id", async (c) => {
       403,
     );
 
+  const existingTeam = await c.env.DB.prepare(
+    "SELECT name FROM teams WHERE id = ?",
+  )
+    .bind(teamId)
+    .first<{ name: string }>();
+
   // Recursive cascade — reassigns team-owned apps per level before deletion.
-  await dissolveTeam(c.env.DB, teamId, resolved.userId);
+  const summary = await dissolveTeam(c.env.DB, teamId, resolved.userId);
+
+  auditOAuthMe(
+    c,
+    resolved,
+    {
+      action: "team.delete",
+      resourceType: "team",
+      resourceId: teamId,
+      resourceName: existingTeam?.name ?? teamId,
+      metadata: {
+        name: existingTeam?.name ?? null,
+        dissolved_teams: summary.dissolved_teams,
+        reassigned_apps: summary.reassigned_apps,
+      },
+    },
+    [
+      { scope: "team", scopeId: teamId },
+      { scope: "user", scopeId: resolved.userId },
+    ],
+  );
+  for (const appInfo of summary.reassigned_apps) {
+    auditOAuthMe(
+      c,
+      resolved,
+      {
+        action: "app.transfer",
+        resourceType: "app",
+        resourceId: appInfo.id,
+        resourceName: appInfo.name,
+        metadata: {
+          client_id: appInfo.client_id,
+          reason: "team_dissolved",
+          from_team_id: appInfo.from_team_id,
+          to_owner_id: appInfo.to_owner_id,
+        },
+      },
+      [{ scope: "user", scopeId: appInfo.to_owner_id }],
+    );
+  }
 
   return c.json({ ok: true });
 });
@@ -563,6 +836,24 @@ app.post("/me/domains", async (c) => {
     domain: body.domain,
   });
   if (!added.ok) return c.json(added.body, added.status);
+  auditOAuthMe(
+    c,
+    resolved,
+    {
+      action: "domain.add",
+      resourceType: "domain",
+      resourceId: added.created.id,
+      resourceName: added.created.domain,
+      metadata: {
+        domain: added.created.domain,
+        verified: added.created.verified,
+        ...(added.created.verified_by_parent
+          ? { verified_by_parent: added.created.verified_by_parent }
+          : {}),
+      },
+    },
+    [{ scope: "user", scopeId: resolved.userId }],
+  );
   return c.json(added.created, 201);
 });
 
@@ -573,14 +864,30 @@ app.delete("/me/domains/:domain", async (c) => {
 
   const domain = c.req.param("domain");
   const row = await c.env.DB.prepare(
-    "SELECT id FROM domains WHERE user_id = ? AND domain = ? AND team_id IS NULL",
+    "SELECT id, verified FROM domains WHERE user_id = ? AND domain = ? AND team_id IS NULL",
   )
     .bind(resolved.userId, domain)
-    .first<{ id: string }>();
+    .first<{ id: string; verified: number }>();
 
   if (!row) return c.json({ error: "domain_not_found" }, 404);
 
-  await c.env.DB.prepare("DELETE FROM domains WHERE id = ?").bind(row.id).run();
+  const delRes = await c.env.DB.prepare("DELETE FROM domains WHERE id = ?")
+    .bind(row.id)
+    .run();
+  if ((delRes.meta.changes ?? 0) > 0) {
+    auditOAuthMe(
+      c,
+      resolved,
+      {
+        action: "domain.delete",
+        resourceType: "domain",
+        resourceId: row.id,
+        resourceName: domain,
+        metadata: { domain, verified: row.verified === 1 },
+      },
+      [{ scope: "user", scopeId: resolved.userId }],
+    );
+  }
 
   return c.json({ ok: true });
 });
@@ -632,6 +939,12 @@ app.patch("/me/profile", async (c) => {
     avatar_url?: string | null;
   }>();
 
+  const beforeProfile = await c.env.DB.prepare(
+    "SELECT display_name, avatar_url FROM users WHERE id = ?",
+  )
+    .bind(resolved.userId)
+    .first<{ display_name: string; avatar_url: string | null }>();
+
   const now = Math.floor(Date.now() / 1000);
   const updates: string[] = [];
   const values: unknown[] = [];
@@ -672,6 +985,33 @@ app.patch("/me/profile", async (c) => {
       avatar_url: string | null;
       role: string;
     }>();
+
+  if (beforeProfile && user) {
+    const sanitizeProfileSnap = (row: {
+      display_name: string;
+      avatar_url: string | null;
+    }) => ({
+      ...row,
+      avatar_url: row.avatar_url ? sanitizeAuditUrl(row.avatar_url) : null,
+    });
+    const diff = diffFields(
+      sanitizeProfileSnap(beforeProfile),
+      sanitizeProfileSnap(user),
+      ["display_name", "avatar_url"],
+    );
+    auditOAuthMe(
+      c,
+      resolved,
+      {
+        action: "user.profile.update",
+        resourceType: "user",
+        resourceId: resolved.userId,
+        resourceName: `@${resolved.username}`,
+        metadata: { fields: diff.fields, changes: diff.changes },
+      },
+      [{ scope: "user", scopeId: resolved.userId }],
+    );
+  }
 
   return c.json({
     user: user
@@ -758,6 +1098,31 @@ app.post("/me/apps", async (c) => {
     )
     .run();
 
+  auditOAuthMe(
+    c,
+    resolved,
+    {
+      action: "app.create",
+      resourceType: "app",
+      resourceId: id,
+      resourceName: body.name.trim(),
+      metadata: {
+        client_id: clientId,
+        is_public: !!body.is_public,
+        allowed_scopes: allowedScopes,
+        redirect_uris: Array.isArray(body.redirect_uris)
+          ? body.redirect_uris.map((u) =>
+              typeof u === "string" ? (sanitizeAuditUrl(u) ?? u) : u,
+            )
+          : body.redirect_uris,
+        website_url: body.website_url
+          ? sanitizeAuditUrl(body.website_url)
+          : null,
+      },
+    },
+    [{ scope: "user", scopeId: resolved.userId }],
+  );
+
   return c.json(
     {
       id,
@@ -788,12 +1153,36 @@ async function canManageAppViaToken(
   callerUserId: string,
 ): Promise<{
   allowed: boolean;
-  app: { id: string; owner_id: string; team_id: string | null } | null;
+  app: {
+    id: string;
+    owner_id: string;
+    team_id: string | null;
+    name: string;
+    client_id: string;
+    description: string;
+    website_url: string | null;
+    redirect_uris: string;
+    allowed_scopes: string;
+    is_public: number;
+  } | null;
 }> {
   const app = await db
-    .prepare("SELECT id, owner_id, team_id FROM oauth_apps WHERE id = ?")
+    .prepare(
+      "SELECT id, owner_id, team_id, name, client_id, description, website_url, redirect_uris, allowed_scopes, is_public FROM oauth_apps WHERE id = ?",
+    )
     .bind(appId)
-    .first<{ id: string; owner_id: string; team_id: string | null }>();
+    .first<{
+      id: string;
+      owner_id: string;
+      team_id: string | null;
+      name: string;
+      client_id: string;
+      description: string;
+      website_url: string | null;
+      redirect_uris: string;
+      allowed_scopes: string;
+      is_public: number;
+    }>();
   if (!app) return { allowed: false, app: null };
 
   if (!app.team_id) {
@@ -941,11 +1330,55 @@ app.patch("/me/apps/:id", async (c) => {
     .bind(appId)
     .first<OAuthAppRow>();
 
+  if (!updated) return c.json({ error: "app_not_found" }, 404);
+  const sanitizeRuleList = (raw: string) =>
+    parseRedirectUris(raw).map((r) => ({
+      ...r,
+      value: sanitizeAuditUrl(r.value) ?? r.value,
+    }));
+  const beforeSnap: Record<string, unknown> = {
+    name: access.app.name,
+    description: access.app.description,
+    website_url: access.app.website_url
+      ? sanitizeAuditUrl(access.app.website_url)
+      : null,
+    redirect_uris: sanitizeRuleList(access.app.redirect_uris),
+    allowed_scopes: safeJsonParse(access.app.allowed_scopes, []),
+    is_public: access.app.is_public === 1,
+  };
+  const afterSnap: Record<string, unknown> = {
+    name: updated.name,
+    description: updated.description,
+    website_url: updated.website_url
+      ? sanitizeAuditUrl(updated.website_url)
+      : null,
+    redirect_uris: sanitizeRuleList(updated.redirect_uris),
+    allowed_scopes: safeJsonParse(updated.allowed_scopes, []),
+    is_public: updated.is_public === 1,
+  };
+  const diff = diffFields(beforeSnap, afterSnap, Object.keys(beforeSnap));
+  auditOAuthMe(
+    c,
+    resolved,
+    {
+      action: "app.update",
+      resourceType: "app",
+      resourceId: appId,
+      resourceName: updated.name,
+      metadata: {
+        client_id: updated.client_id,
+        fields: diff.fields,
+        changes: diff.changes,
+      },
+    },
+    [appOwnerAuditTarget(access.app)],
+  );
+
   const {
     client_secret: clientSecret,
     registration_access_token: registrationAccessToken,
     ...appWithoutSecrets
-  } = updated!;
+  } = updated;
   return c.json({
     app: {
       ...appWithoutSecrets,
@@ -966,7 +1399,7 @@ app.delete("/me/apps/:id", async (c) => {
   if (!access.app) return c.json({ error: "app_not_found" }, 404);
   if (!access.allowed) return c.json({ error: "forbidden" }, 403);
 
-  await c.env.DB.batch([
+  const [tokensRes, consentsRes, appDelRes] = await c.env.DB.batch([
     c.env.DB.prepare(
       "DELETE FROM oauth_tokens WHERE client_id = (SELECT client_id FROM oauth_apps WHERE id = ?)",
     ).bind(appId),
@@ -975,6 +1408,25 @@ app.delete("/me/apps/:id", async (c) => {
     ).bind(appId),
     c.env.DB.prepare("DELETE FROM oauth_apps WHERE id = ?").bind(appId),
   ]);
+
+  if ((appDelRes.meta.changes ?? 0) > 0) {
+    auditOAuthMe(
+      c,
+      resolved,
+      {
+        action: "app.delete",
+        resourceType: "app",
+        resourceId: appId,
+        resourceName: access.app.name,
+        metadata: {
+          client_id: access.app.client_id,
+          tokens_revoked: tokensRes.meta.changes ?? 0,
+          consents_revoked: consentsRes.meta.changes ?? 0,
+        },
+      },
+      [appOwnerAuditTarget(access.app)],
+    );
+  }
 
   return c.json({ ok: true });
 });
@@ -996,8 +1448,47 @@ app.post("/me/domains/:domain/verify", async (c) => {
   // Over this API a domain is proved by its DNS TXT record (or a verified
   // parent domain), so the answer stays a plain verified / not-found.
   const outcome = await verifyDomain(c.env.DB, row, "dns-txt");
-  if (!outcome.verified)
+  if (!outcome.verified) {
+    auditOAuthMe(
+      c,
+      resolved,
+      {
+        action: "domain.verify_failed",
+        resourceType: "domain",
+        resourceId: row.id,
+        resourceName: row.domain,
+        metadata: {
+          domain: row.domain,
+          method: "dns-txt",
+          reason: "txt_record_not_found",
+        },
+      },
+      [{ scope: "user", scopeId: resolved.userId }],
+    );
     return c.json({ error: "txt_record_not_found", verified: false }, 422);
+  }
+  auditOAuthMe(
+    c,
+    resolved,
+    {
+      action: "domain.verify",
+      resourceType: "domain",
+      resourceId: row.id,
+      resourceName: row.domain,
+      metadata: {
+        domain: row.domain,
+        method:
+          "verification_method" in outcome
+            ? outcome.verification_method
+            : "parent_domain",
+        ...("verified_by_parent" in outcome
+          ? { verified_by_parent: outcome.verified_by_parent }
+          : {}),
+        verified_at: outcome.verified_at,
+      },
+    },
+    [{ scope: "user", scopeId: resolved.userId }],
+  );
   return c.json({ verified: true, verified_at: outcome.verified_at });
 });
 
@@ -1023,10 +1514,10 @@ app.post("/me/teams/:id/members", async (c) => {
     );
 
   const targetUser = await c.env.DB.prepare(
-    "SELECT id FROM users WHERE username = ? AND is_active = 1 AND kind = 'user'",
+    "SELECT id, username FROM users WHERE username = ? AND is_active = 1 AND kind = 'user'",
   )
     .bind(body.username.toLowerCase().trim())
-    .first<{ id: string }>();
+    .first<{ id: string; username: string }>();
 
   if (!targetUser) return c.json({ error: "user_not_found" }, 404);
 
@@ -1055,6 +1546,43 @@ app.post("/me/teams/:id/members", async (c) => {
   )
     .bind(teamId, targetUser.id, role, now)
     .run();
+
+  const teamRow = await c.env.DB.prepare("SELECT name FROM teams WHERE id = ?")
+    .bind(teamId)
+    .first<{ name: string }>();
+  auditOAuthMe(
+    c,
+    resolved,
+    {
+      action: "team.member.add",
+      resourceType: "user",
+      resourceId: targetUser.id,
+      resourceName: `@${targetUser.username}`,
+      metadata: {
+        team_id: teamId,
+        team_name: teamRow?.name ?? null,
+        role,
+        added_by_role: caller.role,
+      },
+    },
+    [{ scope: "team", scopeId: teamId }],
+  );
+  auditOAuthMe(
+    c,
+    resolved,
+    {
+      action: "user.team.join",
+      resourceType: "team",
+      resourceId: teamId,
+      resourceName: teamRow?.name ?? teamId,
+      metadata: {
+        team_id: teamId,
+        role,
+        via: "member_add",
+      },
+    },
+    [{ scope: "user", scopeId: targetUser.id }],
+  );
 
   return c.json({ user_id: targetUser.id, role, joined_at: now }, 201);
 });
@@ -1088,12 +1616,56 @@ app.delete("/me/teams/:id/members/:userId", async (c) => {
   if (targetUserId === resolved.userId && target.role === "owner")
     return c.json({ error: "owner_cannot_leave" }, 403);
 
-  await c.env.DB.prepare(
+  const [targetUser, teamRow] = await Promise.all([
+    c.env.DB.prepare("SELECT username FROM users WHERE id = ?")
+      .bind(targetUserId)
+      .first<{ username: string }>(),
+    c.env.DB.prepare("SELECT name FROM teams WHERE id = ?")
+      .bind(teamId)
+      .first<{ name: string }>(),
+  ]);
+
+  const delRes = await c.env.DB.prepare(
     "DELETE FROM team_members WHERE team_id = ? AND user_id = ?",
   )
     .bind(teamId, targetUserId)
     .run();
   await reconcileUserTeamGrants(c.env.DB, targetUserId, teamId);
+
+  if ((delRes.meta.changes ?? 0) > 0) {
+    const isSelf = targetUserId === resolved.userId;
+    auditOAuthMe(
+      c,
+      resolved,
+      {
+        action: isSelf ? "team.member.leave" : "team.member.remove",
+        resourceType: "user",
+        resourceId: targetUserId,
+        resourceName: targetUser ? `@${targetUser.username}` : targetUserId,
+        metadata: {
+          team_id: teamId,
+          team_name: teamRow?.name ?? null,
+          previous_role: target.role,
+        },
+      },
+      [{ scope: "team", scopeId: teamId }],
+    );
+    auditOAuthMe(
+      c,
+      resolved,
+      {
+        action: isSelf ? "team.member.leave" : "user.team.removed",
+        resourceType: "team",
+        resourceId: teamId,
+        resourceName: teamRow?.name ?? teamId,
+        metadata: {
+          team_id: teamId,
+          previous_role: target.role,
+        },
+      },
+      [{ scope: "user", scopeId: targetUserId }],
+    );
+  }
 
   return c.json({ ok: true });
 });
@@ -1105,11 +1677,7 @@ async function resolveTeamToken(
   c: Context<AppEnv>,
   teamId: string,
   permission: string,
-): Promise<{
-  userId: string;
-  scopes: string[];
-  clientId: string | null;
-} | null> {
+): Promise<ResolvedBearerToken | null> {
   return resolveBearerToken(c, `team:${teamId}:${permission}`);
 }
 
@@ -1174,6 +1742,16 @@ app.patch("/me/team/:teamId/info", async (c) => {
   if (!actorRole || !hasRole(actorRole, "admin"))
     return c.json({ error: "actor_not_team_admin" }, 403);
 
+  const beforeTeam = await c.env.DB.prepare(
+    "SELECT name, description, avatar_url FROM teams WHERE id = ?",
+  )
+    .bind(teamId)
+    .first<{
+      name: string;
+      description: string | null;
+      avatar_url: string | null;
+    }>();
+
   const body = await c.req.json<{
     name?: string;
     description?: string;
@@ -1217,7 +1795,45 @@ app.patch("/me/team/:teamId/info", async (c) => {
     "SELECT id, name, description, avatar_url, created_at FROM teams WHERE id = ?",
   )
     .bind(teamId)
-    .first();
+    .first<{
+      id: string;
+      name: string;
+      description: string | null;
+      avatar_url: string | null;
+      created_at: number;
+    }>();
+
+  if (beforeTeam && team) {
+    const sanitizeTeamInfoSnap = (row: {
+      name: string;
+      description: string | null;
+      avatar_url: string | null;
+    }) => ({
+      ...row,
+      avatar_url: row.avatar_url ? sanitizeAuditUrl(row.avatar_url) : null,
+    });
+    const diff = diffFields(
+      sanitizeTeamInfoSnap(beforeTeam),
+      sanitizeTeamInfoSnap(team),
+      ["name", "description", "avatar_url"],
+    );
+    auditOAuthMe(
+      c,
+      resolved,
+      {
+        action: "team.update",
+        resourceType: "team",
+        resourceId: teamId,
+        resourceName: team.name,
+        metadata: {
+          fields: diff.fields,
+          changes: diff.changes,
+          bound_team_scope: true,
+        },
+      },
+      [{ scope: "team", scopeId: teamId }],
+    );
+  }
 
   return c.json({ team });
 });
@@ -1346,10 +1962,10 @@ app.post("/me/team/:teamId/members", async (c) => {
 
   const now = Math.floor(Date.now() / 1000);
   const target = await c.env.DB.prepare(
-    "SELECT id FROM users WHERE id = ? AND is_active = 1 AND kind = 'user'",
+    "SELECT id, username FROM users WHERE id = ? AND is_active = 1 AND kind = 'user'",
   )
     .bind(body.user_id)
-    .first();
+    .first<{ id: string; username: string }>();
   if (!target) return c.json({ error: "user_not_found" }, 404);
   if (await getMember(c.env.DB, teamId, body.user_id))
     return c.json({ error: "already_member" }, 409);
@@ -1366,6 +1982,44 @@ app.post("/me/team/:teamId/members", async (c) => {
   )
     .bind(teamId, body.user_id, role, now)
     .run();
+
+  const teamRow = await c.env.DB.prepare("SELECT name FROM teams WHERE id = ?")
+    .bind(teamId)
+    .first<{ name: string }>();
+  auditOAuthMe(
+    c,
+    resolved,
+    {
+      action: "team.member.add",
+      resourceType: "user",
+      resourceId: target.id,
+      resourceName: `@${target.username}`,
+      metadata: {
+        team_id: teamId,
+        team_name: teamRow?.name ?? null,
+        role,
+        bound_team_scope: true,
+      },
+    },
+    [{ scope: "team", scopeId: teamId }],
+  );
+  auditOAuthMe(
+    c,
+    resolved,
+    {
+      action: "user.team.join",
+      resourceType: "team",
+      resourceId: teamId,
+      resourceName: teamRow?.name ?? teamId,
+      metadata: {
+        team_id: teamId,
+        role,
+        via: "member_add",
+        bound_team_scope: true,
+      },
+    },
+    [{ scope: "user", scopeId: target.id }],
+  );
 
   return c.json({ user_id: body.user_id, role });
 });
@@ -1407,6 +2061,50 @@ app.patch("/me/team/:teamId/members/:userId/role", async (c) => {
     .run();
   await reconcileUserTeamGrants(c.env.DB, userId, teamId);
 
+  const [targetUser, teamRow] = await Promise.all([
+    c.env.DB.prepare("SELECT username FROM users WHERE id = ?")
+      .bind(userId)
+      .first<{ username: string }>(),
+    c.env.DB.prepare("SELECT name FROM teams WHERE id = ?")
+      .bind(teamId)
+      .first<{ name: string }>(),
+  ]);
+  auditOAuthMe(
+    c,
+    resolved,
+    {
+      action: "team.member.role_change",
+      resourceType: "user",
+      resourceId: userId,
+      resourceName: targetUser ? `@${targetUser.username}` : userId,
+      metadata: {
+        team_id: teamId,
+        team_name: teamRow?.name ?? null,
+        from: target.role,
+        to: body.role,
+        bound_team_scope: true,
+      },
+    },
+    [{ scope: "team", scopeId: teamId }],
+  );
+  auditOAuthMe(
+    c,
+    resolved,
+    {
+      action: "user.team.role_change",
+      resourceType: "team",
+      resourceId: teamId,
+      resourceName: teamRow?.name ?? teamId,
+      metadata: {
+        team_id: teamId,
+        from: target.role,
+        to: body.role,
+        bound_team_scope: true,
+      },
+    },
+    [{ scope: "user", scopeId: userId }],
+  );
+
   return c.json({ user_id: userId, role: body.role });
 });
 
@@ -1430,12 +2128,57 @@ app.delete("/me/team/:teamId/members/:userId", async (c) => {
   if (target.role === "co-owner" && actorRole !== "owner")
     return c.json({ error: "team_owner_required" }, 403);
 
-  await c.env.DB.prepare(
+  const [targetUser, teamRow] = await Promise.all([
+    c.env.DB.prepare("SELECT username FROM users WHERE id = ?")
+      .bind(userId)
+      .first<{ username: string }>(),
+    c.env.DB.prepare("SELECT name FROM teams WHERE id = ?")
+      .bind(teamId)
+      .first<{ name: string }>(),
+  ]);
+
+  const delRes = await c.env.DB.prepare(
     "DELETE FROM team_members WHERE team_id = ? AND user_id = ?",
   )
     .bind(teamId, userId)
     .run();
   await reconcileUserTeamGrants(c.env.DB, userId, teamId);
+
+  if ((delRes.meta.changes ?? 0) > 0) {
+    auditOAuthMe(
+      c,
+      resolved,
+      {
+        action: "team.member.remove",
+        resourceType: "user",
+        resourceId: userId,
+        resourceName: targetUser ? `@${targetUser.username}` : userId,
+        metadata: {
+          team_id: teamId,
+          team_name: teamRow?.name ?? null,
+          previous_role: target.role,
+          bound_team_scope: true,
+        },
+      },
+      [{ scope: "team", scopeId: teamId }],
+    );
+    auditOAuthMe(
+      c,
+      resolved,
+      {
+        action: "user.team.removed",
+        resourceType: "team",
+        resourceId: teamId,
+        resourceName: teamRow?.name ?? teamId,
+        metadata: {
+          team_id: teamId,
+          previous_role: target.role,
+          bound_team_scope: true,
+        },
+      },
+      [{ scope: "user", scopeId: userId }],
+    );
+  }
 
   return c.json({ ok: true });
 });

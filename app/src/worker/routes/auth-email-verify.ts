@@ -12,7 +12,8 @@ import {
   verifyEmailTemplate,
 } from "../lib/email";
 import { hashSecret, isHashedSecret } from "../lib/secretCrypto";
-import { captchaRefusal } from "../middleware/captcha";
+import { verifyCaptcha } from "../middleware/captcha";
+import { auditRequestAction } from "../lib/audit";
 import { requireAuth } from "../middleware/auth";
 import type { Variables } from "../types";
 
@@ -23,17 +24,18 @@ const app = new Hono<AppEnv>();
 
 app.post("/email-verify-code", requireAuth, async (c) => {
   const body: unknown = await c.req.json().catch(() => ({}));
-  const captchaErr = await captchaRefusal(c, body);
-  if (captchaErr) return c.json({ error: captchaErr }, 403);
+  const captcha = await verifyCaptcha(c, body);
+  if (captcha.error) return c.json({ error: captcha.error }, 403);
 
   const authUser = c.get("user");
 
   const user = await c.env.DB.prepare(
-    "SELECT id, email_verified, email_verify_code FROM users WHERE id = ?",
+    "SELECT id, email, email_verified, email_verify_code FROM users WHERE id = ?",
   )
     .bind(authUser.id)
     .first<{
       id: string;
+      email: string;
       email_verified: number;
       email_verify_code: string | null;
     }>();
@@ -46,11 +48,13 @@ app.post("/email-verify-code", requireAuth, async (c) => {
   // the user is shown the plaintext via the response so they can paste
   // it into the email subject.
   let code: string;
+  let reusedLegacyCode = false;
   const storedCode = user.email_verify_code;
   if (storedCode && !isHashedSecret(storedCode)) {
     // Legacy unmigrated plaintext row — return as-is so the user can
     // continue with the same code. Migration will hash it later.
     code = storedCode;
+    reusedLegacyCode = true;
   } else {
     // No code yet, or a hashed one whose plaintext can't be recovered:
     // issue a fresh code.
@@ -64,6 +68,23 @@ app.post("/email-verify-code", requireAuth, async (c) => {
   }
 
   const config = await getConfig(c.env.DB);
+  const method = config.email_receive_provider === "imap" ? "imap" : "email";
+  auditRequestAction(
+    c,
+    {
+      action: "user.email.verify_code_requested",
+      resourceType: "user",
+      resourceId: user.id,
+      resourceName: user.email,
+      metadata: {
+        email: user.email,
+        method,
+        reused_legacy_code: reusedLegacyCode,
+        captcha: captcha.audit,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
 
   if (config.email_receive_provider === "imap") {
     // IMAP mode: user sends email with code as subject to the IMAP mailbox
@@ -95,7 +116,7 @@ app.post("/check-email-verification", requireAuth, async (c) => {
     if (config.imap_host && config.imap_user && config.imap_password) {
       try {
         const { runImapPoll } = await import("../cron/imap-poll");
-        await runImapPoll(c.env, c.env.KV_CACHE);
+        await runImapPoll(c.env, c.env.KV_CACHE, c.executionCtx);
       } catch {
         // IMAP poll failure shouldn't block the status check
       }
@@ -121,8 +142,8 @@ app.post("/check-email-verification", requireAuth, async (c) => {
 
 app.post("/resend-verify-email", requireAuth, async (c) => {
   const body: unknown = await c.req.json().catch(() => ({}));
-  const captchaErr = await captchaRefusal(c, body);
-  if (captchaErr) return c.json({ error: captchaErr }, 403);
+  const captcha = await verifyCaptcha(c, body);
+  if (captcha.error) return c.json({ error: captcha.error }, 403);
 
   const authUser = c.get("user");
 
@@ -162,6 +183,23 @@ app.post("/resend-verify-email", requireAuth, async (c) => {
       ...tmpl,
     },
     emailConfigFromSite(config),
+  );
+
+  auditRequestAction(
+    c,
+    {
+      action: "user.email.verification_resent",
+      resourceType: "user",
+      resourceId: user.id,
+      resourceName: user.email,
+      metadata: {
+        email: user.email,
+        target: "primary",
+        email_provider: config.email_provider,
+        captcha: captcha.audit,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
   );
 
   return c.json({ ok: true });

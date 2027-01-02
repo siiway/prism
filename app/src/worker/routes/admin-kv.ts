@@ -90,6 +90,7 @@ const PROTECTED_KEYS = new Set([
   "system:jwt_secret",
   "system:rsa_keypair",
   "system:mldsa_keypair",
+  "system:ml_dsa65_v1_seed",
   "system:cap_rsw_keypair",
 ]);
 
@@ -99,16 +100,67 @@ function isProtected(key: string): boolean {
 
 // ─── Audit ────────────────────────────────────────────────────────────────────
 
+const SENSITIVE_KV_PREFIXES = [
+  "social:pending:",
+  "social:2fa:",
+  "connect:intent:",
+  "par:",
+  "passkey_site_verify:",
+  "passkey:auth:",
+  "passkey:verify:",
+  "2fa-sudo:",
+  "gpg:challenge:",
+  "email-receive-test:",
+];
+
+const REDACT_FULL_SUFFIX_PREFIXES = new Set([
+  "2fa-sudo:",
+  "passkey:auth:",
+  "passkey:verify:",
+]);
+
+function sanitizeKvKey(key: string): string {
+  for (const prefix of SENSITIVE_KV_PREFIXES) {
+    if (!key.startsWith(prefix)) continue;
+    if (REDACT_FULL_SUFFIX_PREFIXES.has(prefix)) {
+      return `${prefix}[redacted]`;
+    }
+    const rest = key.slice(prefix.length);
+    const lastColon = rest.lastIndexOf(":");
+    if (lastColon !== -1) {
+      return `${prefix}${rest.slice(0, lastColon + 1)}[redacted]`;
+    }
+    return `${prefix}[redacted]`;
+  }
+  return key;
+}
+
 function auditKv(
   c: import("hono").Context<AppEnv>,
   action: string,
   metadata: Record<string, unknown>,
 ): void {
+  const safeMetadata: Record<string, unknown> = { ...metadata };
+  if (typeof metadata.key === "string") {
+    safeMetadata.key = sanitizeKvKey(metadata.key);
+  }
+  if (typeof metadata.prefix === "string") {
+    safeMetadata.prefix = sanitizeKvKey(metadata.prefix);
+  }
+  const resourceId =
+    typeof safeMetadata.key === "string"
+      ? safeMetadata.key
+      : typeof safeMetadata.prefix === "string"
+        ? safeMetadata.prefix
+        : null;
+  const resourceName =
+    typeof safeMetadata.namespace === "string" ? safeMetadata.namespace : null;
   auditRequestAction(c, {
     action,
     resourceType: "kv",
-    resourceId: String(metadata.key ?? null),
-    metadata,
+    resourceId,
+    resourceName,
+    metadata: { ...safeMetadata, site_admin: true },
   });
 }
 

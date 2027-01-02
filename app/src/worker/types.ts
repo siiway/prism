@@ -574,6 +574,10 @@ export type Variables = {
    *  `apps:write` token must not become a master key just because its owner
    *  happens to be an admin. */
   patAuth?: boolean;
+  /** Identifier and display name of the PAT that authenticated this request,
+   *  when `patAuth` is true. Used for detailed audit provenance. */
+  patId?: string;
+  patName?: string;
   /** Per-team record of whether this request's authority over that team came
    *  from the site-admin override rather than membership. Populated by the
    *  team-authority helper and read when writing audit entries, so a team can

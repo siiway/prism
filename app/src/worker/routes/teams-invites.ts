@@ -23,6 +23,7 @@ import {
   type InviteRow,
 } from "../lib/inviteManagement";
 import { hasRole, teamAuthority, auditTeam } from "../lib/teams";
+import { diffFields, inviteAuditId } from "../lib/audit";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
 const app = new Hono<AppEnv>();
@@ -235,25 +236,12 @@ app.post("/:id/invites", async (c) => {
     ),
   ]);
 
-  auditTeam(c, id, "team.invite.create", {
-    resourceType: "team_invite",
-    resourceId: `invite:${token.slice(0, 8)}`,
-    metadata: {
-      role,
-      email: body.email ?? null,
-      max_uses: maxUses,
-      allows_registration: allowsRegistration === 1,
-      allow_existing_members: body.allow_existing_members === true,
-      member_groups: inviteGroups.map((group) => group.slug),
-      expires_at: expiresAt,
-    },
-  });
-
   const inviteLink = allowsRegistration
     ? `${c.env.APP_URL}/join/${id}?invite=${encodeURIComponent(token)}`
     : `${c.env.APP_URL}/teams/join/${token}`;
 
   // Send email if requested
+  let emailSent = false;
   if (body.email) {
     const [team, config] = await Promise.all([
       c.env.DB.prepare("SELECT name FROM teams WHERE id = ?")
@@ -262,6 +250,7 @@ app.post("/:id/invites", async (c) => {
       getConfig(c.env.DB),
     ]);
     if (config.email_provider !== "none") {
+      emailSent = true;
       const esc = (s: string) =>
         s
           .replace(/&/g, "&amp;")
@@ -286,10 +275,28 @@ app.post("/:id/invites", async (c) => {
         },
         emailConfigFromSite(config),
       ).catch(() => {
+        emailSent = false;
         /* non-fatal */
       });
     }
   }
+
+  auditTeam(c, id, "team.invite.create", {
+    resourceType: "team_invite",
+    resourceId: await inviteAuditId(storedToken),
+    resourceName: body.email ?? role,
+    metadata: {
+      role,
+      email: body.email ?? null,
+      max_uses: maxUses,
+      allows_registration: allowsRegistration === 1,
+      allow_existing_members: body.allow_existing_members === true,
+      member_groups: inviteGroups.map((group) => group.slug),
+      member_group_ids: inviteGroups.map((group) => group.id),
+      expires_at: expiresAt,
+      email_sent: emailSent,
+    },
+  });
 
   return c.json(
     {
@@ -404,6 +411,16 @@ app.patch("/:id/invites/:token", async (c) => {
     .run();
   if (!updated.meta.changes)
     return c.json({ error: "invite_usage_changed" }, 409);
+  const inviteDiff = diffFields(
+    {
+      email: invite.email,
+      max_uses: invite.max_uses,
+      expires_at: invite.expires_at,
+      enabled: isInviteEnabled(invite.enabled),
+    },
+    { email, max_uses: maxUses, expires_at: expiresAt, enabled },
+    ["email", "max_uses", "expires_at", "enabled"],
+  );
   auditTeam(
     c,
     id,
@@ -414,8 +431,15 @@ app.patch("/:id/invites/:token", async (c) => {
         : "team.invite.disable",
     {
       resourceType: "team_invite",
-      resourceId: `invite:${token.slice(0, 8)}`,
-      metadata: { changes },
+      resourceId: await inviteAuditId(invite.token),
+      resourceName: email ?? invite.role,
+      metadata: {
+        fields: inviteDiff.fields,
+        changes: inviteDiff.changes,
+        role: invite.role,
+        uses: invite.uses,
+        allows_registration: invite.allows_registration === 1,
+      },
     },
   );
   return c.json({
@@ -440,10 +464,10 @@ app.delete("/:id/invites/:token", async (c) => {
 
   const tokenLookup = await hashLookupCandidate(c.env, token);
   const invite = await c.env.DB.prepare(
-    "SELECT created_by FROM team_invites WHERE (token = ? OR token = ?) AND team_id = ?",
+    "SELECT * FROM team_invites WHERE (token = ? OR token = ?) AND team_id = ?",
   )
     .bind(token, tokenLookup ?? token, id)
-    .first<{ created_by: string }>();
+    .first<InviteRow>();
   if (invite && !canManageTeamInvite(eff.role, user.id, invite.created_by))
     return c.json({ error: "forbidden" }, 403);
   // For revoke, missing/suspicious tokens are silently treated as a no-op
@@ -455,11 +479,26 @@ app.delete("/:id/invites/:token", async (c) => {
     .bind(token, tokenLookup ?? token, id)
     .run();
 
-  if (result.meta.changes)
+  if (result.meta.changes) {
     auditTeam(c, id, "team.invite.revoke", {
       resourceType: "team_invite",
-      resourceId: tokenLookup ?? token,
+      resourceId: await inviteAuditId(invite?.token ?? token),
+      resourceName: invite ? (invite.email ?? invite.role) : null,
+      metadata: invite
+        ? {
+            role: invite.role,
+            email: invite.email,
+            uses: invite.uses,
+            max_uses: invite.max_uses,
+            expires_at: invite.expires_at,
+            allows_registration: invite.allows_registration === 1,
+            allow_existing_members: invite.allow_existing_members === 1,
+            was_enabled: isInviteEnabled(invite.enabled),
+            created_by: invite.created_by,
+          }
+        : {},
     });
+  }
 
   return c.json({ ok: true });
 });

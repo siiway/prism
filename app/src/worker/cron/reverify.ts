@@ -14,11 +14,15 @@ import {
   nextReverifyAt,
   verifiedParentDomain,
 } from "../lib/domains";
-import type { DomainRow } from "../types";
+import type { DomainRow, WaitUntilCtx } from "../types";
+import { recordAudit } from "../lib/audit";
 
 const BATCH_SIZE = 100;
 
-export async function runReverification(db: D1Database): Promise<void> {
+export async function runReverification(
+  db: D1Database,
+  audit?: { env: Env; ctx: WaitUntilCtx },
+): Promise<void> {
   const now = Math.floor(Date.now() / 1000);
   const nextReverify = await nextReverifyAt(db, now);
 
@@ -57,6 +61,23 @@ export async function runReverification(db: D1Database): Promise<void> {
         )
         .bind(row.id)
         .run();
+      if (audit && (row.team_id || row.user_id)) {
+        await recordAudit(audit.env, audit.ctx, {
+          scope: row.team_id ? "team" : "user",
+          scopeId: row.team_id ?? row.user_id,
+          action: "domain.reverify_failed",
+          actorId: null,
+          actorName: "system",
+          resourceType: "domain",
+          resourceId: row.id,
+          resourceName: row.domain,
+          metadata: {
+            domain: row.domain,
+            previous_method: row.verification_method,
+            previous_verified_at: row.verified_at,
+          },
+        });
+      }
     }
   }
 }

@@ -2,10 +2,15 @@
 
 import { emailOwnedElsewhere } from "../lib/accountEmails";
 import { hashLookupCandidate } from "../lib/secretCrypto";
+import { recordAudit } from "../lib/audit";
+import type { WaitUntilCtx } from "../types";
+
+const NOOP_CTX: WaitUntilCtx = { waitUntil: () => {} };
 
 export async function handleEmailWorker(
   message: EmailMessage & { setReject(reason: string): void },
   env: Env,
+  ctx: WaitUntilCtx = NOOP_CTX,
 ): Promise<void> {
   const to = message.to.toLowerCase();
 
@@ -59,12 +64,30 @@ export async function handleEmailWorker(
         message.setReject("Email address belongs to another account");
         return;
       }
-      await verifyOrReject(
+      const ok = await verifyOrReject(
         message,
         env.DB.prepare(
           "UPDATE user_emails SET verified = 1, verify_code = NULL, verified_at = ? WHERE id = ?",
         ).bind(Math.floor(Date.now() / 1000), altEmail.id),
       );
+      if (ok) {
+        await recordAudit(env, ctx, {
+          scope: "user",
+          scopeId: altEmail.user_id,
+          action: "user.email.verified",
+          actorId: altEmail.user_id,
+          actorName: null,
+          resourceType: "user_email",
+          resourceId: altEmail.id,
+          resourceName: senderEmail,
+          metadata: {
+            email_id: altEmail.id,
+            email: senderEmail,
+            target: "alternate",
+            method: "inbound_cf_worker",
+          },
+        });
+      }
       return;
     }
     message.setReject("Invalid verification code");
@@ -84,12 +107,29 @@ export async function handleEmailWorker(
     return;
   }
 
-  await verifyOrReject(
+  const ok = await verifyOrReject(
     message,
     env.DB.prepare(
       "UPDATE users SET email_verified = 1, email_verify_code = NULL, email_verify_token = NULL, updated_at = ? WHERE id = ?",
     ).bind(Math.floor(Date.now() / 1000), user.id),
   );
+  if (ok) {
+    await recordAudit(env, ctx, {
+      scope: "user",
+      scopeId: user.id,
+      action: "user.email.verified",
+      actorId: user.id,
+      actorName: null,
+      resourceType: "user",
+      resourceId: user.id,
+      resourceName: user.email,
+      metadata: {
+        email: user.email,
+        target: "primary",
+        method: "inbound_cf_worker",
+      },
+    });
+  }
 }
 
 /** Run the write that marks an address verified. If another account took
@@ -98,13 +138,14 @@ export async function handleEmailWorker(
 async function verifyOrReject(
   message: { setReject(reason: string): void },
   write: D1PreparedStatement,
-): Promise<void> {
+): Promise<boolean> {
   try {
     await write.run();
+    return true;
   } catch (err) {
     if (err instanceof Error && err.message.includes("UNIQUE")) {
       message.setReject("Email address belongs to another account");
-      return;
+      return false;
     }
     throw err;
   }

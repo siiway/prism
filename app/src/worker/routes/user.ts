@@ -22,9 +22,13 @@ import { toSessionUser } from "../lib/sessionUser";
 import { signOutEverywhere } from "../lib/session";
 import { imageUrlFieldError } from "../lib/imageValidation";
 import {
+  auditAuthContext,
+  auditRequestAction,
   recordAudit,
   recordAccountDeletion,
   auditRequestMeta,
+  safeJsonParse,
+  sanitizeAuditUrl,
 } from "../lib/audit";
 import {
   deliverUserEmailNotifications,
@@ -101,6 +105,10 @@ app.get("/me", async (c) => {
 // Update profile
 app.patch("/me", async (c) => {
   const user = c.get("user");
+  const beforeRow = await c.env.DB.prepare("SELECT * FROM users WHERE id = ?")
+    .bind(user.id)
+    .first<UserRow>();
+  if (!beforeRow) return c.json({ error: "user_not_found" }, 404);
   const body = await c.req.json<{
     display_name?: string;
     avatar_url?: string;
@@ -377,6 +385,7 @@ app.patch("/me", async (c) => {
   const row = await c.env.DB.prepare("SELECT * FROM users WHERE id = ?")
     .bind(user.id)
     .first<UserRow>();
+  if (!row) return c.json({ error: "user_not_found" }, 404);
   // Collect human-readable changes for the notification
   const changedFields: Record<string, string> = {};
   // The values as stored, not as sent.
@@ -385,13 +394,127 @@ app.patch("/me", async (c) => {
   if (body.avatar_url !== undefined)
     changedFields.avatar_url = body.avatar_url ?? "";
 
+  const changes: Record<string, { from: unknown; to: unknown }> = {};
+  const recordFieldChange = (
+    field: string,
+    fromVal: unknown,
+    toVal: unknown,
+  ) => {
+    if (JSON.stringify(fromVal ?? null) !== JSON.stringify(toVal ?? null)) {
+      changes[field] = { from: fromVal ?? null, to: toVal ?? null };
+    }
+  };
+  if (row) {
+    if (body.display_name !== undefined)
+      recordFieldChange(
+        "display_name",
+        beforeRow.display_name,
+        row.display_name,
+      );
+    if (body.avatar_url !== undefined)
+      recordFieldChange(
+        "avatar_url",
+        beforeRow.avatar_url ? sanitizeAuditUrl(beforeRow.avatar_url) : null,
+        row.avatar_url ? sanitizeAuditUrl(row.avatar_url) : null,
+      );
+    if (body.alt_email_login !== undefined)
+      recordFieldChange(
+        "alt_email_login",
+        nullableBool(beforeRow.alt_email_login),
+        nullableBool(row.alt_email_login),
+      );
+    if (body.access_token_ttl_minutes !== undefined)
+      recordFieldChange(
+        "access_token_ttl_minutes",
+        beforeRow.access_token_ttl_minutes,
+        row.access_token_ttl_minutes,
+      );
+    if (body.refresh_token_ttl_days !== undefined)
+      recordFieldChange(
+        "refresh_token_ttl_days",
+        beforeRow.refresh_token_ttl_days,
+        row.refresh_token_ttl_days,
+      );
+    if (body.notify_on_auto_authorization !== undefined)
+      recordFieldChange(
+        "notify_on_auto_authorization",
+        beforeRow.notify_on_auto_authorization === 1,
+        row.notify_on_auto_authorization === 1,
+      );
+    if (body.gpg_require_2fa !== undefined)
+      recordFieldChange(
+        "gpg_require_2fa",
+        beforeRow.gpg_require_2fa !== 0,
+        row.gpg_require_2fa !== 0,
+      );
+    if (body.profile_is_public !== undefined)
+      recordFieldChange(
+        "profile_is_public",
+        beforeRow.profile_is_public === 1,
+        row.profile_is_public === 1,
+      );
+    if (body.profile_readme !== undefined) {
+      const fromBytes = beforeRow.profile_readme
+        ? new TextEncoder().encode(beforeRow.profile_readme).byteLength
+        : 0;
+      const toBytes = row.profile_readme
+        ? new TextEncoder().encode(row.profile_readme).byteLength
+        : 0;
+      if (beforeRow.profile_readme !== row.profile_readme) {
+        changes.profile_readme = {
+          from: { bytes: fromBytes, present: !!beforeRow.profile_readme },
+          to: { bytes: toBytes, present: !!row.profile_readme },
+        };
+      }
+    }
+    if (body.profile_readme_source !== undefined) {
+      recordFieldChange(
+        "profile_readme_source",
+        beforeRow.profile_readme_source,
+        row.profile_readme_source,
+      );
+      if (
+        beforeRow.profile_readme_source_meta !== row.profile_readme_source_meta
+      ) {
+        changes.profile_readme_source_meta = {
+          from: safeJsonParse(beforeRow.profile_readme_source_meta, null),
+          to: safeJsonParse(row.profile_readme_source_meta, null),
+        };
+      }
+    }
+    if (
+      body.github_readme_token !== undefined &&
+      (beforeRow.github_readme_token || row.github_readme_token)
+    ) {
+      changes.github_readme_token = {
+        from: beforeRow.github_readme_token ? "***" : "",
+        to: row.github_readme_token ? "***" : "",
+      };
+    }
+    for (const field of [
+      "profile_show_display_name",
+      "profile_show_avatar",
+      "profile_show_email",
+      "profile_show_joined_at",
+      "profile_show_gpg_keys",
+      "profile_show_authorized_apps",
+      "profile_show_owned_apps",
+      "profile_show_domains",
+      "profile_show_joined_teams",
+      "profile_show_readme",
+    ] as const) {
+      if (body[field] !== undefined) {
+        recordFieldChange(
+          field,
+          nullableBool(beforeRow[field]),
+          nullableBool(row[field]),
+        );
+      }
+    }
+  }
+
   const auditMeta = auditRequestMeta(c);
-  const changedFieldNames = Object.keys(changedFields).filter(
-    (f) =>
-      f !== "updated_at" &&
-      f !== "profile_readme_updated_at" &&
-      f !== "profile_readme_source_meta",
-  );
+  const changedFieldNames = Object.keys(changes);
   await recordAudit(c.env, c.executionCtx, {
     scope: "user",
     scopeId: user.id,
@@ -404,7 +527,11 @@ app.patch("/me", async (c) => {
     ip: auditMeta.ip,
     userAgent: auditMeta.userAgent,
     geo: auditMeta.geo,
-    metadata: { changed_fields: changedFieldNames },
+    metadata: {
+      ...auditAuthContext(c),
+      changed_fields: changedFieldNames,
+      changes,
+    },
   });
   c.executionCtx.waitUntil(
     deliverUserEmailNotifications(
@@ -418,7 +545,7 @@ app.patch("/me", async (c) => {
       c.env.APP_URL,
     ).catch(() => {}),
   );
-  return c.json({ user: await selfUser(c.env.APP_URL, c.env.DB, row!) });
+  return c.json({ user: await selfUser(c.env.APP_URL, c.env.DB, row) });
 });
 
 // Change password
@@ -441,7 +568,20 @@ app.post("/me/change-password", async (c) => {
         400,
       );
     const ok = await verifyPassword(body.current_password, row.password_hash);
-    if (!ok) return c.json({ error: "wrong_password" }, 401);
+    if (!ok) {
+      auditRequestAction(
+        c,
+        {
+          action: "user.password.change_failed",
+          resourceType: "user",
+          resourceId: user.id,
+          resourceName: `@${user.username}`,
+          metadata: { reason: "wrong_password" },
+        },
+        [{ scope: "user", scopeId: user.id }],
+      );
+      return c.json({ error: "wrong_password" }, 401);
+    }
   }
 
   if (!body.new_password || body.new_password.length < PASSWORD_MIN_LENGTH)
@@ -456,15 +596,37 @@ app.post("/me/change-password", async (c) => {
   // refresh token; a new password has to lock them out. This browser stays.
   // A first password (an account that signed up through a social provider)
   // replaces nothing anyone could have stolen, so it signs nothing out.
-  if (row.password_hash)
-    await signOutEverywhere(
+  const isFirstPassword = !row.password_hash;
+  const keepSessionId = c.get("sessionId") ?? null;
+  let revocationCounts = null;
+  if (row.password_hash) {
+    revocationCounts = await signOutEverywhere(
       c.env,
       c.executionCtx,
       user.id,
-      c.get("sessionId") ?? null,
+      keepSessionId,
       [setPassword],
     );
-  else await setPassword.run();
+  } else {
+    await setPassword.run();
+  }
+
+  auditRequestAction(
+    c,
+    {
+      action: "user.password.change",
+      resourceType: "user",
+      resourceId: user.id,
+      resourceName: `@${user.username}`,
+      metadata: {
+        is_first_password: isFirstPassword,
+        signed_out_everywhere: !isFirstPassword,
+        kept_session_id: keepSessionId,
+        ...(revocationCounts ?? {}),
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
 
   return c.json({ ok: true });
 });
@@ -509,6 +671,22 @@ app.post("/me/avatar", async (c) => {
     sweepOrphanedImageProxyMappings(c.env.DB).catch(() => {}),
   );
 
+  auditRequestAction(
+    c,
+    {
+      action: "user.avatar.upload",
+      resourceType: "user",
+      resourceId: user.id,
+      resourceName: `@${user.username}`,
+      metadata: {
+        avatar_url: avatarUrl,
+        content_type: file.type,
+        size_bytes: file.size,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
+
   return c.json({ avatar_url: avatarUrl });
 });
 
@@ -544,7 +722,8 @@ app.post("/me/readme", async (c) => {
   }
 
   const text = await file.text();
-  if (new TextEncoder().encode(text).byteLength > maxBytes) {
+  const bytes = new TextEncoder().encode(text).byteLength;
+  if (bytes > maxBytes) {
     // file.size can lie when the upstream stream is chunked; recheck after read.
     return c.json(
       { error: "field_max_bytes", params: { field: "readme", max: maxBytes } },
@@ -568,6 +747,22 @@ app.post("/me/readme", async (c) => {
   // Old README's image URLs may now be unreferenced — sweep.
   c.executionCtx.waitUntil(
     sweepOrphanedImageProxyMappings(c.env.DB).catch(() => {}),
+  );
+
+  auditRequestAction(
+    c,
+    {
+      action: "user.readme.update",
+      resourceType: "user",
+      resourceId: user.id,
+      resourceName: `@${user.username}`,
+      metadata: {
+        bytes,
+        cleared: trimmed === null,
+        via: "upload",
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
   );
 
   return c.json({
@@ -623,6 +818,21 @@ app.post("/me/readme/sync", async (c) => {
     )
       .bind(now, user.id)
       .run();
+    auditRequestAction(
+      c,
+      {
+        action: "user.readme.sync",
+        resourceType: "user",
+        resourceId: user.id,
+        resourceName: `@${user.username}`,
+        metadata: {
+          github_login: login,
+          status: 200,
+          bytes: new TextEncoder().encode(content).byteLength,
+        },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
     return c.json({ status: 200, synced_at: now });
   }
 
@@ -634,8 +844,30 @@ app.post("/me/readme/sync", async (c) => {
     .bind(login.toLowerCase())
     .first<{ status: number }>();
   if (cacheRow?.status === 404) {
+    auditRequestAction(
+      c,
+      {
+        action: "user.readme.sync",
+        resourceType: "user",
+        resourceId: user.id,
+        resourceName: `@${user.username}`,
+        metadata: { github_login: login, status: 404 },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
     return c.json({ status: 404, error: "github_no_readme" }, 404);
   }
+  auditRequestAction(
+    c,
+    {
+      action: "user.readme.sync",
+      resourceType: "user",
+      resourceId: user.id,
+      resourceName: `@${user.username}`,
+      metadata: { github_login: login, status: 502 },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
   return c.json(
     {
       status: 502,
@@ -665,23 +897,55 @@ app.delete("/me", async (c) => {
         400,
       );
     const ok = await verifyPassword(body.password, row.password_hash);
-    if (!ok) return c.json({ error: "wrong_password" }, 401);
+    if (!ok) {
+      auditRequestAction(
+        c,
+        {
+          action: "user.account.delete_failed",
+          resourceType: "user",
+          resourceId: row.id,
+          resourceName: `@${row.username}`,
+          metadata: { reason: "wrong_password" },
+        },
+        [{ scope: "user", scopeId: row.id }],
+      );
+      return c.json({ error: "wrong_password" }, 401);
+    }
   }
 
-  // Before the delete — the membership rows this reads go with the user.
-  await recordAccountDeletion(
-    c.env,
-    c.executionCtx,
-    { id: row.id, username: row.username },
-    {
-      actorId: row.id,
-      actorName: row.username,
-      cause: "self",
-      ...auditRequestMeta(c),
-    },
-  );
-
-  await c.env.DB.prepare("DELETE FROM users WHERE id = ?").bind(user.id).run();
+  // Pre-read memberships (they cascade-delete with the user), delete first,
+  // and only emit deletion audit events if this request actually removed the row.
+  const { results: memberships } = await c.env.DB.prepare(
+    "SELECT team_id FROM team_members WHERE user_id = ?",
+  )
+    .bind(user.id)
+    .all<{ team_id: string }>();
+  const del = await c.env.DB.prepare("DELETE FROM users WHERE id = ?")
+    .bind(user.id)
+    .run();
+  if ((del.meta.changes ?? 0) > 0) {
+    await recordAccountDeletion(
+      c.env,
+      c.executionCtx,
+      { id: row.id, username: row.username },
+      {
+        actorId: row.id,
+        actorName: row.username,
+        cause: "self",
+        teamIds: memberships.map((m) => m.team_id),
+        extraTeamIds:
+          row.origin_team_id && isPendingJoin(row)
+            ? [row.origin_team_id]
+            : undefined,
+        ...auditRequestMeta(c),
+        metadata: {
+          email: row.email,
+          role: row.role,
+          origin_team_id: row.origin_team_id,
+        },
+      },
+    );
+  }
   // Avatar + every README image just lost their owning row — sweep so
   // those URLs stop being servable instead of waiting for the next cron.
   c.executionCtx.waitUntil(
@@ -850,38 +1114,50 @@ app.post("/me/convert", async (c) => {
   // origin_team_id is deliberately left in place. It stops constraining
   // anything the moment converted_at is set, but a leaked invite still needs
   // to be traceable to the accounts it produced.
-  await c.env.DB.prepare(
+  const convertRes = await c.env.DB.prepare(
     "UPDATE users SET converted_at = ?, updated_at = ? WHERE id = ? AND converted_at IS NULL",
   )
     .bind(now, now, user.id)
     .run();
 
-  const auditMeta = auditRequestMeta(c);
-  await recordAudit(c.env, c.executionCtx, [
-    {
-      scope: "user",
-      scopeId: user.id,
-      action: "user.restriction.converted",
-      actorId: user.id,
-      actorName: row.username,
-      metadata: { origin_team_id: row.origin_team_id },
-      ...auditMeta,
-    },
-    // The origin team loses a restricted member — worth surfacing there too,
-    // since dissolution will no longer take this account with it.
-    {
-      scope: "team",
-      scopeId: row.origin_team_id,
-      action: "team.member.restriction_lifted",
-      actorId: user.id,
-      actorName: row.username,
-      resourceType: "user",
-      resourceId: user.id,
-      resourceName: `@${row.username}`,
-      metadata: {},
-      ...auditMeta,
-    },
-  ]);
+  if ((convertRes.meta.changes ?? 0) > 0) {
+    const auditMeta = auditRequestMeta(c);
+    await recordAudit(c.env, c.executionCtx, [
+      {
+        scope: "user",
+        scopeId: user.id,
+        action: "user.restriction.converted",
+        actorId: user.id,
+        actorName: row.username,
+        resourceType: "user",
+        resourceId: user.id,
+        resourceName: `@${row.username}`,
+        metadata: {
+          trigger: "self",
+          origin_team_id: row.origin_team_id,
+          email: row.email,
+        },
+        ...auditMeta,
+      },
+      // The origin team loses a restricted member — worth surfacing there too,
+      // since dissolution will no longer take this account with it.
+      {
+        scope: "team",
+        scopeId: row.origin_team_id,
+        action: "team.member.restriction_lifted",
+        actorId: user.id,
+        actorName: row.username,
+        resourceType: "user",
+        resourceId: user.id,
+        resourceName: `@${row.username}`,
+        metadata: {
+          trigger: "self",
+          origin_team_id: row.origin_team_id,
+        },
+        ...auditMeta,
+      },
+    ]);
+  }
 
   return c.json({ converted_at: now });
 });
@@ -890,15 +1166,39 @@ app.post("/me/convert", async (c) => {
 app.delete("/me/emails/:id", async (c) => {
   const user = c.get("user");
   const emailRow = await c.env.DB.prepare(
-    "SELECT id FROM user_emails WHERE id = ? AND user_id = ?",
+    "SELECT id, email, verified, verified_via FROM user_emails WHERE id = ? AND user_id = ?",
   )
     .bind(c.req.param("id"), user.id)
-    .first();
+    .first<{
+      id: string;
+      email: string;
+      verified: number;
+      verified_via: string | null;
+    }>();
   if (!emailRow) return c.json({ error: "email_not_found" }, 404);
 
-  await c.env.DB.prepare("DELETE FROM user_emails WHERE id = ?")
+  const del = await c.env.DB.prepare("DELETE FROM user_emails WHERE id = ?")
     .bind(c.req.param("id"))
     .run();
+
+  if ((del.meta.changes ?? 0) > 0) {
+    auditRequestAction(
+      c,
+      {
+        action: "user.email.remove",
+        resourceType: "user_email",
+        resourceId: emailRow.id,
+        resourceName: emailRow.email,
+        metadata: {
+          email_id: emailRow.id,
+          email: emailRow.email,
+          was_verified: emailRow.verified === 1,
+          verified_via: emailRow.verified_via,
+        },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
+  }
 
   return c.json({ ok: true });
 });

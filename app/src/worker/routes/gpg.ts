@@ -4,6 +4,7 @@ import { guardCapability } from "../lib/userCapabilities";
 import { Hono } from "hono";
 import { requireAuth } from "../middleware/auth";
 import { addGpgKeys } from "../lib/gpg";
+import { auditRequestAction } from "../lib/audit";
 import type { GpgKeyRow, Variables } from "../types";
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -48,6 +49,28 @@ app.post("/", async (c) => {
   );
   if (!result.ok) return c.json(result.body, result.status);
   const { keys, added, skipped } = result;
+  if (added > 0) {
+    auditRequestAction(
+      c,
+      {
+        action: "user.gpg_key.add",
+        resourceType: "gpg_key",
+        resourceId: keys.length === 1 ? keys[0].id : null,
+        resourceName: keys.length === 1 ? keys[0].name : `${added} GPG keys`,
+        metadata: {
+          added,
+          skipped,
+          keys: keys.map((k) => ({
+            id: k.id,
+            fingerprint: k.fingerprint,
+            key_id: k.key_id,
+            name: k.name,
+          })),
+        },
+      },
+      [{ scope: "user", scopeId: user.id }],
+    );
+  }
   return c.json({ keys, added, skipped });
 });
 
@@ -56,12 +79,34 @@ app.post("/", async (c) => {
 app.delete("/:id", async (c) => {
   const user = c.get("user");
   const id = c.req.param("id");
+  const existing = await c.env.DB.prepare(
+    "SELECT id, fingerprint, key_id, name FROM user_gpg_keys WHERE id = ? AND user_id = ?",
+  )
+    .bind(id, user.id)
+    .first<{ id: string; fingerprint: string; key_id: string; name: string }>();
+  if (!existing) return c.json({ error: "key_not_found" }, 404);
   const result = await c.env.DB.prepare(
     "DELETE FROM user_gpg_keys WHERE id = ? AND user_id = ?",
   )
     .bind(id, user.id)
     .run();
   if (!result.meta.changes) return c.json({ error: "key_not_found" }, 404);
+  auditRequestAction(
+    c,
+    {
+      action: "user.gpg_key.delete",
+      resourceType: "gpg_key",
+      resourceId: existing.id,
+      resourceName: existing.name,
+      metadata: {
+        key_row_id: existing.id,
+        fingerprint: existing.fingerprint,
+        key_id: existing.key_id,
+        name: existing.name,
+      },
+    },
+    [{ scope: "user", scopeId: user.id }],
+  );
   return c.json({ ok: true });
 });
 

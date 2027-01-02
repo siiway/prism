@@ -28,7 +28,7 @@ import {
   emailOwnedElsewhere,
   oldPrimaryDemotion,
 } from "../lib/accountEmails";
-import { auditRequestAction } from "../lib/audit";
+import { PLATFORM_AUDIT, auditRequestAction } from "../lib/audit";
 import { hashPassword, randomId } from "../lib/crypto";
 import { readPage } from "../lib/pagination";
 import { proxyImageUrl } from "../lib/proxyImage";
@@ -74,13 +74,12 @@ function auditUser(
     resourceType: "user",
     resourceId: targetId,
     resourceName: targetName,
+    metadata: { ...metadata, site_admin: true },
   };
-  auditRequestAction(c, { ...entry, metadata });
-  auditRequestAction(
-    c,
-    { ...entry, metadata: { ...metadata, site_admin: true } },
-    [{ scope: "user", scopeId: targetId }],
-  );
+  auditRequestAction(c, entry, [
+    PLATFORM_AUDIT,
+    { scope: "user", scopeId: targetId },
+  ]);
 }
 
 // ─── Credentials ──────────────────────────────────────────────────────────────
@@ -132,13 +131,17 @@ app.post("/:id/password", async (c) => {
 
   // A reset that left the old sessions and app tokens alive would not lock
   // an intruder out.
+  let signOutCounts = null;
   if (body.revoke_sessions !== false)
-    await signOutEverywhere(c.env, c.executionCtx, id, null, [setPassword]);
+    signOutCounts = await signOutEverywhere(c.env, c.executionCtx, id, null, [
+      setPassword,
+    ]);
   else await setPassword.run();
 
   auditUser(c, id, target.username, "user.password_set", {
     cleared: hash === null,
     sessions_revoked: body.revoke_sessions !== false,
+    ...(signOutCounts ? { revocation: signOutCounts } : {}),
   });
   return c.json({ ok: true });
 });
@@ -224,7 +227,7 @@ app.delete("/:id/2fa", async (c) => {
       .first<{ n: number }>(),
   ]);
 
-  await c.env.DB.batch([
+  const [, , recoveryRes] = await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM totp_authenticators WHERE user_id = ?").bind(
       id,
     ),
@@ -237,6 +240,7 @@ app.delete("/:id/2fa", async (c) => {
   auditUser(c, id, target.username, "user.2fa_reset", {
     totp_removed: totp?.n ?? 0,
     passkeys_removed: passkeys?.n ?? 0,
+    had_recovery_codes: (recoveryRes.meta.changes ?? 0) > 0,
   });
   return c.json({ ok: true });
 });
@@ -256,7 +260,10 @@ app.delete("/:id/totp/:totpId", async (c) => {
   await c.env.DB.prepare("DELETE FROM totp_authenticators WHERE id = ?")
     .bind(row.id)
     .run();
-  auditUser(c, id, target.username, "user.totp_removed", { name: row.name });
+  auditUser(c, id, target.username, "user.totp_removed", {
+    totp_id: row.id,
+    name: row.name,
+  });
   return c.json({ ok: true });
 });
 
@@ -276,6 +283,7 @@ app.delete("/:id/passkeys/:passkeyId", async (c) => {
     .bind(row.id)
     .run();
   auditUser(c, id, target.username, "user.passkey_removed", {
+    passkey_id: row.id,
     name: row.name,
   });
   return c.json({ ok: true });
@@ -332,7 +340,10 @@ app.delete("/:id/tokens/:tokenId", async (c) => {
   await c.env.DB.prepare("DELETE FROM personal_access_tokens WHERE id = ?")
     .bind(row.id)
     .run();
-  auditUser(c, id, target.username, "user.token_revoked", { name: row.name });
+  auditUser(c, id, target.username, "user.token_revoked", {
+    token_id: row.id,
+    name: row.name,
+  });
   return c.json({ ok: true });
 });
 
@@ -391,6 +402,7 @@ app.delete("/:id/connections/:connId", async (c) => {
     .bind(row.id)
     .run();
   auditUser(c, id, target.username, "user.connection_removed", {
+    connection_id: row.id,
     provider: row.provider,
   });
   return c.json({ ok: true });
@@ -424,6 +436,7 @@ app.delete("/:id/gpg-keys/:keyId", async (c) => {
     .bind(row.id)
     .run();
   auditUser(c, id, target.username, "user.gpg_key_removed", {
+    key_id: row.id,
     fingerprint: row.fingerprint,
   });
   return c.json({ ok: true });
@@ -524,7 +537,9 @@ app.post("/:id/emails/:emailId/verify", async (c) => {
     throw err;
   }
   auditUser(c, id, target.username, "user.email_verified", {
+    email_id: row.id,
     email: row.email,
+    primary: false,
   });
   return c.json({ ok: true });
 });
@@ -643,6 +658,7 @@ app.delete("/:id/emails/:emailId", async (c) => {
     .bind(row.id)
     .run();
   auditUser(c, id, target.username, "user.email_removed", {
+    email_id: row.id,
     email: row.email,
   });
   return c.json({ ok: true });
@@ -675,6 +691,7 @@ app.delete("/:id/domains/:domainId", async (c) => {
 
   await c.env.DB.prepare("DELETE FROM domains WHERE id = ?").bind(row.id).run();
   auditUser(c, id, target.username, "user.domain_removed", {
+    domain_id: row.id,
     domain: row.domain,
   });
   return c.json({ ok: true });
@@ -725,7 +742,7 @@ app.delete("/:id/authorizations/:consentId", async (c) => {
     .first<{ id: string; client_id: string }>();
   if (!row) return c.json({ error: "authorization_not_found" }, 404);
 
-  await c.env.DB.batch([
+  const [, tokensRes, codesRes, deviceCodesRes] = await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM oauth_consents WHERE id = ?").bind(row.id),
     c.env.DB.prepare(
       "DELETE FROM oauth_tokens WHERE user_id = ? AND client_id = ?",
@@ -739,7 +756,11 @@ app.delete("/:id/authorizations/:consentId", async (c) => {
   ]);
 
   auditUser(c, id, target.username, "user.authorization_revoked", {
+    consent_id: row.id,
     client_id: row.client_id,
+    tokens_revoked: tokensRes.meta.changes ?? 0,
+    codes_revoked: codesRes.meta.changes ?? 0,
+    device_codes_revoked: deviceCodesRes.meta.changes ?? 0,
   });
   return c.json({ ok: true });
 });

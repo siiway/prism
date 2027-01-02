@@ -26,6 +26,7 @@ import {
   type ProfileApp,
   type SamlProfileRow,
 } from "../lib/saml/profiles";
+import { auditRequestAction } from "../lib/audit";
 import type { Variables } from "../types";
 
 type AppEnv = { Bindings: Env; Variables: Variables };
@@ -58,9 +59,11 @@ async function sharedLimit(c: Context<AppEnv>, userId: string) {
 async function readName(
   c: Context<AppEnv>,
 ): Promise<{ name: string } | { error: Response }> {
-  const body = await c.req
-    .json<{ name?: unknown }>()
-    .catch(() => ({}) as { name?: unknown });
+  const rawBody = await c.req.json().catch(() => null);
+  const body =
+    rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+      ? (rawBody as { name?: unknown })
+      : ({} as { name?: unknown });
   const name = typeof body.name === "string" ? body.name.trim() : "";
   if (!name)
     return {
@@ -112,6 +115,17 @@ app.post("/", async (c) => {
   )
     .bind(profile.id, userId, profile.name_id, profile.name, now, now)
     .run();
+  auditRequestAction(
+    c,
+    {
+      action: "saml.profile.create",
+      resourceType: "saml_profile",
+      resourceId: profile.id,
+      resourceName: profile.name,
+      metadata: { name: profile.name, kind: "shared" },
+    },
+    [{ scope: "user", scopeId: userId }],
+  );
   return c.json({ profile: view({ ...profile, apps: [] }) }, 201);
 });
 
@@ -132,6 +146,21 @@ app.patch("/:id", async (c) => {
   )
     .bind(read.name, now, profile.id, profile.user_id)
     .run();
+  auditRequestAction(
+    c,
+    {
+      action: "saml.profile.update",
+      resourceType: "saml_profile",
+      resourceId: profile.id,
+      resourceName: read.name,
+      metadata: {
+        old_name: profile.name,
+        new_name: read.name,
+        app_count: profile.apps.length,
+      },
+    },
+    [{ scope: "user", scopeId: profile.user_id }],
+  );
   return c.json({
     profile: view({ ...profile, name: read.name, updated_at: now }),
   });
@@ -148,12 +177,29 @@ app.post("/:id/share", async (c) => {
   if (limited) return limited;
   // Same row, same ID: the app it was made for keeps seeing the same user.
   const now = Math.floor(Date.now() / 1000);
-  await c.env.DB.prepare(
+  const upd = await c.env.DB.prepare(
     `UPDATE saml_profiles SET app_id = NULL, name = ?, updated_at = ?
      WHERE id = ? AND user_id = ? AND app_id IS NOT NULL`,
   )
     .bind(read.name, now, profile.id, profile.user_id)
     .run();
+  if ((upd.meta.changes ?? 0) > 0) {
+    auditRequestAction(
+      c,
+      {
+        action: "saml.profile.share",
+        resourceType: "saml_profile",
+        resourceId: profile.id,
+        resourceName: read.name,
+        metadata: {
+          previous_app_id: profile.app_id,
+          name: read.name,
+          linked_app_ids: profile.apps.map((a) => a.id),
+        },
+      },
+      [{ scope: "user", scopeId: profile.user_id }],
+    );
+  }
   return c.json({
     profile: view({
       ...profile,
@@ -177,12 +223,25 @@ app.delete("/:id", async (c) => {
       },
       409,
     );
-  await c.env.DB.prepare(
+  const del = await c.env.DB.prepare(
     `DELETE FROM saml_profiles WHERE id = ? AND user_id = ? AND app_id IS NULL
        AND NOT EXISTS (SELECT 1 FROM saml_profile_apps WHERE profile_id = saml_profiles.id)`,
   )
     .bind(profile.id, profile.user_id)
     .run();
+  if (del.meta.changes) {
+    auditRequestAction(
+      c,
+      {
+        action: "saml.profile.delete",
+        resourceType: "saml_profile",
+        resourceId: profile.id,
+        resourceName: profile.name,
+        metadata: { name: profile.name },
+      },
+      [{ scope: "user", scopeId: profile.user_id }],
+    );
+  }
   return c.json({ ok: true });
 });
 

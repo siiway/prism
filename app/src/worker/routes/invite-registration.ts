@@ -32,9 +32,9 @@ import { turnstileEndpointFor, type TurnstileVariant } from "../lib/turnstile";
 import { buildPublicCaptcha } from "../lib/captchaPublic";
 import { getIp } from "../lib/clientIp";
 import { rateLimitIp } from "../middleware/rateLimit";
-import { captchaRefusal } from "../middleware/captcha";
+import { verifyCaptcha } from "../middleware/captcha";
 import { proxyImageUrl } from "../lib/proxyImage";
-import { recordAudit, auditRequestMeta } from "../lib/audit";
+import { recordAudit, auditRequestMeta, inviteAuditId } from "../lib/audit";
 import {
   getSiteRequirementFloor,
   getUserSecurityState,
@@ -210,11 +210,61 @@ app.post("/auth/register-with-invite", async (c) => {
     : null;
   if (!team) return c.json({ error: "not_found" }, 404);
 
+  const reqMeta = auditRequestMeta(c);
+  const normalizedUsername =
+    typeof body.username === "string" ? body.username.toLowerCase().trim() : "";
+  const auditInviteRegisterFailure = (
+    reason: string,
+    extra: Record<string, unknown> = {},
+  ) => {
+    // Registrant-supplied email stays on platform scope only; never leak it
+    // to team owners/webhooks on failed registration attempts.
+    const teamExtra = { ...extra };
+    delete teamExtra.email;
+    const base = {
+      action: "user.register.failed",
+      actorId: null,
+      actorName: null,
+      resourceType: "user",
+      resourceId: null,
+      resourceName: normalizedUsername ? `@${normalizedUsername}` : null,
+      ip: reqMeta.ip ?? ip,
+      userAgent: reqMeta.userAgent,
+      geo: reqMeta.geo,
+    };
+    const sharedMeta = {
+      method: "team_invite",
+      reason,
+      team_id: team.id,
+      team_name: team.name,
+      username: normalizedUsername || null,
+    };
+    c.executionCtx.waitUntil(
+      recordAudit(c.env, c.executionCtx, [
+        {
+          scope: "platform",
+          scopeId: null,
+          ...base,
+          metadata: { ...sharedMeta, ...extra },
+        },
+        {
+          scope: "team",
+          scopeId: team.id,
+          ...base,
+          metadata: { ...sharedMeta, ...teamExtra },
+        },
+      ]),
+    );
+  };
+
   // Unexemptible defence #2: captcha / proof-of-work. Explicitly never
   // exemptible — the whole point of the exemption mechanism is to cut
   // outbound email, not to weaken bot resistance.
-  const captchaErr = await captchaRefusal(c, body);
-  if (captchaErr) return c.json({ error: captchaErr }, 400);
+  const captcha = await verifyCaptcha(c, body);
+  if (captcha.error) {
+    auditInviteRegisterFailure(captcha.error, { captcha: captcha.audit });
+    return c.json({ error: captcha.error }, 400);
+  }
 
   if (!body.invite_token)
     return c.json(
@@ -241,8 +291,12 @@ app.post("/auth/register-with-invite", async (c) => {
     invite.team_id !== team.id ||
     invite.allows_registration !== 1 ||
     invite.expires_at <= now
-  )
+  ) {
+    auditInviteRegisterFailure("invite_invalid_or_expired", {
+      captcha: captcha.audit,
+    });
     return c.json({ error: "invite_invalid_or_expired" }, 403);
+  }
 
   // Unexemptible defence #3: per-invite throttle. Per-IP limiting does
   // nothing against a link shared to thousands of people, each registering
@@ -307,7 +361,14 @@ app.post("/auth/register-with-invite", async (c) => {
   )
     .bind(invite.token, now)
     .run();
-  if (!claim.meta.changes) return c.json({ error: "invite_used_up" }, 403);
+  const inviteId = await inviteAuditId(invite.token);
+  if (!claim.meta.changes) {
+    auditInviteRegisterFailure("invite_used_up", {
+      invite_id: inviteId,
+      captcha: captcha.audit,
+    });
+    return c.json({ error: "invite_used_up" }, 403);
+  }
 
   const inviteGroups = await c.env.DB.prepare(
     `SELECT ig.group_id
@@ -353,23 +414,85 @@ app.post("/auth/register-with-invite", async (c) => {
       .run()
       .catch(() => {});
     const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("UNIQUE"))
+    if (msg.includes("UNIQUE")) {
+      auditInviteRegisterFailure("email_or_username_taken", {
+        invite_id: inviteId,
+        email: collectsEmail ? email : null,
+        captcha: captcha.audit,
+      });
       return c.json({ error: "email_or_username_taken" }, 409);
+    }
     throw err;
   }
 
+  const inviteRegBaseMeta = {
+    method: "team_invite",
+    username: normalizedUsername,
+    synthetic_email: !collectsEmail,
+    display_name: displayName.name ?? body.username,
+    team_id: team.id,
+    team_name: team.name,
+    invite_id: inviteId,
+    invite_role: invite.role,
+    invite_email: invite.email,
+    invite_uses: invite.uses + 1,
+    invite_max_uses: invite.max_uses,
+    pending: true,
+    pending_group_ids: inviteGroups.results.map((r) => r.group_id),
+    exemptions,
+    captcha: captcha.audit,
+  };
+  const userInviteRegMeta = {
+    method: "team_invite",
+    username: normalizedUsername,
+    email: collectsEmail ? email : null,
+    synthetic_email: !collectsEmail,
+    display_name: displayName.name ?? body.username,
+    team_id: team.id,
+    team_name: team.name,
+    invite_role: invite.role,
+    pending: true,
+    captcha: captcha.audit,
+  };
+  const inviteRegMeta = {
+    ...inviteRegBaseMeta,
+    email: collectsEmail ? email : null,
+  };
+  const regEntryBase = {
+    actorId: userId,
+    actorName: normalizedUsername,
+    resourceType: "user",
+    resourceId: userId,
+    resourceName: `@${normalizedUsername}`,
+    ip: reqMeta.ip ?? ip,
+    userAgent: reqMeta.userAgent,
+    geo: reqMeta.geo,
+  };
   c.executionCtx.waitUntil(
-    recordAudit(c.env, c.executionCtx, {
-      scope: "team",
-      scopeId: team.id,
-      action: "team.member.invite_register",
-      actorId: userId,
-      actorName: body.username,
-      resourceType: "user",
-      resourceId: userId,
-      metadata: { pending: true },
-      ...auditRequestMeta(c),
-    }),
+    recordAudit(c.env, c.executionCtx, [
+      {
+        scope: "user",
+        scopeId: userId,
+        action: "user.register",
+        ...regEntryBase,
+        metadata: userInviteRegMeta,
+      },
+      {
+        scope: "platform",
+        scopeId: null,
+        action: "user.register",
+        ...regEntryBase,
+        metadata: inviteRegMeta,
+      },
+      {
+        scope: "team",
+        scopeId: team.id,
+        action: "team.member.invite_register",
+        ...regEntryBase,
+        // Keep registrant's private email out of team-scoped logs/webhooks.
+        metadata: inviteRegBaseMeta,
+      },
+    ]),
   );
 
   const user = await c.env.DB.prepare("SELECT * FROM users WHERE id = ?")
@@ -378,7 +501,13 @@ app.post("/auth/register-with-invite", async (c) => {
   if (!user) return c.json({ error: "user_create_failed" }, 500);
 
   const ttl = config.session_ttl_days * 24 * 60 * 60;
-  await issueSession(c, user, ttl, ["pwd"]);
+  await issueSession(c, user, ttl, ["pwd"], {
+    method: "invite_register",
+    registration: true,
+    team_id: team.id,
+    team_name: team.name,
+    captcha: captcha.audit,
+  });
 
   const requirements = await effectiveRequirements(c.env.DB, team);
   return c.json(
@@ -501,7 +630,7 @@ app.post("/auth/invite-join/complete", requireAuth, async (c) => {
   )
     .bind(user.id, status.team.id)
     .all<{ group_id: string }>();
-  await c.env.DB.batch([
+  const batchResults = await c.env.DB.batch([
     c.env.DB.prepare(
       "INSERT OR IGNORE INTO team_members (team_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)",
     ).bind(status.team.id, user.id, now),
@@ -511,31 +640,54 @@ app.post("/auth/invite-join/complete", requireAuth, async (c) => {
       ).bind(status.team.id, user.id, row.group_id, now),
     ),
     c.env.DB.prepare(
-      "UPDATE users SET origin_join_completed = 1, updated_at = ? WHERE id = ?",
+      "UPDATE users SET origin_join_completed = 1, updated_at = ? WHERE id = ? AND origin_join_completed = 0",
     ).bind(now, user.id),
     c.env.DB.prepare(
       "DELETE FROM pending_invite_member_groups WHERE user_id = ?",
     ).bind(user.id),
   ]);
 
-  c.executionCtx.waitUntil(
-    recordAudit(c.env, c.executionCtx, {
-      scope: "team",
-      scopeId: status.team.id,
-      action: "team.member.add",
-      actorId: user.id,
-      actorName: user.username,
-      resourceType: "user",
-      resourceId: user.id,
-      resourceName: `@${user.username}`,
-      metadata: {
-        role: "member",
-        via: "invite_registration",
-        member_group_count: groupRows.results.length,
-      },
-      ...auditRequestMeta(c),
-    }),
-  );
+  const updateRes = batchResults[1 + groupRows.results.length];
+  if ((updateRes?.meta.changes ?? 0) > 0) {
+    const joinMeta = auditRequestMeta(c);
+    const joinDetails = {
+      role: "member",
+      via: "invite_registration",
+      team_id: status.team.id,
+      team_name: status.team.name,
+      member_group_ids: groupRows.results.map((r) => r.group_id),
+      member_group_count: groupRows.results.length,
+      synthetic_email: user.email.endsWith("@users.invalid"),
+    };
+    c.executionCtx.waitUntil(
+      recordAudit(c.env, c.executionCtx, [
+        {
+          scope: "team",
+          scopeId: status.team.id,
+          action: "team.member.add",
+          actorId: user.id,
+          actorName: user.username,
+          resourceType: "user",
+          resourceId: user.id,
+          resourceName: `@${user.username}`,
+          metadata: joinDetails,
+          ...joinMeta,
+        },
+        {
+          scope: "user",
+          scopeId: user.id,
+          action: "user.team.join",
+          actorId: user.id,
+          actorName: user.username,
+          resourceType: "team",
+          resourceId: status.team.id,
+          resourceName: status.team.name,
+          metadata: joinDetails,
+          ...joinMeta,
+        },
+      ]),
+    );
+  }
 
   return c.json({ team_id: status.team.id });
 });
